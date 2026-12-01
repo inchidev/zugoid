@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useSafeLocalStorage } from '~/composables/useSafeLocalStorage'
 import { useSwipeToClose } from '~/composables/useSwipeToClose'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { changedTaskFields, refreshedTaskEdit, taskEditFields } from '~/utils/task-edit'
@@ -233,19 +234,41 @@ const boardCrumbs = computed(() => {
 })
 
 const columns = taskStatuses.map(status => ({ status, label: taskStatusLabels[status] }))
+const boardViews = [
+  { value: 'board', label: 'Board', icon: 'i-ph-kanban' },
+  { value: 'list', label: 'List', icon: 'i-ph-list-bullets' },
+] as const
+const boardView = useSafeLocalStorage<typeof boardViews[number]['value']>('zugoid:task-board-view', 'board', { initOnMounted: true, writeDefaults: false })
+const isListView = computed(() => boardView.value === 'list')
+const activeStatus = ref<TaskStatus>('backlog')
+const statusGroups = computed(() => columns.map(column => ({
+  ...column,
+  tasks: activeTasks.value.filter(task => task.status === column.status),
+})))
+const statusTabs = computed(() => statusGroups.value.map(group => ({ value: group.status, label: group.label, count: group.tasks.length })))
+const visibleColumns = computed(() => isListView.value
+  ? statusGroups.value.filter(group => group.status === activeStatus.value)
+  : statusGroups.value)
+
 // On a phone one column fills the screen, and a swipe or a tab moves to the next.
 const columnsEl = ref<HTMLElement | null>(null)
-const phoneColumn = ref<TaskStatus>(columns[0]!.status)
-const phoneColumns = computed(() => columns.map(column => ({ value: column.status, label: column.label, count: tasksFor(column.status).length })))
+watch(columnsEl, (element) => {
+  if (element && isMobile.value && !isListView.value) {
+    element.scrollLeft = columns.findIndex(column => column.status === activeStatus.value) * element.clientWidth
+  }
+})
+watch(activeStatus, () => {
+  if (isListView.value && columnsEl.value) columnsEl.value.scrollTop = 0
+})
 function showColumn(status: TaskStatus) {
-  phoneColumn.value = status
+  activeStatus.value = status
   const element = columnsEl.value
   element?.scrollTo({ left: columns.findIndex(column => column.status === status) * element.clientWidth, behavior: 'smooth' })
 }
 function columnScrolled() {
   const element = columnsEl.value
-  if (!element || !isMobile.value || !element.clientWidth) return
-  phoneColumn.value = columns[Math.round(element.scrollLeft / element.clientWidth)]?.status ?? phoneColumn.value
+  if (!element || !isMobile.value || isListView.value || !element.clientWidth) return
+  activeStatus.value = columns[Math.round(element.scrollLeft / element.clientWidth)]?.status ?? activeStatus.value
 }
 const manualStatusOptions = columns.map(column => ({ label: column.label, value: column.status }))
 const priorityOptions: Array<{ label: string; value: TaskPriority }> = [
@@ -339,10 +362,6 @@ const taskDirty = computed(() => hasTaskEdits(selectedTask.value))
 const dependencyChoices = computed(() => allBoards.value
   .find(board => board.id === editTask.boardId)?.tasks
   .filter(task => task.id !== selectedTask.value?.id && !task.archivedAt) ?? [])
-
-function tasksFor(status: TaskStatus) {
-  return activeTasks.value.filter(task => task.status === status)
-}
 
 function taskLabel(task: Pick<TaskDTO, 'number' | 'title'>) {
   return `#${task.number} ${task.title}`
@@ -706,7 +725,6 @@ const taskSwipe = useSwipeToClose(() => { selectedTaskId.value = null })
           <UBadge v-if="showArchived" label="Archived" color="neutral" variant="subtle" size="sm" />
         </template>
         <template #actions>
-          <UInput v-if="activeBoard" v-model="taskSearch" icon="i-ph-magnifying-glass" placeholder="Search" aria-label="Search tasks" class="w-28 sm:w-44" />
           <UDropdownMenu v-if="activeBoard && can(Permission.manageTasks)" :items="boardMenu">
             <UButton color="neutral" variant="ghost" icon="i-ph-dots-three" aria-label="Board actions" />
           </UDropdownMenu>
@@ -714,42 +732,57 @@ const taskSwipe = useSwipeToClose(() => { selectedTaskId.value = null })
         </template>
       </LayoutPageHeader>
 
+      <LayoutViewToolbar v-if="activeBoard" v-model="boardView" :items="boardViews" label="Task view">
+        <template #actions>
+          <UInput v-model="taskSearch" size="sm" icon="i-ph-magnifying-glass" placeholder="Search" aria-label="Search tasks" class="w-28 sm:w-44" />
+        </template>
+      </LayoutViewToolbar>
       <LayoutSkeleton v-if="boardsQ.isPending.value" variant="board" />
       <LayoutLoadError v-else-if="boardsQ.error.value" message="Task boards did not load." :retry="boardsQ.refetch" />
       <LayoutEmptyState v-else-if="!activeBoard && showArchived" icon="i-ph-archive" title="Nothing archived" description="Boards you archive show up here." />
       <LayoutEmptyState v-else-if="!activeBoard" icon="i-ph-kanban" title="No boards yet" description="A board collects the tasks for one team or project, in columns from to-do to done.">
         <UButton v-if="can(Permission.manageTasks)" icon="i-ph-plus" label="Create first board" @click="nav.openCreateBoard()" />
       </LayoutEmptyState>
-      <div v-else class="flex-1 min-h-0" :class="isMobile ? 'flex flex-col overflow-hidden' : 'overflow-auto p-4'">
-        <div v-if="activeBoard.name === SHOTS_BOARD_NAME && !activeBoard.tasks.length && !showArchived" class="mb-3 max-w-md rounded-lg border border-default p-4 text-sm" :class="isMobile && 'mx-4 mt-4'">
+      <div v-else class="flex-1 min-h-0" :class="isMobile || isListView ? 'flex flex-col overflow-hidden' : 'overflow-auto p-4'">
+        <div v-if="activeBoard.name === SHOTS_BOARD_NAME && !activeBoard.tasks.length && !showArchived" class="mb-3 max-w-md rounded-lg border border-default p-4 text-sm" :class="(isMobile || isListView) && 'mx-4 mt-4'">
           <p class="font-medium text-highlighted">Share a recording from your iPhone</p>
           <p class="mt-1 text-muted">Add the Shortcut once. Anything you share from Photos then lands here, ready to mark.</p>
           <UButton class="mt-3" to="/settings?section=shortcut" label="Add the iPhone Shortcut" icon="i-ph-device-mobile" size="sm" />
         </div>
-        <LayoutSegmentedTabs v-if="isMobile" :model-value="phoneColumn" :items="phoneColumns" label="Column" class="mx-4 mt-3 mb-2 shrink-0" @update:model-value="showColumn" />
+        <div v-if="isListView" class="flex shrink-0 border-b border-default px-4 py-3">
+          <LayoutSegmentedTabs v-model="activeStatus" :items="statusTabs" label="Task status" size="md" />
+        </div>
+        <LayoutSegmentedTabs v-else-if="isMobile" :model-value="activeStatus" :items="statusTabs" label="Column" class="mx-4 mt-3 mb-2 shrink-0" @update:model-value="showColumn" />
         <div
+          :key="isListView ? 'list' : 'board'"
           ref="columnsEl"
-          :class="isMobile
+          :class="isListView ? 'min-h-0 flex-1 overflow-y-auto' : isMobile
             ? 'flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden [scrollbar-width:none]'
             : 'grid grid-flow-col auto-cols-[minmax(260px,1fr)] gap-3 min-w-max h-full items-start'"
           @scroll.passive="columnScrolled"
         >
           <section
-            v-for="column in columns"
+            v-for="column in visibleColumns"
             :key="column.status"
             :data-column="column.status"
-            :class="isMobile ? 'h-full w-full shrink-0 snap-start overflow-y-auto px-4 pb-4' : 'w-[280px] rounded-xl bg-muted p-2'"
+            :aria-label="isListView ? `${column.label} tasks` : undefined"
+            :class="isListView ? 'min-w-0' : isMobile ? 'h-full w-full shrink-0 snap-start overflow-y-auto px-4 pb-4' : 'w-[280px] rounded-xl bg-muted p-2'"
             @dragover.prevent
             @drop="dropTask(column.status)"
           >
-            <div v-if="!isMobile" class="h-8 px-1 flex items-center gap-2 text-xs font-semibold text-muted">
-              <span>{{ column.label }}</span><span>{{ tasksFor(column.status).length }}</span>
+            <div v-if="!isListView && !isMobile" class="h-8 px-1 flex items-center gap-2 text-xs font-semibold text-muted">
+              <span>{{ column.label }}</span><span>{{ column.tasks.length }}</span>
             </div>
-            <div class="space-y-2 min-h-10">
+            <div v-if="isListView && !column.tasks.length" class="flex items-center gap-2 px-4 py-6 text-sm text-muted">
+              <p>{{ taskSearch.trim() ? 'No matching tasks in this status.' : 'No tasks in this status.' }}</p>
+              <UButton v-if="taskSearch.trim()" label="Clear search" color="neutral" variant="link" size="sm" @click="taskSearch = ''" />
+            </div>
+            <div :class="isListView ? 'divide-y divide-default' : 'space-y-2 min-h-10'">
               <article
-                v-for="task in tasksFor(column.status)"
+                v-for="task in column.tasks"
                 :key="task.id"
-                class="df-panel rounded-lg p-3 space-y-2 cursor-pointer"
+                class="cursor-pointer"
+                :class="isListView ? 'flex items-start gap-3 px-4 py-3 hover:bg-elevated/60 focus-within:bg-elevated/60' : 'df-panel rounded-lg p-3 space-y-2'"
                 :draggable="!showArchived && can(Permission.writeTasks, task.projectId)"
                 @dragstart="draggedTaskId = task.id"
                 @dragend="draggedTaskId = null"
@@ -757,41 +790,52 @@ const taskSwipe = useSwipeToClose(() => { selectedTaskId.value = null })
                 @drop.stop="dropTask(column.status, task.id)"
                 @click="openTask(task)"
               >
-                <img v-if="task.coverAttachmentId" :src="serverUrl(`/api/task-files/${task.coverAttachmentId}`)" alt="" loading="lazy" draggable="false" class="-mx-3 -mt-3 mb-2 max-h-40 w-[calc(100%+1.5rem)] max-w-none rounded-t-lg object-cover object-top">
-                <div class="flex items-start gap-2">
-                  <div class="font-medium text-sm flex-1 min-w-0">
-                    <span class="mr-1 text-muted">#{{ task.number }}</span>{{ task.title }}
+                <img v-if="task.coverAttachmentId" :src="serverUrl(`/api/task-files/${task.coverAttachmentId}`)" alt="" loading="lazy" draggable="false" class="object-cover object-top" :class="isListView ? 'size-11 shrink-0 rounded-md sm:size-14' : '-mx-3 -mt-3 mb-2 max-h-40 w-[calc(100%+1.5rem)] max-w-none rounded-t-lg'">
+                <div :class="isListView ? 'grid min-w-0 flex-1 gap-2 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-4' : 'space-y-2'">
+                  <div :class="isListView ? 'min-w-0 space-y-1' : 'space-y-2'">
+                    <div class="flex items-start gap-2">
+                      <button type="button" class="min-w-0 flex-1 cursor-pointer rounded-sm text-start text-sm font-medium wrap-anywhere focus-visible:outline-2 focus-visible:outline-offset-2">
+                        <span class="mr-1 text-muted">#{{ task.number }}</span>{{ task.title }}
+                      </button>
+                      <UBadge v-if="task.priority !== 'normal'" :color="priorityColor(task.priority)" variant="subtle" size="xs">{{ task.priority }}</UBadge>
+                    </div>
+                    <p v-if="task.parentTaskId" class="text-xs text-muted">Subtask of {{ tasksById.get(task.parentTaskId)?.title || 'archived task' }}</p>
+                    <p v-if="task.subtaskTotal" class="text-xs text-muted">Subtasks {{ task.subtaskCompleted }}/{{ task.subtaskTotal }} done</p>
+                    <p v-if="task.description" class="text-xs text-muted" :class="isListView ? 'line-clamp-2 lg:line-clamp-1' : 'line-clamp-3'">{{ task.description }}</p>
+                    <div v-if="task.labels.length" class="flex flex-wrap gap-1">
+                      <UBadge v-for="label in task.labels" :key="label.id" :color="label.color as 'neutral'" variant="subtle" size="xs">{{ label.name }}</UBadge>
+                    </div>
                   </div>
-                  <UBadge v-if="task.priority !== 'normal'" :color="priorityColor(task.priority)" variant="subtle" size="xs">{{ task.priority }}</UBadge>
-                </div>
-                <p v-if="task.parentTaskId" class="text-xs text-muted">Subtask of {{ tasksById.get(task.parentTaskId)?.title || 'archived task' }}</p>
-                <p v-if="task.subtaskTotal" class="text-xs text-muted">Subtasks {{ task.subtaskCompleted }}/{{ task.subtaskTotal }} done</p>
-                <p v-if="task.description" class="text-xs text-muted line-clamp-3">{{ task.description }}</p>
-                <div v-if="task.labels.length" class="flex flex-wrap gap-1">
-                  <UBadge v-for="label in task.labels" :key="label.id" :color="label.color as 'neutral'" variant="subtle" size="xs">{{ label.name }}</UBadge>
-                </div>
-                <div class="flex items-center gap-2 text-[11px] text-muted">
-                  <span v-if="assignee(task.assigneeId)" class="flex min-w-0 items-center gap-1.5">
-                    <UserAvatar v-if="assignee(task.assigneeId)?.user" :user="assignee(task.assigneeId)!.user!" size="3xs" />
-                    <UIcon v-else name="i-ph-robot" class="size-3.5" />
-                    <span class="truncate">{{ assignee(task.assigneeId)?.name }}</span>
-                  </span>
-                  <span v-else class="text-dimmed">Unassigned</span>
-                  <span v-if="task.checklistTotal" class="ml-auto">{{ task.checklistCompleted }}/{{ task.checklistTotal }}</span>
-                  <UIcon v-if="task.attachmentCount" name="i-ph-paperclip" class="size-3.5" />
-                </div>
-                <div v-if="task.dueAt" class="text-[11px] text-muted">{{ formatDate(task.dueAt) }}</div>
-                <UAlert v-if="task.lastError" color="error" :description="task.lastError" />
-                <p v-if="task.factoryState" class="text-xs text-muted">Code: {{ factoryStateLabel(task.factoryState) }}</p>
-                <div v-if="task.resultSummary" class="text-xs border-t border-default pt-2 line-clamp-3">{{ task.resultSummary }}</div>
-                <div v-if="!showArchived && can(Permission.writeTasks, task.projectId)" class="flex items-center gap-1 pt-1" @click.stop>
-                  <USelect
-                    :model-value="task.status"
-                    :items="manualStatusOptions"
-                    size="xs"
-                    class="ml-auto w-28"
-                    @update:model-value="value => setStatus(task.id, value as TaskStatus)"
-                  />
+                  <div :class="isListView ? 'flex min-w-0 items-center justify-between gap-2 lg:gap-4' : 'space-y-2'">
+                    <div class="min-w-0 space-y-1" :class="isListView && 'lg:w-32'">
+                      <div class="flex items-center gap-2 text-[11px] text-muted">
+                        <span v-if="assignee(task.assigneeId)" class="flex min-w-0 items-center gap-1.5">
+                          <UserAvatar v-if="assignee(task.assigneeId)?.user" :user="assignee(task.assigneeId)!.user!" size="3xs" />
+                          <UIcon v-else name="i-ph-robot" class="size-3.5" />
+                          <span class="truncate">{{ assignee(task.assigneeId)?.name }}</span>
+                        </span>
+                        <span v-else class="text-dimmed">Unassigned</span>
+                        <span v-if="task.checklistTotal" class="ml-auto">{{ task.checklistCompleted }}/{{ task.checklistTotal }}</span>
+                        <UIcon v-if="task.attachmentCount" name="i-ph-paperclip" class="size-3.5" />
+                      </div>
+                      <div v-if="task.dueAt" class="text-[11px] text-muted">{{ formatDate(task.dueAt) }}</div>
+                    </div>
+                    <div v-if="!showArchived && can(Permission.writeTasks, task.projectId)" class="flex shrink-0" :class="isListView ? 'items-center' : 'justify-end pt-1'" @click.stop>
+                      <USelect
+                        :model-value="task.status"
+                        :items="manualStatusOptions"
+                        :aria-label="`Status of task #${task.number}`"
+                        size="xs"
+                        class="w-28"
+                        @update:model-value="value => setStatus(task.id, value as TaskStatus)"
+                      />
+                    </div>
+                  </div>
+                  <div v-if="task.lastError || task.factoryState || task.resultSummary" class="min-w-0 space-y-2" :class="isListView && 'lg:col-span-2'">
+                    <UAlert v-if="task.lastError" color="error" :description="task.lastError" />
+                    <p v-if="task.factoryState" class="text-xs text-muted">Code: {{ factoryStateLabel(task.factoryState) }}</p>
+                    <div v-if="task.resultSummary" class="text-xs border-t border-default pt-2 line-clamp-3">{{ task.resultSummary }}</div>
+                  </div>
                 </div>
               </article>
             </div>

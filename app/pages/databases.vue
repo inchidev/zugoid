@@ -28,10 +28,7 @@ const selectedDatabaseId = computed({
   get: () => String(route.query.database || '') || null,
   set: value => void navigateTo(databasePath(value, showArchived.value)),
 })
-const selectedViewId = computed({
-  get: () => String(route.query.view || '') || null,
-  set: value => void navigateTo(databasePath(selectedDatabaseId.value, showArchived.value, value)),
-})
+const selectedViewId = computed(() => String(route.query.view || '') || null)
 /** A record opened as a page keeps its id in the URL, so a link to it opens it. */
 const selectedRecordId = computed({
   get: () => String(route.query.record || '') || null,
@@ -91,6 +88,17 @@ const activeDatabase = computed<DatabaseDTO | null>(() => databaseQ.data.value
   : null)
 const views = computed(() => databaseQ.data.value?.views ?? [])
 const activeView = computed(() => databaseQ.data.value?.view ?? null)
+// Keep the view tabs available while the next page of records is loading.
+const viewTabs = computed(() => (databaseQ.data.value?.views ?? activeDatabaseSummary.value?.views ?? []).map(view => ({
+  value: view.id, label: view.name, icon: viewIcon(view.layout),
+})))
+const activeViewTab = computed(() => viewTabs.value.find(view => view.value === selectedViewId.value)?.value ?? activeView.value?.id ?? viewTabs.value[0]?.value ?? '')
+
+function selectView(viewId: string) {
+  const database = activeDatabaseSummary.value
+  if (database && viewId !== activeViewTab.value) void navigateTo(databasePath(database.id, showArchived.value, viewId))
+}
+
 const membersQ = useQuery({
   queryKey: computed(() => ['members', serverId.value]),
   queryFn: () => api<{ members: MemberDTO[] }>(`/api/servers/${serverId.value}/members`),
@@ -821,6 +829,44 @@ function retryLoad() {
         </template>
       </LayoutPageHeader>
 
+      <LayoutViewToolbar v-if="viewTabs.length" :model-value="activeViewTab" :items="viewTabs" label="Database views" @update:model-value="selectView">
+        <template #view-actions>
+          <UButton v-if="!showArchived" color="neutral" variant="ghost" size="sm" icon="i-ph-plus" class="shrink-0" :disabled="!activeDatabase || !can(Permission.manageDatabases)" aria-label="Create view" @click="openCreateView" />
+        </template>
+        <template #actions>
+          <!-- Filter, Sort and Properties open in place and apply as you change them, like Notion. -->
+          <UPopover v-if="activeView && can(Permission.manageDatabases) && !showArchived" v-model:open="quickFiltersOpen" :content="{ align: 'end' }">
+            <UButton :color="activeView.config.filters.length ? 'primary' : 'neutral'" variant="ghost" size="sm" icon="i-ph-funnel-simple" :label="isMobile ? undefined : activeView.config.filters.length ? `${activeView.config.filters.length} ${activeView.config.filters.length === 1 ? 'filter' : 'filters'}` : 'Filter'" aria-label="Filters" />
+            <template #content><div class="w-[min(92vw,30rem)] p-3"><DataViewRules v-model:filters="quickFilters" :fields="fields" :members="members" show="filters" /></div></template>
+          </UPopover>
+          <UPopover v-if="activeView && can(Permission.manageDatabases) && !showArchived" v-model:open="quickSortsOpen" :content="{ align: 'end' }">
+            <UButton :color="activeView.config.sorts.length ? 'primary' : 'neutral'" variant="ghost" size="sm" icon="i-ph-arrows-down-up" :label="isMobile ? undefined : activeView.config.sorts.length ? `${activeView.config.sorts.length} ${activeView.config.sorts.length === 1 ? 'sort' : 'sorts'}` : 'Sort'" aria-label="Sorts" />
+            <template #content><div class="w-[min(92vw,28rem)] p-3"><DataViewRules v-model:sorts="quickSorts" :fields="fields" show="sorts" /></div></template>
+          </UPopover>
+          <UPopover v-if="activeView && can(Permission.manageDatabases) && !showArchived" v-model:open="propertiesOpen" :content="{ align: 'end' }">
+            <UButton color="neutral" variant="ghost" size="sm" icon="i-ph-sliders-horizontal" :label="isMobile ? undefined : 'Properties'" aria-label="Properties" />
+            <template #content>
+              <div class="w-64 p-2">
+                <p class="px-2 pb-1 text-xs font-medium text-muted">Shown in this view</p>
+                <ul v-if="fields.length">
+                  <li v-for="field in fields" :key="field.id" class="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-elevated">
+                    <UIcon :name="fieldIcon(field.type)" class="size-4 shrink-0 text-dimmed" />
+                    <span class="min-w-0 flex-1 truncate text-sm">{{ field.name }}</span>
+                    <USwitch size="xs" :model-value="visibleFields.some(candidate => candidate.id === field.id)" :aria-label="`Show ${field.name}`" @update:model-value="setFieldVisible(field.id, Boolean($event))" />
+                  </li>
+                </ul>
+                <p v-else class="px-2 py-2 text-xs text-muted">No fields yet.</p>
+                <UButton label="Add field" icon="i-ph-plus" color="neutral" variant="ghost" size="xs" class="mt-1" @click="propertiesOpen = false; openCreateField()" />
+              </div>
+            </template>
+          </UPopover>
+          <UInput v-model="search" size="sm" icon="i-ph-magnifying-glass" placeholder="Search" aria-label="Search this view" class="w-28 sm:w-44" />
+          <UDropdownMenu v-if="activeView && !showArchived && can(Permission.manageDatabases)" :items="viewMenu">
+            <UButton color="neutral" variant="ghost" size="sm" icon="i-ph-sliders-horizontal" aria-label="View options" />
+          </UDropdownMenu>
+        </template>
+      </LayoutViewToolbar>
+
       <div v-if="resourcesQ.isPending.value || (activeDatabaseSummary && databaseQ.isPending.value)"><LayoutSkeleton variant="table" /></div>
       <LayoutLoadError v-else-if="resourcesQ.error.value || databaseQ.error.value" message="Data did not load." :retry="retryLoad" />
       <LayoutEmptyState v-else-if="!activeDatabase && showArchived" icon="i-ph-archive" title="Nothing archived" description="Databases you archive show up here." />
@@ -828,56 +874,6 @@ function retryLoad() {
         <UButton v-if="can(Permission.manageDatabases)" icon="i-ph-plus" label="Create first database" @click="openCreateDatabase" />
       </LayoutEmptyState>
       <template v-else-if="activeView">
-        <!-- One toolbar, like Notion: views on the left, tools on the right, all the same height. -->
-        <div class="flex shrink-0 flex-wrap items-center gap-1 border-b border-default px-3 py-1.5">
-          <div class="flex min-w-0 items-center gap-0.5 overflow-x-auto">
-            <UButton
-              v-for="view in views"
-              :key="view.id"
-              :label="view.name"
-              :icon="viewIcon(view.layout)"
-              color="neutral"
-              :variant="view.id === activeView.id ? 'soft' : 'ghost'"
-              size="sm"
-              :class="view.id === activeView.id ? 'text-highlighted' : 'text-muted'"
-              @click="navigateTo(databasePath(activeDatabase.id, showArchived, view.id))"
-            />
-            <UButton v-if="!showArchived" color="neutral" variant="ghost" size="sm" icon="i-ph-plus" :disabled="!can(Permission.manageDatabases)" aria-label="Create view" @click="openCreateView" />
-          </div>
-          <div class="ms-auto flex items-center gap-1">
-            <!-- Filter, Sort and Properties open in place and apply as you change them, like Notion. -->
-            <UPopover v-if="can(Permission.manageDatabases) && !showArchived" v-model:open="quickFiltersOpen" :content="{ align: 'end' }">
-              <UButton :color="activeView.config.filters.length ? 'primary' : 'neutral'" variant="ghost" size="sm" icon="i-ph-funnel-simple" :label="isMobile ? undefined : activeView.config.filters.length ? `${activeView.config.filters.length} ${activeView.config.filters.length === 1 ? 'filter' : 'filters'}` : 'Filter'" aria-label="Filters" />
-              <template #content><div class="w-[min(92vw,30rem)] p-3"><DataViewRules v-model:filters="quickFilters" :fields="fields" :members="members" show="filters" /></div></template>
-            </UPopover>
-            <UPopover v-if="can(Permission.manageDatabases) && !showArchived" v-model:open="quickSortsOpen" :content="{ align: 'end' }">
-              <UButton :color="activeView.config.sorts.length ? 'primary' : 'neutral'" variant="ghost" size="sm" icon="i-ph-arrows-down-up" :label="isMobile ? undefined : activeView.config.sorts.length ? `${activeView.config.sorts.length} ${activeView.config.sorts.length === 1 ? 'sort' : 'sorts'}` : 'Sort'" aria-label="Sorts" />
-              <template #content><div class="w-[min(92vw,28rem)] p-3"><DataViewRules v-model:sorts="quickSorts" :fields="fields" show="sorts" /></div></template>
-            </UPopover>
-            <UPopover v-if="can(Permission.manageDatabases) && !showArchived" v-model:open="propertiesOpen" :content="{ align: 'end' }">
-              <UButton color="neutral" variant="ghost" size="sm" icon="i-ph-sliders-horizontal" :label="isMobile ? undefined : 'Properties'" aria-label="Properties" />
-              <template #content>
-                <div class="w-64 p-2">
-                  <p class="px-2 pb-1 text-xs font-medium text-muted">Shown in this view</p>
-                  <ul v-if="fields.length">
-                    <li v-for="field in fields" :key="field.id" class="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-elevated">
-                      <UIcon :name="fieldIcon(field.type)" class="size-4 shrink-0 text-dimmed" />
-                      <span class="min-w-0 flex-1 truncate text-sm">{{ field.name }}</span>
-                      <USwitch size="xs" :model-value="visibleFields.some(candidate => candidate.id === field.id)" :aria-label="`Show ${field.name}`" @update:model-value="setFieldVisible(field.id, Boolean($event))" />
-                    </li>
-                  </ul>
-                  <p v-else class="px-2 py-2 text-xs text-muted">No fields yet.</p>
-                  <UButton label="Add field" icon="i-ph-plus" color="neutral" variant="ghost" size="xs" class="mt-1" @click="propertiesOpen = false; openCreateField()" />
-                </div>
-              </template>
-            </UPopover>
-            <UInput v-model="search" size="sm" icon="i-ph-magnifying-glass" placeholder="Search" aria-label="Search this view" class="w-28 sm:w-44" />
-            <UDropdownMenu v-if="!showArchived && can(Permission.manageDatabases)" :items="viewMenu">
-              <UButton color="neutral" variant="ghost" size="sm" icon="i-ph-sliders-horizontal" aria-label="View options" />
-            </UDropdownMenu>
-          </div>
-        </div>
-
         <UAlert v-for="item in [...rowEdits.edits.values()].filter(edit => edit.item.databaseId === activeDatabase?.id && edit.error).map(edit => edit.item)" :key="item.id" color="error" :title="`${item.title}: changes not saved`" :description="errorMessage(rowEdits.edits.get(item.id)?.error)" class="mx-3 my-2">
           <template #actions>
             <UButton label="Save my changes" color="error" variant="soft" @click="retryItem(item)" />
