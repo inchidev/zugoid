@@ -236,6 +236,14 @@ try {
     assert.equal((await api(name, '/api/setup/health', { actor: 'anonymous' })).payload.version, '0.2.0-alpha.8')
     await api(name, `/api/servers/${ids[name]}/icon`, { actor: 'anonymous', expected: 401 })
     await api(name, '/.well-known/zugoid/icon', { actor: 'anonymous', expected: 404 })
+    const faviconSetting = `/api/servers/${ids[name]}/favicon`
+    assert.equal((await api(name, '/api/setup/health', { actor: 'anonymous' })).payload.faviconVersion, null)
+    await api(name, faviconSetting, { actor: 'anonymous', method: 'PUT', body: { png: null }, expected: 401 })
+    await api(name, faviconSetting, { method: 'PUT', body: { png: Buffer.from('invalid').toString('base64') }, expected: 400 })
+    const favicon = await readFile(resolve(root, 'public/favicon-32x32.png'))
+    const { faviconVersion } = (await api(name, faviconSetting, { method: 'PUT', body: { png: favicon.toString('base64') } })).payload
+    assert.match(faviconVersion, /^[a-f0-9]{64}$/u)
+    assert.equal((await api(name, '/api/setup/health', { actor: 'anonymous' })).payload.faviconVersion, faviconVersion)
     let previousIconUrl = ''
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGL8AAAAASUVORK5CYII=', 'base64')
     for (const bytes of [png, Buffer.concat([png, Buffer.from([0])])]) {
@@ -263,6 +271,18 @@ try {
     assert.ok(fallbackManifest.icons.some(icon => icon.src === '/android-chrome-192x192.png'))
     assert.equal((await api(name, '/pwa/icon', { actor: 'anonymous', redirect: 'manual', expected: 302 })).response.headers.get('location'), '/apple-touch-icon.png')
     await api(name, '/.well-known/zugoid/icon', { actor: 'anonymous', expected: 404 })
+    const faviconPath = `/api/setup/favicon?v=${faviconVersion}`
+    const publicFavicon = (await api(name, faviconPath, { actor: 'anonymous' })).response
+    assert.equal(publicFavicon.headers.get('content-type'), 'image/png')
+    assert.equal(publicFavicon.headers.get('cache-control'), 'no-store')
+    assert.deepEqual(Buffer.from(await publicFavicon.arrayBuffer()), favicon)
+    if (name === 'beta') {
+      assert.equal((await api(name, faviconSetting, { method: 'PUT', body: { png: null } })).payload.faviconVersion, null)
+      const fallback = (await api(name, faviconPath, { actor: 'anonymous', redirect: 'manual', expected: 302 })).response
+      assert.equal(fallback.headers.get('location'), '/favicon-32x32.png')
+      assert.equal((await api('alpha', '/api/setup/health', { actor: 'anonymous' })).payload.faviconVersion, faviconVersion)
+      await api('alpha', `/api/servers/${ids.alpha}/favicon`, { method: 'PUT', body: { png: null } })
+    }
     await api(name, '/api/servers/main/members', { expected: 404 })
     const page = await api(name, '/login', { actor: 'anonymous' })
     // Nobody else may embed a Server.

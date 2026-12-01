@@ -22,7 +22,7 @@ async function files(directory, prefix = '') {
 // fetched from the Worker route /app-shell instead.
 const shell = await readFile(`${output}/index.html`)
 for (const path of await files(output)) if (path.endsWith('.html')) await rm(`${output}${path}`)
-const assets = ['/app-shell', '/site.webmanifest', '/favicon.svg', '/brand/logo-128.png', ...await files(`${output}/_nuxt`, '/_nuxt'), ...await files(`${output}/_fonts`, '/_fonts').catch(() => [])]
+const assets = ['/app-shell', '/site.webmanifest', '/favicon-32x32.png', '/brand/logo-128.png', ...await files(`${output}/_nuxt`, '/_nuxt'), ...await files(`${output}/_fonts`, '/_fonts').catch(() => [])]
 const hash = createHash('sha256')
 for (const path of assets.sort()) hash.update(path).update(path === '/app-shell' ? shell : await readFile(`${output}${path}`))
 const template = await readFile(`${root}/pwa/service-worker.js`, 'utf8')
