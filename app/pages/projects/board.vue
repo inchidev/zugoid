@@ -718,17 +718,13 @@ const taskSwipe = useSwipeToClose(() => { selectedTaskId.value = null })
 </script>
 
 <template>
-  <div class="@container flex h-full min-h-0 min-w-0 flex-col">
+  <div class="flex h-full min-h-0 min-w-0 flex-col">
     <main class="flex-1 min-w-0 min-h-0 flex flex-col">
       <LayoutPageHeader icon="i-ph-kanban" :crumbs="boardCrumbs" :loading="boardsQ.isPending.value">
         <template #meta>
           <UBadge v-if="showArchived" label="Archived" color="neutral" variant="subtle" size="sm" />
         </template>
         <template #actions>
-          <UInput v-if="activeBoard" v-model="taskSearch" icon="i-ph-magnifying-glass" placeholder="Search" aria-label="Search tasks" class="w-28 @xl:w-44" />
-          <div v-if="activeBoard" class="hidden @xl:flex">
-            <LayoutSegmentedTabs v-model="boardView" :items="boardViews" label="Task view" />
-          </div>
           <UDropdownMenu v-if="activeBoard && can(Permission.manageTasks)" :items="boardMenu">
             <UButton color="neutral" variant="ghost" icon="i-ph-dots-three" aria-label="Board actions" />
           </UDropdownMenu>
@@ -736,9 +732,11 @@ const taskSwipe = useSwipeToClose(() => { selectedTaskId.value = null })
         </template>
       </LayoutPageHeader>
 
-      <div v-if="activeBoard" class="flex shrink-0 px-4 pt-3 @xl:hidden">
-        <LayoutSegmentedTabs v-model="boardView" :items="boardViews" label="Task view" />
-      </div>
+      <LayoutViewToolbar v-if="activeBoard" v-model="boardView" :items="boardViews" label="Task view">
+        <template #actions>
+          <UInput v-model="taskSearch" size="sm" icon="i-ph-magnifying-glass" placeholder="Search" aria-label="Search tasks" class="w-28 sm:w-44" />
+        </template>
+      </LayoutViewToolbar>
       <LayoutSkeleton v-if="boardsQ.isPending.value" variant="board" />
       <LayoutLoadError v-else-if="boardsQ.error.value" message="Task boards did not load." :retry="boardsQ.refetch" />
       <LayoutEmptyState v-else-if="!activeBoard && showArchived" icon="i-ph-archive" title="Nothing archived" description="Boards you archive show up here." />
