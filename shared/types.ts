@@ -1010,6 +1010,7 @@ export type SetupHealth = {
   adminEnv?: boolean
   appName: string
   iconUrl?: string | null
+  faviconVersion?: string | null
   /** Server settings → Appearance; absent before the schema exists. */
   theme?: ServerTheme
   appTitle: string

@@ -12,6 +12,7 @@ import { readOwnerSetup } from '../../utils/owner-setup'
 import { partnerLogin, partnerSignInKey } from '../../utils/partner-signin'
 import { serverVersion } from '../../utils/version'
 import { publicServerAppearance } from '../../utils/server-appearance'
+import { faviconVersion, readServerFavicon } from '../../utils/server-favicon'
 import { readServerTheme } from '../../utils/server-theme'
 import { requestServerOrigin } from '../../utils/server-origins'
 import { authMode } from '../../utils/cloudflare-access'
@@ -108,7 +109,10 @@ export default defineEventHandler(async (event): Promise<SetupHealth> => {
     ...branding,
     ...(appearance ? { appName: appearance.name, iconUrl: appearance.iconUrl } : {}),
     // The sign-in page wears the theme too, so it is public like the name and icon.
-    ...(migrated ? { theme: await readServerTheme(env.DB) } : {}),
+    ...(migrated ? {
+      theme: await readServerTheme(env.DB),
+      faviconVersion: await faviconVersion(await readServerFavicon(env.DB)),
+    } : {}),
   }
   if (!ready) {
     // Unclaimed Server: the setup page and installer need these to explain a

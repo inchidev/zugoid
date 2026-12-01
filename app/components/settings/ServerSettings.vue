@@ -835,7 +835,7 @@ v-if="rolesListVisible || section === 'project-policies'"
       <SettingsModulesSettings :server-id="serverId" />
     </template>
     <template v-else-if="section === 'appearance'">
-      <SettingsAppearanceSettings :server-id="serverId" :is-owner="isOwner" />
+      <SettingsAppearanceSettings :server-id="serverId" :is-owner="isOwner" :has-server-icon="!!serverIconUrl" />
     </template>
 
     <template v-else-if="section === 'onboarding'">
