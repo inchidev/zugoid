@@ -234,9 +234,12 @@ const boardCrumbs = computed(() => {
 })
 
 const columns = taskStatuses.map(status => ({ status, label: taskStatusLabels[status] }))
-const boardView = useSafeLocalStorage('zugoid:task-board-view', 'board', { initOnMounted: true, writeDefaults: false })
+const boardViews = [
+  { value: 'board', label: 'Board', icon: 'i-ph-kanban' },
+  { value: 'list', label: 'List', icon: 'i-ph-list-bullets' },
+] as const
+const boardView = useSafeLocalStorage<typeof boardViews[number]['value']>('zugoid:task-board-view', 'board', { initOnMounted: true, writeDefaults: false })
 const isListView = computed(() => boardView.value === 'list')
-const viewActionLabel = computed(() => isListView.value ? 'Switch to board view' : 'Switch to list view')
 const activeStatus = ref<TaskStatus>('backlog')
 const statusGroups = computed(() => columns.map(column => ({
   ...column,
@@ -715,25 +718,17 @@ const taskSwipe = useSwipeToClose(() => { selectedTaskId.value = null })
 </script>
 
 <template>
-  <div class="flex h-full min-h-0 min-w-0 flex-col">
+  <div class="@container flex h-full min-h-0 min-w-0 flex-col">
     <main class="flex-1 min-w-0 min-h-0 flex flex-col">
       <LayoutPageHeader icon="i-ph-kanban" :crumbs="boardCrumbs" :loading="boardsQ.isPending.value">
         <template #meta>
           <UBadge v-if="showArchived" label="Archived" color="neutral" variant="subtle" size="sm" />
         </template>
         <template #actions>
-          <UInput v-if="activeBoard" v-model="taskSearch" icon="i-ph-magnifying-glass" placeholder="Search" aria-label="Search tasks" class="w-28 sm:w-44" />
-          <UButton
-            v-if="activeBoard"
-            color="neutral"
-            variant="ghost"
-            :icon="isListView ? 'i-ph-kanban' : 'i-ph-list-bullets'"
-            :aria-label="viewActionLabel"
-            :title="viewActionLabel"
-            @click="boardView = isListView ? 'board' : 'list'"
-          >
-            <span class="hidden lg:inline">{{ isListView ? 'Board view' : 'List view' }}</span>
-          </UButton>
+          <UInput v-if="activeBoard" v-model="taskSearch" icon="i-ph-magnifying-glass" placeholder="Search" aria-label="Search tasks" class="w-28 @xl:w-44" />
+          <div v-if="activeBoard" class="hidden @xl:flex">
+            <LayoutSegmentedTabs v-model="boardView" :items="boardViews" label="Task view" />
+          </div>
           <UDropdownMenu v-if="activeBoard && can(Permission.manageTasks)" :items="boardMenu">
             <UButton color="neutral" variant="ghost" icon="i-ph-dots-three" aria-label="Board actions" />
           </UDropdownMenu>
@@ -741,6 +736,9 @@ const taskSwipe = useSwipeToClose(() => { selectedTaskId.value = null })
         </template>
       </LayoutPageHeader>
 
+      <div v-if="activeBoard" class="flex shrink-0 px-4 pt-3 @xl:hidden">
+        <LayoutSegmentedTabs v-model="boardView" :items="boardViews" label="Task view" />
+      </div>
       <LayoutSkeleton v-if="boardsQ.isPending.value" variant="board" />
       <LayoutLoadError v-else-if="boardsQ.error.value" message="Task boards did not load." :retry="boardsQ.refetch" />
       <LayoutEmptyState v-else-if="!activeBoard && showArchived" icon="i-ph-archive" title="Nothing archived" description="Boards you archive show up here." />
