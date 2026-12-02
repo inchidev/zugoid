@@ -5,7 +5,22 @@ import { readFile } from 'node:fs/promises'
 const appId = 'f663a101-ed31-4e94-a994-5d2d73bcf7c1'
 const projectId = '8897899d-5584-413b-b9cf-08badcbcc056'
 const target = { kind: 'app', app: appId }
-export const testWebAppTargets = JSON.stringify({ [projectId]: target })
+const gameProjectId = 'a4cb8b54-d39c-49fc-a504-2a6bf9a56615'
+const gameTarget = { kind: 'unot', game: 'farm' }
+const gameFiles = { 'game.json': 'e30=', 'server.mjs': 'ZXhwb3J0IHt9' }
+const sha256 = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+const gameDigest = sha256(Object.entries(gameFiles))
+const gameUrl = 'https://dev.unot.app/app/game/farm:v1'
+export const testFactoryTargets = JSON.stringify({ [projectId]: target, [gameProjectId]: gameTarget })
+
+export async function testUnotBuildReceiver(request) {
+  assert.equal(request.method, 'POST')
+  assert.equal(request.headers.get('Authorization'), 'Bearer unot-integration-only')
+  assert.deepEqual(await request.json(), {
+    game: 'farm', commit: 'b'.repeat(40), digest: gameDigest, files: gameFiles, release: true,
+  })
+  return Response.json({ game: 'farm', digest: gameDigest, previewUrl: gameUrl })
+}
 
 export async function testWebApp({ api, runtimes, ids }) {
   const db = await runtimes.alpha.getD1Database('DB')
@@ -37,7 +52,7 @@ export async function testWebApp({ api, runtimes, ids }) {
   const html = await readFile(new URL('../examples/finance/index.html', import.meta.url), 'utf8')
   const worker = await readFile(new URL('../examples/finance/worker.mjs', import.meta.url), 'utf8')
   const output = { format: 'web-v1', html, worker }
-  const digest = createHash('sha256').update(JSON.stringify(output)).digest('hex')
+  const digest = sha256(output)
   await db.batch([
     db.prepare('INSERT INTO gadgets(id,name,draft_spec_json,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?)').bind(appId, 'Finance QA', JSON.stringify(spec), owner, date, date),
     db.prepare('INSERT INTO projects(id,name,created_by,created_at,updated_at) VALUES(?,?,?,?,?)').bind(projectId, 'Finance QA', owner, date, date),
@@ -66,4 +81,22 @@ export async function testWebApp({ api, runtimes, ids }) {
   assert.equal(result.status, 'ready')
   assert.ok(!JSON.stringify(result).includes('test-only hidden value'))
   console.log('PASS: Factory stages and publishes a Web App, sandboxed HTML opens and a real Worker Loader reads all authorized Data pages')
+}
+
+export async function testUnotFactoryBuild({ api, runtimes }) {
+  const db = await runtimes.alpha.getD1Database('DB')
+  const bucket = await runtimes.alpha.getR2Bucket('FILES')
+  const { owner_id: owner } = await db.prepare('SELECT owner_id FROM server').first()
+  const repo = randomUUID(), build = randomUUID(), sha = 'b'.repeat(40), date = new Date().toISOString()
+  await db.batch([
+    db.prepare('INSERT INTO projects(id,name,created_by,created_at,updated_at) VALUES(?,?,?,?,?)').bind(gameProjectId, 'Farm QA', owner, date, date),
+    db.prepare("INSERT INTO project_repositories(id,project_id,provider,host,external_id,slug,default_branch,created_by,created_at) VALUES(?,?,'artifacts','https://git.example.com',?,'farm-qa','main',?,?)").bind(repo, gameProjectId, repo, owner, date),
+    db.prepare("INSERT INTO project_releases(id,project_id,repository_id,repository,tag,version,sha,created_by,created_at) VALUES(?,?,?,'farm-qa','v1.0.0','1.0.0',?,?,?)").bind(randomUUID(), gameProjectId, repo, sha, owner, date),
+    db.prepare("INSERT INTO project_builds(id,project_id,repository_id,ref,sha,state,destination,digest,created_at) VALUES(?,?,?,'refs/tags/v1.0.0',?,'ready',?,?,?)").bind(build, gameProjectId, repo, sha, JSON.stringify(gameTarget), gameDigest, date),
+  ])
+  await bucket.put(`factory-builds/${gameProjectId}/${build}.json`, JSON.stringify({ target: gameTarget, output: { files: gameFiles } }))
+  const result = (await api('alpha', `/api/projects/${gameProjectId}/builds/${build}/stage`, { method: 'POST' })).payload
+  assert.equal(result.previewUrl, gameUrl)
+  assert.equal(result.appRevision, null)
+  console.log('PASS: Factory stages tagged Unot artifacts with the original game, files, commit, digest and release contract')
 }

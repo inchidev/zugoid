@@ -145,9 +145,6 @@ export async function enableZugoidFactory(accessToken: string, accountId: string
   const bindings: Record<string, unknown>[] = (current.bindings ?? []).filter(binding => !names.has(binding.name)).map(binding => ({ type: 'inherit', name: binding.name }))
   bindings.push({ type: 'durable_object_namespace', name: 'FACTORY_COMPUTE', class_name: 'FactoryComputeDurableObject' },
     { type: 'artifacts', name: 'FACTORY_CODE', namespace }, { type: 'plain_text', name: 'FACTORY_IMAGE', text: image }, { type: 'plain_text', name: 'FACTORY_POLICY', text: JSON.stringify(limits) })
-  if (release.manifest.capabilities?.includes('factory-web-apps-v1') && !bindings.some(binding => binding.name === 'APP_WORKER_LOADER')) {
-    bindings.push({ type: 'worker_loader', name: 'APP_WORKER_LOADER' })
-  }
   // Re-upload only the installed, checksum-verified immutable release. Keep original data, assets, secrets and integrations.
   const form = new FormData()
   form.append('metadata', JSON.stringify({ main_module: workerMainModule(release), compatibility_date: release.manifest.compatibilityDate, compatibility_flags: release.manifest.compatibilityFlags,

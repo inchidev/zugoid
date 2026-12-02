@@ -606,9 +606,6 @@ export function updateWorkerBindings(
     .filter(binding => binding.name && !replaced.has(binding.name))
     .map(binding => ({ type: 'inherit', name: binding.name }))
   const currentNames = new Set(current.map(binding => binding.name))
-  if (manifest.capabilities?.includes('factory-web-apps-v1') && currentNames.has('FACTORY_CODE') && !currentNames.has('APP_WORKER_LOADER')) {
-    bindings.push({ type: 'worker_loader', name: 'APP_WORKER_LOADER' })
-  }
   if (!currentNames.has('PUBLIC_ORIGIN') && options.publicOrigin) {
     bindings.push({ type: 'plain_text', name: 'PUBLIC_ORIGIN', text: options.publicOrigin })
   }
