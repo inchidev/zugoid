@@ -56,6 +56,16 @@ const runtimeQ = useQuery({
   enabled: computed(() => Boolean(selectedId.value && (preview.value || activeSummary.value?.publishedVersion) && !editing.value)),
   refetchInterval: 10_000,
 })
+const webAppEndpoint = computed(() => {
+  const runtime = runtimeQ.data.value
+  if (!runtime?.web) return ''
+  const params = new URLSearchParams({ version: String(runtime.gadget.version) })
+  if (factoryPreview.value && typeof route.query.factory === 'string' && typeof route.query.build === 'string') {
+    params.set('factory', route.query.factory)
+    params.set('build', route.query.build)
+  }
+  return `/api/gadgets/${encodeURIComponent(runtime.gadget.id)}/web?${params}`
+})
 const resourcesQ = useQuery({
   queryKey: computed(() => ['data-resources', serverId.value]),
   queryFn: () => api<DataResourcesDTO>(`/api/servers/${serverId.value}/data-resources`),
@@ -470,6 +480,9 @@ function roleAccessLabel(role: RoleDTO) {
       </div>
     </main>
 
+    <main v-else-if="webAppEndpoint && runtimeQ.data.value" class="min-h-0 flex-1">
+      <AppsWebFrame :key="webAppEndpoint" :endpoint="webAppEndpoint" :title="runtimeQ.data.value.gadget.name" />
+    </main>
     <main v-else class="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
       <LayoutSkeleton v-if="runtimeQ.isPending.value" variant="table" class="mx-auto max-w-7xl" />
       <div v-else-if="runtimeQ.error.value" class="mx-auto max-w-7xl"><UAlert color="error" title="Could not open this app" :description="errorMessage(runtimeQ.error.value)" /></div>

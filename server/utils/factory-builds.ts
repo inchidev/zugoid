@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { buildInput, pipelineTargets, type ProjectBuild, type PipelineTarget } from '../../shared/factory-builds'
 import { appPath } from '../../shared/paths'
+import type { GadgetWebBuild } from '../../shared/gadgets'
 import { newId, nowIso } from '../../shared/ids'
 import type { ZugoidEnv } from '../../workers/env'
 import { artifactsGrant } from './factory-artifacts'
@@ -16,7 +17,11 @@ import { listProjectRepositories, requireProject } from './project-service'
 type BuildRow = ProjectBuild & { sandbox: string | null; destination: string; startedAt: string | null }
 const columns = 'id, repository_id AS repositoryId, ref, sha, state, destination, sandbox, log, digest, preview_url AS previewUrl, app_revision AS appRevision, published_version AS publishedVersion, created_at AS createdAt, started_at AS startedAt'
 const gameOutput = z.object({ files: z.record(z.string(), z.base64()) }).strict()
-const appOutput = z.object({ spec: gadgetSpecSchema, name: z.string().trim().min(1).max(80).optional(), description: z.string().max(500).optional() }).strict()
+const webAppOutput = z.object({ format: z.literal('web-v1'), html: z.string().min(1).max(512_000), worker: z.string().min(1).max(512_000) }).strict()
+const appOutput = z.union([
+  z.object({ spec: gadgetSpecSchema, name: z.string().trim().min(1).max(80).optional(), description: z.string().max(500).optional() }).strict(),
+  webAppOutput,
+])
 const unotResult = z.object({ game: z.string(), digest: z.string(), previewUrl: z.url() })
 const objectKey = (project: string, build: string) => `factory-builds/${project}/${build}.json`
 const gameOrigin = 'https://dev.unot.app'
@@ -227,7 +232,8 @@ export async function stageBuild(env: ZugoidEnv, actor: Membership, project: str
     url = preview.href
   } else {
     const payload = appOutput.parse(envelope.output)
-    const preview = await previewGadgetBuild(env, actor, target.app, payload)
+    if (await digest(JSON.stringify(payload)) !== build.digest) fail(409, 'build_changed', 'The checked build has changed')
+    const preview = await previewGadgetBuild(env, actor, target.app, await appBuildInput(env, actor, target.app, payload))
     revision = preview.gadget.version
     url = appPath(target.app) + '&' + new URLSearchParams({ preview: '1', factory: project, build: id })
   }
@@ -252,8 +258,10 @@ async function appArtifact(env: ZugoidEnv, actor: Membership, project: string, i
 }
 
 export async function previewAppBuild(env: ZugoidEnv, actor: Membership, project: string, id: string) {
-  const { target, payload } = await appArtifact(env, actor, project, id)
-  return previewGadgetBuild(env, actor, target.app, payload)
+  const { build, target, payload } = await appArtifact(env, actor, project, id)
+  const preview = await previewGadgetBuild(env, actor, target.app, await appBuildInput(env, actor, target.app, payload))
+  if (preview.web && preview.gadget.version !== build.appRevision) fail(409, 'stale_gadget', 'The App draft changed. Stage a new build to preview it.')
+  return preview
 }
 
 export async function publishAppBuild(env: ZugoidEnv, actor: Membership, project: string, id: string) {
@@ -261,5 +269,35 @@ export async function publishAppBuild(env: ZugoidEnv, actor: Membership, project
   const { build, target, payload } = await appArtifact(env, actor, project, id)
   if (!await isProjectRelease(env, project, build)) fail(409, 'build_not_release', 'Build a tag created in Project Versions before publishing')
   if (build.publishedVersion) return getGadgetDetail(env, actor, target.app)
-  return publishGadget(env, actor, target.app, build.appRevision!, { id, ...payload })
+  if ('spec' in payload) return publishGadget(env, actor, target.app, build.appRevision!, { id, ...payload })
+  const draft = await getGadgetDetail(env, actor, target.app)
+  return publishGadget(env, actor, target.app, build.appRevision!, {
+    id, spec: draft.draftSpec, web: { projectId: project, buildId: id, digest: build.digest! },
+  })
+}
+
+async function appBuildInput(env: ZugoidEnv, actor: Membership, app: string, payload: z.infer<typeof appOutput>) {
+  if ('spec' in payload) return payload
+  if (!env.APP_WORKER_LOADER) fail(409, 'app_loader_missing', 'Connect a Worker Loader to preview a Web App.')
+  const draft = await getGadgetDetail(env, actor, app)
+  return { spec: draft.draftSpec, web: true, revision: draft.draftRevision }
+}
+
+export async function previewWebAppArtifact(env: ZugoidEnv, actor: Membership, app: string, project: string, id: string, version: number) {
+  const { build, target, payload } = await appArtifact(env, actor, project, id)
+  if (target.app !== app || 'spec' in payload) fail(404, 'not_found', 'Web App build not found')
+  const draft = await getGadgetDetail(env, actor, app)
+  if (draft.draftRevision !== build.appRevision || version !== draft.draftRevision) fail(409, 'stale_gadget', 'The App draft changed. Stage a new build to preview it.')
+  return { payload, spec: draft.draftSpec, authorization: actor.authorization }
+}
+
+export async function readPublishedWebArtifact(env: ZugoidEnv, app: string, reference: GadgetWebBuild) {
+  const object = await env.FILES?.get(objectKey(reference.projectId, reference.buildId))
+  if (!object) fail(409, 'build_missing', 'The published App package is unavailable')
+  const envelope = await object.json<{ target: PipelineTarget; output: unknown }>()
+  const payload = webAppOutput.parse(envelope.output)
+  if (envelope.target?.kind !== 'app' || envelope.target.app !== app || await digest(JSON.stringify(payload)) !== reference.digest) {
+    fail(409, 'build_changed', 'The published App package has changed')
+  }
+  return payload
 }

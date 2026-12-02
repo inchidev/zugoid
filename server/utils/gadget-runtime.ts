@@ -1,5 +1,6 @@
 import type { AuthorizationContext } from '../../shared/authorization'
 import type { GadgetBinding, GadgetRuntimeDTO, GadgetSpec } from '../../shared/gadgets'
+import { z } from 'zod'
 import { newId, nowIso } from '../../shared/ids'
 import type { DatabaseValue } from '../../shared/database'
 import type { DatabaseItemDTO } from '../../shared/types'
@@ -25,7 +26,8 @@ async function requireRuntimeAccess(env: ZugoidEnv, actor: Membership, gadgetId:
   return { gadget, authorization: access ? undefined : actor.authorization }
 }
 
-type PublishedGadget = { name: string, description: string, spec: GadgetSpec }
+const webBuildSchema = z.object({ projectId: z.string().uuid(), buildId: z.string().uuid(), digest: z.string().regex(/^[a-f0-9]{64}$/) })
+type PublishedGadget = { name: string, description: string, spec: GadgetSpec, web?: z.infer<typeof webBuildSchema> }
 
 async function loadPublishedGadget(env: ZugoidEnv, gadget: GadgetRow, authorization?: AuthorizationContext): Promise<PublishedGadget> {
   const row = await env.DB.prepare(
@@ -33,9 +35,13 @@ async function loadPublishedGadget(env: ZugoidEnv, gadget: GadgetRow, authorizat
   ).bind(gadget.id, gadget.publishedVersion).first<{ name: string, description: string, specJson: string }>()
   if (!row) fail(409, 'gadget_version_missing', 'The published App Version is missing')
   let value: unknown
-  try { value = JSON.parse(row.specJson) }
+  let web: PublishedGadget['web']
+  try {
+    value = JSON.parse(row.specJson)
+    web = z.object({ web: webBuildSchema.optional() }).parse(value).web
+  }
   catch { fail(409, 'gadget_version_invalid', 'The published App Version is invalid') }
-  return { name: row.name, description: row.description, spec: await validateGadgetSpec(env, value, { publish: true, authorization, spaceId: gadget.spaceId }) }
+  return { name: row.name, description: row.description, web, spec: await validateGadgetSpec(env, value, { publish: true, authorization, spaceId: gadget.spaceId }) }
 }
 
 function projectItem(item: DatabaseItemDTO, binding: GadgetBinding): DatabaseItemDTO {
@@ -47,7 +53,17 @@ function projectItem(item: DatabaseItemDTO, binding: GadgetBinding): DatabaseIte
 export async function openGadget(env: ZugoidEnv, actor: Membership, gadgetId: string): Promise<GadgetRuntimeDTO> {
   const { gadget, authorization } = await requireRuntimeAccess(env, actor, gadgetId)
   const published = await loadPublishedGadget(env, gadget, authorization)
-  return renderGadget(env, { id: gadget.id, name: published.name, description: published.description, version: gadget.publishedVersion! }, published.spec, authorization)
+  const info = { id: gadget.id, name: published.name, description: published.description, version: gadget.publishedVersion! }
+  if (published.web) return { gadget: info, spec: published.spec, datasets: [], web: true }
+  return renderGadget(env, info, published.spec, authorization)
+}
+
+export async function requirePublishedWebApp(env: ZugoidEnv, actor: Membership, gadgetId: string, version: number) {
+  const { gadget, authorization } = await requireRuntimeAccess(env, actor, gadgetId)
+  if (version !== gadget.publishedVersion) fail(409, 'app_version_changed', 'The App was updated. Reopen it to use the new version.')
+  const { spec, web } = await loadPublishedGadget(env, gadget, authorization)
+  if (!web) fail(404, 'not_found', 'Web App not found')
+  return { ...web, spec, authorization }
 }
 
 /** Use the editor's own Data access for Preview. Only published Apps can invoke actions. */
@@ -56,12 +72,14 @@ export async function previewGadget(env: ZugoidEnv, actor: Membership, gadgetId:
   return renderGadget(env, { id: draft.id, name: draft.name, description: draft.description, version: draft.draftRevision }, draft.draftSpec, actor.authorization)
 }
 
-export async function previewGadgetBuild(env: ZugoidEnv, actor: Membership, gadgetId: string, input: { spec: GadgetSpec; name?: string; description?: string }) {
+export async function previewGadgetBuild(env: ZugoidEnv, actor: Membership, gadgetId: string, input: { spec: GadgetSpec; name?: string; description?: string; web?: boolean; revision?: number }): Promise<GadgetRuntimeDTO> {
   if (!canManageGadgets(actor)) fail(403, 'forbidden', 'Missing permission')
   const app = await requireGadget(env, gadgetId, actor.authorization)
+  if (input.revision !== undefined && input.revision !== app.draftRevision) fail(409, 'stale_gadget', 'The App draft changed. Try staging again.')
   const spec = await validateGadgetSpec(env, input.spec, { publish: true, authorization: actor.authorization, spaceId: app.spaceId })
-  return renderGadget(env, { id: app.id, name: input.name ?? app.name, description: input.description ?? app.description,
-    version: app.draftRevision }, spec, actor.authorization)
+  const gadget = { id: app.id, name: input.name ?? app.name, description: input.description ?? app.description, version: app.draftRevision }
+  if (input.web) return { gadget, spec, datasets: [], web: true }
+  return renderGadget(env, gadget, spec, actor.authorization)
 }
 
 async function renderGadget(env: ZugoidEnv, gadget: GadgetRuntimeDTO['gadget'], spec: GadgetSpec, authorization?: AuthorizationContext): Promise<GadgetRuntimeDTO> {

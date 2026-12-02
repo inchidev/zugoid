@@ -18,6 +18,7 @@ export type ZugoidEnv = {
   FACTORY_LIZARD_PROJECT?: string
   FACTORY_PIPELINE_PROJECTS?: string
   FACTORY_UNOT_KEY?: string
+  APP_WORKER_LOADER?: WorkerLoader
   /** Dedicated repository integration, separate from GitHub sign-in. Never exposed to compute. */
   GITHUB_AGENT_APP_ID?: string
   GITHUB_AGENT_APP_PRIVATE_KEY?: string

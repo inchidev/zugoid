@@ -16,6 +16,7 @@ import { testMcpMessages } from './test-mcp-messages.mjs'
 import { testAgentRoles } from './test-agent-roles.mjs'
 import { testRoleManagement } from './test-role-management.mjs'
 import { testGadgetAuthorization } from './test-gadget-authorization.mjs'
+import { testWebApp, testWebAppTargets } from './test-web-app.mjs'
 import { testInbox } from './test-inbox.mjs'
 import { testInboundMail } from './test-inbound-mail.mjs'
 import { testAccounts } from './test-accounts.mjs'
@@ -139,6 +140,7 @@ try {
             d1Databases: { DB: name },
             r2Buckets: basicStorage ? {} : { FILES: name + '-files', BACKUPS: name + '-backups' },
             kvNamespaces: { TICKETS: name + '-tickets' },
+            workerLoaders: { APP_WORKER_LOADER: {} },
             durableObjects: Object.fromEntries(
               Object.entries(classes).map(([binding, className]) => [
                 binding,
@@ -172,6 +174,7 @@ try {
               ZUGOID_VERSION: '0.2.0-alpha.8',
               ...(basicStorage ? {} : { BACKUP_BUCKET_NAME: name + '-backups' }),
               AUTH_SECRET: (name + '-server-secret-').repeat(4),
+              FACTORY_PIPELINE_PROJECTS: testWebAppTargets,
               INBOUND_EMAIL_SECRET: (name + '-inbound-secret-').repeat(4),
               APP_NAME: name,
               ADMIN_USERNAME: 'owner',
@@ -393,6 +396,7 @@ try {
   await testRoleManagement({ api, runtimes, ids, memberId })
   await testAgentRoles({ api, runtimes, ids, memberId })
   await testGadgetAuthorization({ api, runtimes, ids, memberId })
+  if (!basicStorage) await testWebApp({ api, runtimes, ids })
   await testMcpOAuth({ api, runtimes, origins, ids, cookies, memberId })
   await testMcpMessages({ api, runtimes, origins, ids, cookies, memberId })
   const recoveryDb = await runtimes.alpha.getD1Database('DB')
