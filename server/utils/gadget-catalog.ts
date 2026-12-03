@@ -1,5 +1,5 @@
 import { authorize, AuthorizationError, ServerAction, type AuthorizationContext } from '../../shared/authorization'
-import { emptyGadgetSpec, type GadgetDetailDTO, type GadgetListDTO, type GadgetSpec, type GadgetSummaryDTO } from '../../shared/gadgets'
+import { emptyGadgetSpec, type GadgetDetailDTO, type GadgetListDTO, type GadgetSpec, type GadgetSummaryDTO, type GadgetWebBuild } from '../../shared/gadgets'
 import { newId, nowIso } from '../../shared/ids'
 import { Permission } from '../../shared/permissions'
 import { creationSpaceId, spaceResourceDenied, spaceSql } from '../../shared/spaces'
@@ -145,7 +145,7 @@ export async function updateGadget(
 }
 
 export async function publishGadget(env: ZugoidEnv, actor: GadgetActor, id: string, revision: number,
-  build?: { id: string; spec: GadgetSpec; name?: string; description?: string }): Promise<GadgetDetailDTO> {
+  build?: { id: string; spec: GadgetSpec; name?: string; description?: string; web?: GadgetWebBuild }): Promise<GadgetDetailDTO> {
   if (!canManageGadgets(actor)) fail(403, 'forbidden', 'Managing Apps also requires Manage data')
   const current = await requireGadget(env, id, actor.authorization)
   if (current.draftRevision !== revision) fail(409, 'stale_gadget', 'This App changed elsewhere. Reload and try again.')
@@ -162,7 +162,7 @@ export async function publishGadget(env: ZugoidEnv, actor: GadgetActor, id: stri
     env.DB.prepare(
       `INSERT INTO gadget_versions (id, gadget_id, version, name, description, spec_json, created_by, created_at)
        SELECT ?, id, ?, ?, ?, ?, ?, ? FROM gadgets WHERE id = ? AND draft_revision = ? AND published_version IS ?`,
-    ).bind(versionId, version, name, description, JSON.stringify(spec), actor.user.id, now, id, revision, current.publishedVersion),
+    ).bind(versionId, version, name, description, JSON.stringify(build?.web ? { ...spec, web: build.web } : spec), actor.user.id, now, id, revision, current.publishedVersion),
     env.DB.prepare(
       `INSERT INTO grants (id, role_id, permissions, gadget_version_id, created_by, created_at)
        SELECT lower(hex(randomblob(16))), access.role_id, access.permissions, versions.id, ?, ?

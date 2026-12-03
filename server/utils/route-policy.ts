@@ -217,6 +217,8 @@ export const ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
   'gadgets/[id]/actions.post': inSpace('gadget', 'id', 'app.create'),
   'gadgets/[id]/publish.post': inSpace('gadget', 'id', 'app.create'),
   'gadgets/[id]/runtime.get': inSpace('gadget', 'id', 'app.read'),
+  'gadgets/[id]/web.get': inSpace('gadget', 'id', 'app.read'),
+  'gadgets/[id]/web.post': inSpace('gadget', 'id', 'app.read'),
   'git-connections/[id].delete': onServer('git-connections.delete'),
   'git-connections/gitea.post': onServer('git-connections-gitea.create'),
   'git-connections/gitlab.post': onServer('git-connections-gitlab.create'),

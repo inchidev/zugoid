@@ -73,4 +73,7 @@ export type GadgetRuntimeDTO = {
   gadget: Pick<GadgetSummaryDTO, 'id' | 'name' | 'description'> & { version: number }
   spec: GadgetSpec
   datasets: GadgetRuntimeDatasetDTO[]
+  web?: true
 }
+
+export type GadgetWebBuild = { projectId: string; buildId: string; digest: string }

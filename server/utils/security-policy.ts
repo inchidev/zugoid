@@ -29,7 +29,7 @@ export function serverContentSecurityPolicy(frameAncestors: string): string {
     `script-src 'self' https://challenges.cloudflare.com ${NUXT_ERROR_404_SCRIPT_HASH}`,
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self' data:",
-    'frame-src https://challenges.cloudflare.com',
+    "frame-src 'self' https://challenges.cloudflare.com",
     "object-src 'none'",
     `frame-ancestors ${frameAncestors}`,
     "base-uri 'self'",

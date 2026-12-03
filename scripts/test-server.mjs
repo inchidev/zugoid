@@ -16,6 +16,7 @@ import { testMcpMessages } from './test-mcp-messages.mjs'
 import { testAgentRoles } from './test-agent-roles.mjs'
 import { testRoleManagement } from './test-role-management.mjs'
 import { testGadgetAuthorization } from './test-gadget-authorization.mjs'
+import { testFactoryTargets, testUnotBuildReceiver, testUnotFactoryBuild, testWebApp } from './test-web-app.mjs'
 import { testInbox } from './test-inbox.mjs'
 import { testInboundMail } from './test-inbound-mail.mjs'
 import { testAccounts } from './test-accounts.mjs'
@@ -139,6 +140,7 @@ try {
             d1Databases: { DB: name },
             r2Buckets: basicStorage ? {} : { FILES: name + '-files', BACKUPS: name + '-backups' },
             kvNamespaces: { TICKETS: name + '-tickets' },
+            workerLoaders: { APP_WORKER_LOADER: {} },
             durableObjects: Object.fromEntries(
               Object.entries(classes).map(([binding, className]) => [
                 binding,
@@ -152,6 +154,7 @@ try {
               const mcp = await outboundMcpFixture(request)
               if (mcp) return mcp
               const url = new URL(request.url)
+              if (url.origin === 'https://dev.unot.app' && url.pathname === '/internal/factory/heavy') return testUnotBuildReceiver(request)
               if (url.hostname === 'preview.example.test') {
                 if (url.pathname === '/redirect-private') return new Response(null, { status: 302, headers: { Location: 'http://169.254.169.254/' } })
                 if (url.pathname === '/image.png') return new Response(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7foAAAAASUVORK5CYII=', 'base64'), { headers: { 'Content-Type': 'image/png' } })
@@ -172,6 +175,8 @@ try {
               ZUGOID_VERSION: '0.2.0-alpha.8',
               ...(basicStorage ? {} : { BACKUP_BUCKET_NAME: name + '-backups' }),
               AUTH_SECRET: (name + '-server-secret-').repeat(4),
+              FACTORY_PIPELINE_PROJECTS: testFactoryTargets,
+              FACTORY_UNOT_KEY: 'unot-integration-only',
               INBOUND_EMAIL_SECRET: (name + '-inbound-secret-').repeat(4),
               APP_NAME: name,
               ADMIN_USERNAME: 'owner',
@@ -393,6 +398,10 @@ try {
   await testRoleManagement({ api, runtimes, ids, memberId })
   await testAgentRoles({ api, runtimes, ids, memberId })
   await testGadgetAuthorization({ api, runtimes, ids, memberId })
+  if (!basicStorage) {
+    await testWebApp({ api, runtimes, ids })
+    await testUnotFactoryBuild({ api, runtimes })
+  }
   await testMcpOAuth({ api, runtimes, origins, ids, cookies, memberId })
   await testMcpMessages({ api, runtimes, origins, ids, cookies, memberId })
   const recoveryDb = await runtimes.alpha.getD1Database('DB')
