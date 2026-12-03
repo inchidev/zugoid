@@ -1,6 +1,6 @@
 {
   "name": "@zugoid/deployment-core",
-  "version": "0.3.10",
+  "version": "0.3.11",
   "description": "Cloudflare server provisioning and updates for Zugoid servers",
   "type": "module",
   "license": "BUSL-1.1",
