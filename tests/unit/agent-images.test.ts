@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
-import { streamText } from 'ai'
+import { jsonSchema, streamText, tool } from 'ai'
 import { createWorkersAI } from 'workers-ai-provider'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { INIT_SQL } from '../../server/utils/db'
@@ -68,4 +68,20 @@ it('reads each Workers AI delta once when both response formats carry it', async
   const ai = createWorkersAI({ binding: { run: async () => new Response(sse).body! } as never })
   const result = streamText({ model: ai('@cf/meta/llama-4-scout-17b-16e-instruct'), prompt: 'Read the receipt.' })
   expect(await result.text).toBe('75,000 VND.')
+})
+
+it('reads each mirrored Workers AI tool argument once', async () => {
+  const delta = (args: string, name?: string) => ({
+    tool_calls: [{ arguments: args, ...(name ? { name } : {}) }],
+    choices: [{ delta: { tool_calls: [{ index: 0, ...(name ? { id: 'call_receipt', type: 'function' } : {}), function: { arguments: args, ...(name ? { name } : {}) } }] } }],
+  })
+  const frames = [delta('{"amount":', 'preview_receipt'), delta('75000}'), { choices: [{ finish_reason: 'tool_calls' }] }]
+  const sse = frames.map(frame => `data: ${JSON.stringify(frame)}\n\n`).join('') + 'data: [DONE]\n\n'
+  const ai = createWorkersAI({ binding: { run: async () => new Response(sse).body! } as never })
+  const result = streamText({
+    model: ai('@cf/meta/llama-4-scout-17b-16e-instruct'),
+    prompt: 'Preview the receipt.',
+    tools: { preview_receipt: tool({ inputSchema: jsonSchema({ type: 'object', properties: { amount: { type: 'number' } }, required: ['amount'] }) }) },
+  })
+  expect(await result.toolCalls).toEqual([expect.objectContaining({ toolName: 'preview_receipt', input: { amount: 75000 } })])
 })
