@@ -1,4 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
+import { streamText } from 'ai'
+import { createWorkersAI } from 'workers-ai-provider'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { INIT_SQL } from '../../server/utils/db'
 import { d1 } from '../helpers/sqlite-d1'
@@ -16,7 +18,7 @@ beforeEach(() => {
     ('image-far-1','x','elsewhere','${owner}','far','c.png','image/png',4,'2026-01-01')`)
   sqlite.exec("INSERT INTO channels(id,type,name,parent_id,parent_message_id,created_at) VALUES('parent','text','general',NULL,NULL,'2026-01-01'),('thread','thread','t','parent','m','2026-01-01')")
   const files = { get: vi.fn(async () => ({ size: bytes.byteLength, arrayBuffer: async () => bytes.buffer })) }
-  env = { DB: d1(sqlite), FILES: files } as unknown as ZugoidEnv
+  env = { DB: d1(sqlite), FILES: files, AI: {} } as unknown as ZugoidEnv
 })
 afterEach(() => sqlite.close())
 
@@ -57,4 +59,13 @@ it('reads OpenRouter modalities for models saved without them', async () => {
   expect(await modelAcceptsImages(env, 'zugoid:openrouter:vision/known', transport)).toBe(true)
   expect(transport).toHaveBeenCalledTimes(1)
   expect(await modelAcceptsImages(env, '@cf/meta/llama', transport)).toBe(false)
+})
+
+it('reads each Workers AI delta once when both response formats carry it', async () => {
+  const delta = (content: string, response: string | number = content) => ({ response, choices: [{ delta: { content } }] })
+  const frames = [delta('75', 75), delta(','), delta('000'), { response: ' VND' }, { choices: [{ delta: { content: '.' }, finish_reason: 'stop' }] }]
+  const sse = frames.map(frame => `data: ${JSON.stringify(frame)}\n\n`).join('') + 'data: [DONE]\n\n'
+  const ai = createWorkersAI({ binding: { run: async () => new Response(sse).body! } as never })
+  const result = streamText({ model: ai('@cf/meta/llama-4-scout-17b-16e-instruct'), prompt: 'Read the receipt.' })
+  expect(await result.text).toBe('75,000 VND.')
 })

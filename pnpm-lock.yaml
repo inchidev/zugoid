@@ -23,6 +23,11 @@ overrides:
   esbuild@>=0.27.3 <0.28.1: 0.28.1
   uuid@<11.1.1: 11.1.1
 
+patchedDependencies:
+  workers-ai-provider@4.0.0:
+    hash: cd03d8316257313cebf3aafc2e14d95f291642243a0494aa690f274f0c16a894
+    path: patches/workers-ai-provider@4.0.0.patch
+
 importers:
 
   .:
@@ -191,7 +196,7 @@ importers:
         version: 5.3.1(@vue/compiler-sfc@3.5.44)(esbuild@0.28.1)(pinia@4.0.3(@vue/devtools-api@8.2.1)(typescript@5.9.2)(vue@3.5.42(typescript@5.9.2)))(rolldown@1.2.16)(rollup@4.67.4)(vite@8.3.5(@types/node@24.19.0)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.13)(yaml@2.9.0))(vue@3.5.42(typescript@5.9.2))
       workers-ai-provider:
         specifier: 4.0.0
-        version: 4.0.0(@ai-sdk/anthropic@4.0.49(zod@4.6.7))(@ai-sdk/google@4.0.64(zod@4.6.7))(@ai-sdk/openai@4.0.58(zod@4.6.7))(@ai-sdk/provider@4.0.10)(ai@7.0.92(zod@4.6.7))
+        version: 4.0.0(patch_hash=cd03d8316257313cebf3aafc2e14d95f291642243a0494aa690f274f0c16a894)(@ai-sdk/anthropic@4.0.49(zod@4.6.7))(@ai-sdk/google@4.0.64(zod@4.6.7))(@ai-sdk/openai@4.0.58(zod@4.6.7))(@ai-sdk/provider@4.0.10)(ai@7.0.92(zod@4.6.7))
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -17247,7 +17252,7 @@ snapshots:
       '@cloudflare/workerd-linux-arm64': 1.20260926.1
       '@cloudflare/workerd-windows-64': 1.20260926.1
 
-  workers-ai-provider@4.0.0(@ai-sdk/anthropic@4.0.49(zod@4.6.7))(@ai-sdk/google@4.0.64(zod@4.6.7))(@ai-sdk/openai@4.0.58(zod@4.6.7))(@ai-sdk/provider@4.0.10)(ai@7.0.92(zod@4.6.7)):
+  workers-ai-provider@4.0.0(patch_hash=cd03d8316257313cebf3aafc2e14d95f291642243a0494aa690f274f0c16a894)(@ai-sdk/anthropic@4.0.49(zod@4.6.7))(@ai-sdk/google@4.0.64(zod@4.6.7))(@ai-sdk/openai@4.0.58(zod@4.6.7))(@ai-sdk/provider@4.0.10)(ai@7.0.92(zod@4.6.7)):
     dependencies:
       '@ai-sdk/provider': 4.0.10
       ai: 7.0.92(zod@4.6.7)

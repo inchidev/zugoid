@@ -1,0 +1,30 @@
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 764cbf5325502a9836710b1c218e03d2356cd192..32964a6c28e8076ca20fe3417e295ec73352b183 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -705,7 +705,7 @@ function getMappedStream(response, salvageContext) {
+ 			const nativeResponse = chunk.response;
+ 			if (nativeResponse != null && nativeResponse !== "") {
+ 				const responseText = String(nativeResponse);
+-				if (responseText.length > 0) if (bufferContentForSalvage) contentBuffer += responseText;
++				if (responseText.length > 0 && responseText !== choices?.[0]?.delta?.content) if (bufferContentForSalvage) contentBuffer += responseText;
+ 				else {
+ 					if (reasoningId) {
+ 						controller.enqueue({
+diff --git a/src/streaming.ts b/src/streaming.ts
+index 114d54f70ad03f9acb7f57886bc03961c2938cd5..3bb9da24b3565d68c5af426494d153cbb825c4e8 100644
+--- a/src/streaming.ts
++++ b/src/streaming.ts
+@@ -164,10 +164,11 @@ export function getMappedStream(
+ 				}
+ 
+ 				// --- Native format: top-level `response` field ---
++				// A hybrid frame may mirror the same text under both response formats.
+ 				const nativeResponse = chunk.response;
+ 				if (nativeResponse != null && nativeResponse !== "") {
+ 					const responseText = String(nativeResponse);
+-					if (responseText.length > 0) {
++					if (responseText.length > 0 && responseText !== choices?.[0]?.delta?.content) {
+ 						if (bufferContentForSalvage) {
+ 							contentBuffer += responseText;
+ 						} else {
