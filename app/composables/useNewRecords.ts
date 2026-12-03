@@ -1,47 +1,90 @@
-import { ref } from 'vue'
+import { ref, shallowReactive, shallowRef } from 'vue'
 import type { DatabaseValue } from '~~/shared/database'
+import { newId } from '~~/shared/ids'
 import type { DatabaseItemDTO } from '~~/shared/types'
 
 type Values = Record<string, DatabaseValue>
-type PendingRecord = { key: number; databaseId: string; title: string }
+type RecordData = { title: string; values: Values }
+type RecordPatch = Partial<RecordData>
+type PendingRecord = RecordData & {
+  key: number
+  databaseId: string
+  requestId: string
+  attempt: RecordData | null
+  saving: boolean
+  error: unknown
+}
 
 /**
- * Records typed into the New record row. Each one shows at once as a pending row
- * and is created one after another, so they keep the order they were typed in.
- * The database and starting values are fixed when the title is entered: the page
- * may change view or reload while earlier records are still saving.
+ * Create rows in the order they were started. Inputs stay editable while a POST
+ * runs, and changes made since that request become edits on the saved record.
  */
 export function useNewRecords(
-  create: (databaseId: string, title: string, values: Values) => Promise<DatabaseItemDTO>,
+  create: (databaseId: string, title: string, values: Values, requestId: string) => Promise<DatabaseItemDTO>,
   handlers: {
-    onCreated: (databaseId: string, item: DatabaseItemDTO) => void
-    onFailed: (title: string, error: unknown) => void
+    onCreated: (databaseId: string, item: DatabaseItemDTO, key: number, patch: RecordPatch) => void
     onIdle?: () => void
   },
 ) {
-  const pending = ref<PendingRecord[]>([])
-  let nextKey = 0
+  const pending = shallowRef<PendingRecord[]>([])
+  const nextKey = ref(0)
   let queue: Promise<void> = Promise.resolve()
 
-  async function run(record: PendingRecord, values: Values) {
+  function discard(record: PendingRecord) {
+    if (!record.saving) pending.value = pending.value.filter(entry => entry.key !== record.key)
+  }
+
+  async function run(record: PendingRecord) {
+    const sent = record.attempt ??= { title: record.title, values: record.values }
     try {
-      handlers.onCreated(record.databaseId, await create(record.databaseId, record.title, values))
+      const item = await create(record.databaseId, sent.title, sent.values, record.requestId)
+      const patch: RecordPatch = {}
+      if (record.title !== sent.title) patch.title = record.title
+      const changedValues = Object.entries(record.values).filter(([key, value]) => sent.values[key] !== value)
+      if (changedValues.length) patch.values = Object.fromEntries(changedValues)
+      handlers.onCreated(record.databaseId, item, record.key, patch)
     }
     catch (error) {
-      handlers.onFailed(record.title, error)
+      const response = error as { status?: number; statusCode?: number; data?: { error?: { code?: string } } }
+      const status = response?.statusCode ?? response?.status
+      // Validation failed before the insert. A corrected row can send a new
+      // payload; an ambiguous failure must replay the exact original request.
+      if (status === 400 || status === 422 || response?.data?.error?.code === 'schema_changed') record.attempt = null
+      record.error = error
     }
     finally {
-      pending.value = pending.value.filter(entry => entry.key !== record.key)
-      if (!pending.value.length) handlers.onIdle?.()
+      record.saving = false
+      if (!record.error) discard(record)
+      if (!pending.value.some(entry => entry.saving)) handlers.onIdle?.()
     }
   }
 
-  function submit(databaseId: string, title: string, values: Values = {}): Promise<void> {
-    const record = { key: ++nextKey, databaseId, title }
-    pending.value = [...pending.value, record]
-    queue = queue.then(() => run(record, values))
+  function enqueue(record: PendingRecord) {
+    record.error = null
+    record.saving = true
+    queue = queue.then(() => run(record))
     return queue
   }
 
-  return { pending, submit }
+  function submit(databaseId: string, title: string, values: Values = {}): Promise<void> {
+    const record = shallowReactive<PendingRecord>({ key: nextKey.value++, databaseId, title, values, requestId: newId(), attempt: null, saving: false, error: null })
+    pending.value = [...pending.value, record]
+    return enqueue(record)
+  }
+
+  function update(record: PendingRecord, patch: RecordPatch) {
+    if (patch.title !== undefined) record.title = patch.title
+    if (patch.values) record.values = { ...record.values, ...patch.values }
+  }
+
+  function retry(record: PendingRecord) {
+    if (!record.saving) return enqueue(record)
+  }
+
+  async function flush() {
+    await queue
+    return !pending.value.length
+  }
+
+  return { pending, nextKey, submit, update, retry, discard, flush }
 }
