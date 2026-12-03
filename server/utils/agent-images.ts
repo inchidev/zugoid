@@ -13,7 +13,12 @@ const openRouterVision = new Map<string, boolean>()
 /** Unknown capability is attempted; only a model known to be text-only gets a text notice instead. */
 export async function modelAcceptsImages(env: ZugoidEnv, reference: string, transport: typeof fetch = fetch): Promise<boolean> {
   const parsed = parseAgentModelRef(reference)
-  if (!parsed) return !reference.startsWith('@cf/')
+  if (!parsed) {
+    if (!reference.startsWith('@cf/')) return true
+    const { CLOUDFLARE_WORKERS_AI_MODELS } = await import('@earendil-works/pi-ai/providers/cloudflare-workers-ai.models')
+    const models: Readonly<Record<string, { input?: readonly string[] }>> = CLOUDFLARE_WORKERS_AI_MODELS
+    return models[reference]?.input?.includes('image') ?? false
+  }
   const provider = await loadAgentProvider(env, parsed.provider)
   const model = provider?.models.find(item => item.id === parsed.model)
   if (model?.inputs) return model.inputs.includes('image')

@@ -44,6 +44,12 @@ it('tells a text-only model about the image instead of sending it', async () => 
   expect(parts).toEqual([{ type: 'text', text: expect.stringContaining('cannot view images') }])
 })
 
+it('passes a chat attachment to Workers AI Llama 4 Scout as an image', async () => {
+  const model = '@cf/meta/llama-4-scout-17b-16e-instruct'
+  const images = agentImageResolver(env, { channelId: 'thread', initiatedBy: owner }, () => modelAcceptsImages(env, model))
+  expect(await images.parts('[zugoid-image:image-own-1]')).toEqual([{ type: 'image', image: bytes, mediaType: 'image/png' }])
+})
+
 it('reads OpenRouter modalities for models saved without them', async () => {
   sqlite.exec(`INSERT INTO server_settings(key,value,updated_at) VALUES('agents.provider.openrouter','{"kind":"openrouter","name":"OpenRouter","enabled":true,"models":[{"id":"deepseek/flash","api":"chat"},{"id":"vision/known","api":"chat","inputs":["text","image"]}]}','2026-01-01')`)
   const transport = vi.fn(async () => Response.json({ data: { architecture: { input_modalities: ['text'] } } }))
