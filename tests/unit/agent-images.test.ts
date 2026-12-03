@@ -1,4 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
+import { jsonSchema, streamText, tool } from 'ai'
+import { createWorkersAI } from 'workers-ai-provider'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { INIT_SQL } from '../../server/utils/db'
 import { d1 } from '../helpers/sqlite-d1'
@@ -16,7 +18,7 @@ beforeEach(() => {
     ('image-far-1','x','elsewhere','${owner}','far','c.png','image/png',4,'2026-01-01')`)
   sqlite.exec("INSERT INTO channels(id,type,name,parent_id,parent_message_id,created_at) VALUES('parent','text','general',NULL,NULL,'2026-01-01'),('thread','thread','t','parent','m','2026-01-01')")
   const files = { get: vi.fn(async () => ({ size: bytes.byteLength, arrayBuffer: async () => bytes.buffer })) }
-  env = { DB: d1(sqlite), FILES: files } as unknown as ZugoidEnv
+  env = { DB: d1(sqlite), FILES: files, AI: {} } as unknown as ZugoidEnv
 })
 afterEach(() => sqlite.close())
 
@@ -44,6 +46,12 @@ it('tells a text-only model about the image instead of sending it', async () => 
   expect(parts).toEqual([{ type: 'text', text: expect.stringContaining('cannot view images') }])
 })
 
+it('passes a chat attachment to Workers AI Llama 4 Scout as an image', async () => {
+  const model = '@cf/meta/llama-4-scout-17b-16e-instruct'
+  const images = agentImageResolver(env, { channelId: 'thread', initiatedBy: owner }, () => modelAcceptsImages(env, model))
+  expect(await images.parts('[zugoid-image:image-own-1]')).toEqual([{ type: 'image', image: bytes, mediaType: 'image/png' }])
+})
+
 it('reads OpenRouter modalities for models saved without them', async () => {
   sqlite.exec(`INSERT INTO server_settings(key,value,updated_at) VALUES('agents.provider.openrouter','{"kind":"openrouter","name":"OpenRouter","enabled":true,"models":[{"id":"deepseek/flash","api":"chat"},{"id":"vision/known","api":"chat","inputs":["text","image"]}]}','2026-01-01')`)
   const transport = vi.fn(async () => Response.json({ data: { architecture: { input_modalities: ['text'] } } }))
@@ -51,4 +59,29 @@ it('reads OpenRouter modalities for models saved without them', async () => {
   expect(await modelAcceptsImages(env, 'zugoid:openrouter:vision/known', transport)).toBe(true)
   expect(transport).toHaveBeenCalledTimes(1)
   expect(await modelAcceptsImages(env, '@cf/meta/llama', transport)).toBe(false)
+})
+
+it('reads each Workers AI delta once when both response formats carry it', async () => {
+  const delta = (content: string, response: string | number = content) => ({ response, choices: [{ delta: { content } }] })
+  const frames = [delta('75', 75), delta(','), delta('000'), { response: ' VND' }, { choices: [{ delta: { content: '.' }, finish_reason: 'stop' }] }]
+  const sse = frames.map(frame => `data: ${JSON.stringify(frame)}\n\n`).join('') + 'data: [DONE]\n\n'
+  const ai = createWorkersAI({ binding: { run: async () => new Response(sse).body! } as never })
+  const result = streamText({ model: ai('@cf/meta/llama-4-scout-17b-16e-instruct'), prompt: 'Read the receipt.' })
+  expect(await result.text).toBe('75,000 VND.')
+})
+
+it('reads each mirrored Workers AI tool argument once', async () => {
+  const delta = (args: string, name?: string) => ({
+    tool_calls: [{ arguments: args, ...(name ? { name } : {}) }],
+    choices: [{ delta: { tool_calls: [{ index: 0, ...(name ? { id: 'call_receipt', type: 'function' } : {}), function: { arguments: args, ...(name ? { name } : {}) } }] } }],
+  })
+  const frames = [delta('{"amount":', 'preview_receipt'), delta('75000}'), { choices: [{ finish_reason: 'tool_calls' }] }]
+  const sse = frames.map(frame => `data: ${JSON.stringify(frame)}\n\n`).join('') + 'data: [DONE]\n\n'
+  const ai = createWorkersAI({ binding: { run: async () => new Response(sse).body! } as never })
+  const result = streamText({
+    model: ai('@cf/meta/llama-4-scout-17b-16e-instruct'),
+    prompt: 'Preview the receipt.',
+    tools: { preview_receipt: tool({ inputSchema: jsonSchema({ type: 'object', properties: { amount: { type: 'number' } }, required: ['amount'] }) }) },
+  })
+  expect(await result.toolCalls).toEqual([expect.objectContaining({ toolName: 'preview_receipt', input: { amount: 75000 } })])
 })

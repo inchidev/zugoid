@@ -1,0 +1,52 @@
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 764cbf5325502a9836710b1c218e03d2356cd192..9ccfad691b2a385acad3a5b04b7a0215d999720c 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -705,7 +705,7 @@ function getMappedStream(response, salvageContext) {
+ 			const nativeResponse = chunk.response;
+ 			if (nativeResponse != null && nativeResponse !== "") {
+ 				const responseText = String(nativeResponse);
+-				if (responseText.length > 0) if (bufferContentForSalvage) contentBuffer += responseText;
++				if (responseText.length > 0 && responseText !== choices?.[0]?.delta?.content) if (bufferContentForSalvage) contentBuffer += responseText;
+ 				else {
+ 					if (reasoningId) {
+ 						controller.enqueue({
+@@ -728,7 +728,8 @@ function getMappedStream(response, salvageContext) {
+ 					});
+ 				}
+ 			}
+-			if (Array.isArray(chunk.tool_calls)) {
++			const chatToolCalls = choices?.[0]?.delta?.tool_calls;
++			if (Array.isArray(chunk.tool_calls) && !(Array.isArray(chatToolCalls) && chatToolCalls.length)) {
+ 				if (reasoningId) {
+ 					controller.enqueue({
+ 						type: "reasoning-end",
+diff --git a/src/streaming.ts b/src/streaming.ts
+index 114d54f70ad03f9acb7f57886bc03961c2938cd5..42fe5d89fb092cdc686f8295480ee2b9c19382df 100644
+--- a/src/streaming.ts
++++ b/src/streaming.ts
+@@ -164,10 +164,11 @@ export function getMappedStream(
+ 				}
+ 
+ 				// --- Native format: top-level `response` field ---
++				// A hybrid frame may mirror the same text under both response formats.
+ 				const nativeResponse = chunk.response;
+ 				if (nativeResponse != null && nativeResponse !== "") {
+ 					const responseText = String(nativeResponse);
+-					if (responseText.length > 0) {
++					if (responseText.length > 0 && responseText !== choices?.[0]?.delta?.content) {
+ 						if (bufferContentForSalvage) {
+ 							contentBuffer += responseText;
+ 						} else {
+@@ -189,8 +190,9 @@ export function getMappedStream(
+ 					}
+ 				}
+ 
+-				// --- Native format: top-level `tool_calls` ---
+-				if (Array.isArray(chunk.tool_calls)) {
++				// Use the indexed chat tool deltas when a hybrid frame mirrors them.
++				const chatToolCalls = choices?.[0]?.delta?.tool_calls;
++				if (Array.isArray(chunk.tool_calls) && !(Array.isArray(chatToolCalls) && chatToolCalls.length)) {
+ 					// Close active reasoning block before tool calls start
+ 					if (reasoningId) {
+ 						controller.enqueue({ type: "reasoning-end", id: reasoningId });
