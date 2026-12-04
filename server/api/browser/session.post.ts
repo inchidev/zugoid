@@ -51,7 +51,7 @@ window=$(xdotool search --onlyvisible --class ZugoidBrowser | tail -1)
 test -n "$window"
 wmctrl -i -r "$window" -b remove,maximized_vert,maximized_horz
 wmctrl -i -r "$window" -e "0,0,0,$width,$height"
-timeout 5 x11vnc -sync -R "clip:${width}x${height}+0+0"
+timeout 5 x11vnc -sync -R "clip:$width"x"$height"+0+0
 `
 
 export default defineEventHandler(async event => {
