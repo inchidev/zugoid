@@ -9,6 +9,7 @@ import { Permission } from '~~/shared/permissions'
 import { channelPath } from '~~/shared/paths'
 import { useClipboard, useMounted } from '@vueuse/core'
 import { hasServerNavigationMenu, isMobilePrimarySection, serverNavigationSection } from '~~/shared/server-navigation'
+import { MCP_OAUTH_RETURN_QUERY } from '~~/shared/outbound-mcp'
 import { publicIconPath } from '~~/shared/server-appearance'
 
 const props = defineProps<{
@@ -107,6 +108,9 @@ const canOpenServerSettings = computed(() => isSpaceAdmin.value || [
   Permission.invite,
   Permission.kick,
 ].some(flag => can(flag)))
+watch([mounted, canOpenServerSettings, () => route.value.query[MCP_OAUTH_RETURN_QUERY]], ([ready, allowed, result]) => {
+  if (ready && allowed && typeof result === 'string') nav.openServerSettings('tools')
+}, { immediate: true })
 
 // In an app: the device's Server list. A Server's page never learns what else is on it.
 const showServers = import.meta.client ? window.__ZUGOID_NATIVE_SHOW_SERVERS__ : undefined
