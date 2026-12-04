@@ -75,7 +75,7 @@ services:
       - chown -R 10001:10001 /data
 
   rustfs:
-    image: rustfs/rustfs:1.0.4
+    image: rustfs/rustfs:1.0.6
     restart: always
     depends_on:
       rustfs-perms:
@@ -97,7 +97,7 @@ services:
       start_period: 20s
 
   bucket-init:
-    image: amazon/aws-cli:2.39.3
+    image: amazon/aws-cli:2.43.0
     restart: "no"
     depends_on:
       rustfs:

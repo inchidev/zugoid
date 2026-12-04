@@ -16,6 +16,7 @@ export function useMessagePrefetch() {
     void qc.prefetchInfiniteQuery({
       queryKey: ['messages', channelId],
       initialPageParam: undefined as string | undefined,
+      getNextPageParam: () => undefined,
       queryFn: () => api(`/api/channels/${channelId}/messages`, { query: { limit: 50 } }),
       staleTime: 15_000,
     })
