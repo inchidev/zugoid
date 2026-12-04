@@ -1,16 +1,18 @@
 import { z } from 'zod'
-import { browserProfileId, browserUrl, cloudBrowserRegion, cloudBrowserViewerDomain, defaultBrowserProfile } from '../../../shared/browser'
+import { browserProfileId, browserUrl, browserViewport, cloudBrowserRegion, cloudBrowserSurface, cloudBrowserViewerDomain, defaultBrowserProfile } from '../../../shared/browser'
 import { readServerSetting, sha256Hex, writeServerSetting } from '../../../shared/server-settings'
 import { browserProfilePrefix, requireBrowserAccount } from '../../utils/browser-account'
 import { fail } from '../../utils/cf'
 import { parseBody } from '../../utils/validate'
 
-const viewport = z.object({ width: z.number().int().min(640).max(2560), height: z.number().int().min(480).max(1600) }).strict()
 const profileId = browserProfileId.default(defaultBrowserProfile.id)
 const input = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('open'), profileId, url: browserUrl.optional(), viewport: viewport.optional() }).strict(),
+  z.object({ action: z.literal('open'), profileId, url: browserUrl.optional(), viewport: browserViewport.optional(), viewId: z.uuid().optional() }).strict(),
   z.object({ action: z.literal('pause'), profileId }).strict(),
+  z.object({ action: z.literal('resize'), profileId, viewport: browserViewport, viewId: z.uuid() }).strict(),
 ])
+const resizeLease = z.object({ viewId: z.uuid(), seenAt: z.number(), viewport: browserViewport })
+const leaseMs = 60_000
 const sandboxId = z.string().regex(/^[a-z\d_-]+$/iu)
 const sandboxState = z.object({ status: z.string() })
 const browserSetup = [
@@ -26,9 +28,31 @@ const browserSetup = [
   '  done',
   'fi',
   'test -n "$window"',
-  'wmctrl -i -r "$window" -b add,maximized_vert,maximized_horz',
   'xdotool windowactivate --sync "$window"',
 ].join('\n')
+
+// Lizard starts a fixed Xvfb screen. Change the browser window and the VNC
+// framebuffer together, without stopping either Chromium or its display server.
+const resizeBrowser = `export DISPLAY=:1
+width=$1 height=$2
+set -- $(xdotool getdisplaygeometry)
+test "$#" -eq 2
+screen_width=$1 screen_height=$2
+if [ "$width" -gt "$screen_width" ] || [ "$height" -gt "$screen_height" ]; then
+  if [ $((width * screen_height)) -gt $((height * screen_width)) ]; then
+    height=$((height * screen_width / width))
+    width=$screen_width
+  else
+    width=$((width * screen_height / height))
+    height=$screen_height
+  fi
+fi
+window=$(xdotool search --onlyvisible --class ZugoidBrowser | tail -1)
+test -n "$window"
+wmctrl -i -r "$window" -b remove,maximized_vert,maximized_horz
+wmctrl -i -r "$window" -e "0,0,0,$width,$height"
+timeout 5 x11vnc -sync -R "clip:$width"x"$height"+0+0
+`
 
 export default defineEventHandler(async event => {
   setHeader(event, 'Cache-Control', 'no-store')
@@ -60,7 +84,17 @@ export default defineEventHandler(async event => {
   const volumeName = 'zugoid-browser-' + profile
   const storageKey = 'browser.profile.' + profile
   const lockKey = storageKey + '.lock'
+  const leaseKey = storageKey + '.viewport-owner'
   const now = new Date()
+
+  async function applyViewport(path: string, viewport: z.infer<typeof browserViewport>) {
+    const result = z.object({ exitCode: z.number() }).parse(await lizard('POST', path + '/exec', {
+      cmd: ['sh', '-ec', resizeBrowser, 'zugoid-browser', String(viewport.width), String(viewport.height)],
+      timeoutMs: 10_000,
+    }))
+    if (result.exitCode !== 0) fail(502, 'lizard_viewport', 'Chromium could not fit the browser panel')
+  }
+
   const reservation = await env.DB.prepare(
     'INSERT INTO server_settings (key, value, updated_at) VALUES (?, ?, ?) '
     + 'ON CONFLICT(key) DO UPDATE SET updated_at = excluded.updated_at WHERE server_settings.updated_at < ?',
@@ -68,9 +102,26 @@ export default defineEventHandler(async event => {
   if (!reservation.meta.changes) fail(409, 'browser_busy', 'A browser operation is already running')
   try {
     let id = sandboxId.safeParse(await readServerSetting(env.DB, storageKey)).data
+    const lease = resizeLease.safeParse(JSON.parse(await readServerSetting(env.DB, leaseKey) ?? 'null')).data
+    if (body.action === 'resize') {
+      // A second view of the same screen (including one opened inside Chromium)
+      // must not resize the window being displayed by the first view.
+      if (!id || lease?.viewId !== body.viewId) return { resized: false }
+      const changed = lease.viewport.width !== body.viewport.width || lease.viewport.height !== body.viewport.height
+      if (changed) {
+        const path = '/sandboxes/' + encodeURIComponent(id)
+        const sandbox = sandboxState.safeParse(await lizard('GET', path)).data
+        if (sandbox?.status !== 'running') return { resized: false }
+        await applyViewport(path, body.viewport)
+      }
+      await writeServerSetting(env.DB, leaseKey, JSON.stringify({ ...lease, viewport: body.viewport, seenAt: now.getTime() }))
+      return { resized: changed }
+    }
+
     const sandbox = id ? sandboxState.safeParse(await lizard('GET', '/sandboxes/' + encodeURIComponent(id))).data : undefined
     if (body.action === 'pause') {
       if (id && sandbox?.status === 'running') await lizard('POST', '/sandboxes/' + encodeURIComponent(id) + '/pause', {})
+      await env.DB.prepare('DELETE FROM server_settings WHERE key = ?').bind(leaseKey).run()
       return { state: 'paused' }
     }
 
@@ -91,7 +142,7 @@ export default defineEventHandler(async event => {
       await lizard('POST', '/sandboxes/' + encodeURIComponent(id) + '/resume', {})
     }
     const path = '/sandboxes/' + encodeURIComponent(id)
-    const desktop = z.object({ url: z.url() }).parse(await lizard('POST', path + '/desktop', body.viewport ?? { width: 1440, height: 900 }))
+    const desktop = z.object({ url: z.url() }).parse(await lizard('POST', path + '/desktop', cloudBrowserSurface))
     const viewer = new URL(desktop.url)
     if (viewer.protocol !== 'https:' || !viewer.hostname.endsWith('.' + cloudBrowserViewerDomain) || viewer.username || viewer.password || viewer.port) {
       fail(502, 'lizard_viewer', 'Lizard did not return an HTTPS viewer')
@@ -100,6 +151,12 @@ export default defineEventHandler(async event => {
       cmd: ['sh', '-ec', browserSetup, 'zugoid-browser', body.url ?? ''], timeoutMs: 15_000,
     }))
     if (setup.exitCode !== 0) fail(502, 'lizard_chromium', 'Chromium did not open')
+    const leaseAvailable = sandbox?.status !== 'running' || !lease || lease.viewId === body.viewId || lease.seenAt + leaseMs < now.getTime()
+    if (leaseAvailable) {
+      const viewport = body.viewport ?? { width: 1440, height: 900 }
+      await applyViewport(path, viewport)
+      if (body.viewId) await writeServerSetting(env.DB, leaseKey, JSON.stringify({ viewId: body.viewId, viewport, seenAt: now.getTime() }))
+    }
     viewer.searchParams.set('vnc', 'true')
     return { state: 'running', viewer: viewer.href }
   } finally {
