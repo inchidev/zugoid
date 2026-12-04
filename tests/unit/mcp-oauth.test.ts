@@ -1,10 +1,13 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hashPassword } from '../../server/utils/password'
 import { createAuth } from '../../server/utils/better-auth'
 import { INIT_SQL } from '../../server/utils/db'
 import { createMcpConnection, hashMcpToken, listMcpConnections, mcpConsentSubjects, revokeMcpConnection } from '../../server/utils/mcp-oauth'
 import { authenticateMcpRequest, requireMcpAccess } from '../../server/utils/mcp-access'
+import { serveMcpRequest } from '../../server/utils/mcp-server'
+import { completeMcpConnectionOAuth, mcpConnections, mcpRunTools, refreshMcpConnection, saveMcpConnection, startMcpConnectionOAuth } from '../../server/utils/outbound-mcp'
+import { ids, mcpFixture } from '../helpers/outbound-mcp'
 import { Permission } from '../../shared/permissions'
 import type { AuthRuntimeConfig } from '../../server/utils/auth-config'
 import type { ZugoidEnv } from '../../workers/env'
@@ -155,6 +158,104 @@ describe('MCP OAuth with the installed provider and real SQL storage', () => {
     const replay = await call('/oauth2/token', { form: new URLSearchParams({ grant_type: 'refresh_token', client_id: clientId, refresh_token: tokens.refresh_token, resource }) })
     expect(replay.status).toBe(400)
     expect(await principal(next.access_token)).toBeNull()
+  })
+
+  it('connects one Zugoid Server to another with OAuth and renews a token during an Agent Run', async () => {
+    const broker = mcpFixture()
+    const local = 'https://broker.example'
+    const session = 'broker-browser-session'
+    const tokenRequests: string[] = []
+    try {
+      sqlite.prepare("INSERT INTO channels(id,name,type,visibility) VALUES ('general','general','text','server')").run()
+      vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
+        const url = new URL(input)
+        expect(url.origin).toBe(origin)
+        const headers = new Headers(init?.headers)
+        expect(headers.has('cookie')).toBe(false)
+        expect(init?.redirect).toBe('manual')
+        switch (url.pathname) {
+          case '/.well-known/oauth-protected-resource/mcp':
+            return Response.json({ resource, authorization_servers: [origin + '/api/auth'], scopes_supported: ['messages:read', 'messages:write', 'offline_access'] })
+          case '/.well-known/oauth-authorization-server/api/auth':
+            return Response.json(await (await auth()).api.getOAuthServerConfig())
+          case '/api/auth/oauth2/register':
+            return call('/oauth2/register', { body: JSON.parse(String(init?.body)) })
+          case '/api/auth/oauth2/token': {
+            const form = new URLSearchParams(String(init?.body))
+            expect(form.getAll('resource')).toEqual([resource])
+            tokenRequests.push(form.get('grant_type')!)
+            return call('/oauth2/token', { form })
+          }
+          case '/mcp': {
+            headers.set('host', url.host)
+            const request = new Request(url, { ...init, headers })
+            const actor = await authenticateMcpRequest(env, request, undefined, resource)
+            if (actor) return serveMcpRequest(request, { env, principal: actor, schedule: () => {}, origin })
+            return new Response(null, { status: 401, headers: { 'WWW-Authenticate': `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"` } })
+          }
+          default:
+            throw new Error('Unexpected OAuth request path: ' + url.pathname)
+        }
+      }))
+
+      const owner = await broker.actor()
+      const input = broker.input({ providerId: 'custom', endpoint: resource, toolNames: [] })
+      const connection = await saveMcpConnection(broker.env, owner, input, undefined, local)
+      const redirect = `${local}/api/servers/${ids.server}/tool-connections/${connection.id}/oauth/callback`
+      await expect(startMcpConnectionOAuth(broker.env, await broker.actor(ids.member), connection.id, session, redirect, { scopes: 'messages:read' })).rejects.toMatchObject({ statusCode: 404 })
+      const started = await startMcpConnectionOAuth(broker.env, owner, connection.id, session, redirect, { scopes: 'messages:read' })
+      const authorization = new URL(started.authorizationUrl)
+      expect(authorization.searchParams.getAll('resource')).toEqual([resource])
+      expect(authorization.searchParams.get('scope')).toBe('messages:read offline_access')
+      expect(authorization.searchParams.get('code_challenge_method')).toBe('S256')
+      const authorize = await call(`/oauth2/authorize${authorization.search}`, { cookie })
+      const consentUrl = new URL(authorize.headers.get('location')!, origin)
+      expect(consentUrl.pathname).toBe('/mcp/authorize')
+      const inbound = await createMcpConnection(env, { createdBy: ownerId, subjectId: ownerId,
+        clientId: authorization.searchParams.get('client_id')!, resource, scopes: ['messages:read'] })
+      const consent = await call('/oauth2/consent', { cookie, connectionId: inbound, body: {
+        accept: true, oauth_query: consentUrl.search.slice(1), scope: 'messages:read offline_access',
+      } })
+      expect(consent.status, await consent.clone().text()).toBe(200)
+      const callback = new URL((await consent.json()).url)
+      expect(callback.searchParams.has('code')).toBe(true)
+      await expect(completeMcpConnectionOAuth(broker.env, owner, connection.id, 'other-browser', callback)).rejects.toMatchObject({ statusCode: 403 })
+      expect(tokenRequests).toEqual([])
+      await expect(completeMcpConnectionOAuth(broker.env, owner, connection.id, session, callback)).resolves.toBe('connected')
+      await expect(completeMcpConnectionOAuth(broker.env, owner, connection.id, session, callback)).rejects.toMatchObject({ statusCode: 400 })
+      const catalog = await refreshMcpConnection(broker.env, owner, connection.id, local)
+      expect(catalog.connection).toMatchObject({ authKind: 'oauth', enabled: false, hasCredential: true })
+      expect(catalog.connection.tools.map(tool => tool.remoteName)).toContain('list_channels')
+      expect(catalog.connection.tools.map(tool => tool.remoteName)).not.toContain('send_message')
+      const live = await saveMcpConnection(broker.env, owner, { ...input, toolNames: ['list_channels'], enabled: true }, connection.id, local)
+      expect(JSON.stringify(live)).not.toMatch(/zugoid_at_|zugoid_rt_|ciphertext/)
+
+      const callAgent = async () => {
+        const run = await broker.run()
+        const adapters = await mcpRunTools(broker.env, run.authorization, run.run, undefined, async () => run.authorization)
+        expect(adapters.map(adapter => adapter.tool.provenance?.remoteName)).toEqual(['list_channels'])
+        return adapters[0]!.execute({ name: 'general', limit: 3 })
+      }
+      await expect(callAgent()).resolves.toMatchObject({ tool: 'list_channels', content: [expect.objectContaining({ text: expect.stringContaining('"name": "general"') })] })
+      const original = broker.db.prepare('SELECT credential_json AS secret,revision FROM mcp_outbound_connections').get()
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(Date.now() + 16 * 60_000)
+      const concurrentCalls = await Promise.all([callAgent(), callAgent()])
+      expect(concurrentCalls).toEqual([expect.objectContaining({ tool: 'list_channels' }), expect.objectContaining({ tool: 'list_channels' })])
+      const renewed = broker.db.prepare('SELECT credential_json AS secret,revision FROM mcp_outbound_connections').get()
+      expect(renewed?.secret).not.toBe(original?.secret)
+      expect(renewed?.revision).toBe(original?.revision)
+      expect(tokenRequests).toEqual(['authorization_code', 'refresh_token'])
+
+      expect(await revokeMcpConnection(env, inbound, ownerId)).toBe(true)
+      vi.setSystemTime(Date.now() + 16 * 60_000)
+      await expect(callAgent()).rejects.toMatchObject({ statusCode: 409 })
+      expect((await mcpConnections(broker.env, owner)).connections[0]).toMatchObject({ enabled: false, lastError: 'credentials_rejected' })
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+      broker.db.close()
+    }
   })
 
   it('binds Agent authorship, client and delegator; current role and scopes cap every call', async () => {
