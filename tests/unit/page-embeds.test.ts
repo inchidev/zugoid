@@ -2,7 +2,7 @@
 import { Editor } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import { expect, it } from 'vitest'
-import { PageEmbedExtension } from '../../app/utils/page-embed-extension'
+import { insertPageEmbed, PageEmbedExtension } from '../../app/utils/page-embed-extension'
 import { sanitizeDocumentHtml } from '../../server/utils/document-content'
 
 it('round-trips embedded resources with surrounding page content', () => {
@@ -15,7 +15,9 @@ it('round-trips embedded resources with surrounding page content', () => {
       { type: 'pageEmbed', attrs: { kind: 'database', resourceId: databaseId, viewId: `default:${databaseId}` } },
       { type: 'pageEmbed', attrs: { kind: 'app', resourceId: appId, viewId: null } },
     ]
-    expect(editor.commands.insertContentAt(9, blocks)).toBe(true)
+    expect(insertPageEmbed(editor, { kind: 'database', resourceId: databaseId, viewId: `default:${databaseId}` })).toBe(true)
+    expect(editor.commands.setNodeSelection(9)).toBe(true)
+    expect(insertPageEmbed(editor, { kind: 'app', resourceId: appId, viewId: null })).toBe(true)
     const html = sanitizeDocumentHtml(editor.getHTML())
     expect(html).toContain('href="/databases?database=')
     expect(html).toContain('href="/apps?app=')

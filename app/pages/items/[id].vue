@@ -287,7 +287,7 @@ function retryLoad() {
         <h2 v-if="activeDocument.kind === 'canvas'" class="mb-3 text-sm font-medium text-muted">Notes</h2>
         <UEditor
           v-model="content"
-          :editable="can(Permission.writeData) && !nav.documentCreating.value"
+          :editable="can(Permission.writeData)"
           :extensions="[PageEmbedExtension]"
           content-type="html"
           placeholder="Start writing…"

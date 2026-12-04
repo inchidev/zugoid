@@ -1,7 +1,15 @@
 import { Node } from '@tiptap/core'
+import type { Editor } from '@tiptap/core'
 import { VueNodeViewRenderer } from '@tiptap/vue-3'
 import PageEmbed from '../components/data/PageEmbed.vue'
 import { pageEmbed, pageEmbedAttributes, pageEmbedPath } from '~~/shared/page-embeds'
+import type { PageEmbed as PageEmbedReference } from '~~/shared/page-embeds'
+
+export function insertPageEmbed(editor: Editor, attrs: PageEmbedReference) {
+  const { $to } = editor.state.selection
+  const position = $to.depth > 0 ? $to.after(1) : $to.pos
+  return editor.chain().focus().insertContentAt(position, { type: 'pageEmbed', attrs }).run()
+}
 
 export const PageEmbedExtension = Node.create({
   name: 'pageEmbed',

@@ -5,6 +5,7 @@ import { Permission } from '~~/shared/permissions'
 import { pageEmbed } from '~~/shared/page-embeds'
 import type { GadgetListDTO } from '~~/shared/gadgets'
 import type { DataResourcesDTO } from '~~/shared/types'
+import { insertPageEmbed } from '~/utils/page-embed-extension'
 
 const props = defineProps<{ editor: Editor }>()
 const { serverId } = useServer()
@@ -34,7 +35,7 @@ const matches = computed(() => choices.value.filter(choice => choice.label.toLow
 function insert(choice: (typeof choices.value)[number]) {
   const attrs = pageEmbed(choice.kind, choice.resourceId, choice.viewId)
   if (!attrs || !props.editor.isEditable) return
-  if (props.editor.chain().focus().insertContent({ type: 'pageEmbed', attrs }).run()) {
+  if (insertPageEmbed(props.editor, attrs)) {
     open.value = false
     query.value = ''
   }
