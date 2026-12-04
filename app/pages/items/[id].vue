@@ -113,6 +113,16 @@ function beforeUnload(event: BeforeUnloadEvent) {
   event.preventDefault()
   event.returnValue = ''
 }
+
+function openPageLink(event: MouseEvent) {
+  if (event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return
+  const link = event.target.closest<HTMLAnchorElement>('a[href]')
+  if (!link || link.closest('[contenteditable]')?.getAttribute('contenteditable') !== 'true') return
+  if (!['http:', 'https:', 'mailto:', 'tel:'].includes(link.protocol)) return
+  event.preventDefault()
+  window.open(link.href, '_blank', 'noopener,noreferrer')
+}
+
 onMounted(() => window.addEventListener('beforeunload', beforeUnload))
 onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
@@ -279,11 +289,11 @@ function retryLoad() {
           v-model="content"
           :editable="can(Permission.writeData) && !nav.documentCreating.value"
           :extensions="[PageEmbedExtension]"
-          :starter-kit="{ link: { openOnClick: true } }"
           content-type="html"
           placeholder="Start writing…"
           class="min-h-64"
           @update:model-value="scheduleSave"
+          @click.capture="openPageLink"
         >
           <template #default="{ editor }">
             <div v-if="can(Permission.writeData)" class="sticky top-0 z-10 mb-4 flex flex-wrap items-center gap-2 border-b border-default bg-default/95 py-2 backdrop-blur">
