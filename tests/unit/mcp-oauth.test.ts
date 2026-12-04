@@ -183,7 +183,9 @@ describe('MCP OAuth with the installed provider and real SQL storage', () => {
           case '/api/auth/oauth2/token': {
             const form = new URLSearchParams(String(init?.body))
             expect(form.getAll('resource')).toEqual([resource])
-            tokenRequests.push(form.get('grant_type')!)
+            const grant = form.get('grant_type')!
+            tokenRequests.push(grant)
+            if (grant === 'refresh_token') await new Promise(resolve => setTimeout(resolve, 150))
             return call('/oauth2/token', { form })
           }
           case '/mcp': {
@@ -256,7 +258,7 @@ describe('MCP OAuth with the installed provider and real SQL storage', () => {
       vi.unstubAllGlobals()
       broker.db.close()
     }
-  })
+  }, 30_000)
 
   it('binds Agent authorship, client and delegator; current role and scopes cap every call', async () => {
     const { tokens } = await connect('agent-member', ['documents:read'])
