@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Finance</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --ground: #f3f5f4;
+  --surface: #fff;
+  --ink: #172c29;
+  --muted: #526561;
+  --line: #cddbd5;
+  --accent: #006151;
+  --pale: #e1f1eb;
+  --action: #fff;
+  --warn: #8e3f26;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #111a18;
+    --surface: #182420;
+    --ink: #e4f5ed;
+    --muted: #acc0b7;
+    --line: #384d45;
+    --accent: #87dfc4;
+    --pale: #243d34;
+    --action: #11201b;
+    --warn: #ffaf95;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.45 ui-sans-serif, system-ui, sans-serif; }
+main { max-width: 1120px; margin: auto; padding: clamp(1.15rem, 4vw, 3rem); }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.45rem); letter-spacing: -.06em; line-height: 1.05; }
+h2 { font-size: 1.15rem; letter-spacing: -.025em; }
+label { display: grid; gap: .3rem; font-size: .83rem; font-weight: 650; color: var(--muted); }
+input, select, button { color: var(--ink); font: inherit; min-height: 44px; border-radius: .5rem; }
+input, select { width: 100%; border: 1px solid var(--line); background: var(--surface); padding: .45rem .6rem; }
+button { background: var(--accent); border: 1px solid var(--accent); color: var(--action); font-weight: 750; padding: .5rem 1.05rem; cursor: pointer; }
+button:disabled { opacity: .6; cursor: wait; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+[hidden] { display: none !important; }
+.head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem; padding-bottom: 1.5rem; border-bottom: 1px solid var(--line); }
+.head label { min-width: 7rem; }
+.summary { display: flex; flex-wrap: wrap; gap: .4rem 1.6rem; margin-top: .6rem; color: var(--muted); }
+.summary strong { color: var(--ink); white-space: nowrap; }
+.layout { display: grid; grid-template-columns: minmax(235px, .78fr) minmax(0, 1.22fr); align-items: start; gap: clamp(1.35rem, 4vw, 3.2rem); margin-top: 1.6rem; }
+.simulator { border-radius: .75rem; border: 1px solid var(--line); background: var(--surface); padding: clamp(.85rem, 2vw, 1.35rem); }
+form { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem .7rem; margin-top: .85rem; }
+form button { grid-column: 1 / -1; }
+.answer { margin-top: .9rem; min-height: 5rem; padding: .9rem; border-radius: .55rem; background: var(--pale); overflow-wrap: anywhere; }
+.answer strong { display: block; color: var(--accent); font-size: 1.15rem; }
+.answer p { margin-top: .15rem; font-size: .88rem; }
+.notes { color: var(--warn); margin-top: .8rem; font-size: .86rem; }
+.notes ul { padding-left: 1.1rem; margin-bottom: 0; margin-top: .2rem; }
+.ledger section + section { margin-top: 1.5rem; }
+.ledger header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .4rem; }
+.ledger header span, .hint { color: var(--muted); font-size: .83rem; }
+.hint { margin-top: .7rem; }
+.rows { margin: .6rem 0 0; padding: 0; list-style: none; }
+.rows li { display: grid; grid-template-columns: 4.25rem minmax(0, 1fr) auto; gap: .55rem; align-items: baseline; padding: .65rem 0; border-top: 1px solid var(--line); }
+.rows time { color: var(--muted); font-size: .82rem; }
+.rows b { display: block; font-weight: 640; overflow-wrap: anywhere; }
+.rows small { display: block; color: var(--muted); font-size: .75rem; }
+.amount, .summary strong { font-variant-numeric: tabular-nums; }
+.amount { white-space: nowrap; font-size: .91rem; }
+.amount.positive { color: var(--accent); font-weight: 650; }
+@media (max-width: 650px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .head { padding-bottom: 1rem; }
+  .rows li { grid-template-columns: 3.2rem minmax(0, 1fr) auto; }
+}
+</style>
+</head>
+<body>
+<main>
+  <header class="head">
+    <div>
+      <h1>Деньги по датам</h1>
+      <div class="summary" id="summary" hidden>
+        <span>Сейчас <strong id="balance"></strong></span>
+        <span>Резерв <strong id="reserve-summary"></strong></span>
+      </div>
+    </div>
+    <label>Валюта
+      <select id="currency" disabled><option value="">Из Data</option></select>
+    </label>
+  </header>
+
+  <div class="layout">
+    <section class="simulator" aria-labelledby="simulator-title">
+      <h2 id="simulator-title">Когда могу купить?</h2>
+      <form id="simulate">
+        <label>Цена покупки<input id="price" type="number" min="0.01" step="any" inputmode="decimal"></label>
+        <label>Резерв<input id="reserve" type="number" min="0" step="any" inputmode="decimal" placeholder="Из счетов"></label>
+        <label>Задержка доходов, дней<input id="delay" type="number" min="0" max="90" step="1" value="0" inputmode="numeric"></label>
+        <label>Горизонт
+          <select id="days">
+            <option value="30">30 дней</option>
+            <option value="90" selected>90 дней</option>
+            <option value="180">180 дней</option>
+            <option value="365">365 дней</option>
+          </select>
+        </label>
+        <button id="calculate" type="button" disabled>Посчитать</button>
+      </form>
+      <div class="answer" role="status">
+        <strong id="result">Подключаемся к Zugoid</strong>
+        <p id="result-detail">Finance прочитает остатки, доходы и платежи из Data.</p>
+      </div>
+      <div class="notes" id="issues" hidden>
+        <strong>Нужно уточнить в Data</strong>
+        <ul id="issue-list"></ul>
+      </div>
+    </section>
+
+    <div class="ledger">
+      <section aria-labelledby="calendar-title">
+        <header>
+          <h2 id="calendar-title">Календарь денег</h2>
+          <span id="horizon"></span>
+        </header>
+        <p id="events-empty" class="hint">Здесь будут платежи, ожидаемые поступления и запланированные покупки.</p>
+        <ul class="rows" id="events"></ul>
+      </section>
+      <section aria-labelledby="history-title">
+        <h2 id="history-title">Фактические операции</h2>
+        <p id="history-empty" class="hint">Добавь операции в Data → Finance · Transactions.</p>
+        <ul class="rows" id="history"></ul>
+      </section>
+    </div>
+  </div>
+</main>
+<script>
+'use strict'
+const element = id => document.getElementById(id)
+const kinds = { income: 'Ожидается', debt: 'Платёж по долгу', recurring: 'Регулярный платёж', purchase: 'Запланировано' }
+const dateLabel = value => new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(value))
+const fullDate = value => new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(value))
+let port
+let pending
+let lastInput
+let requestNumber = 0
+const today = () => new Intl.DateTimeFormat('sv', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+const amountInput = id => element(id).value === '' ? null : Number(element(id).value)
+
+function answer(title, detail) {
+  element('result').textContent = title
+  element('result-detail').textContent = detail
+}
+function list(id, rows, currency, planned) {
+  const amount = new Intl.NumberFormat('ru', { style: 'currency', currency, signDisplay: 'exceptZero' })
+  element(id + '-empty').hidden = rows.length > 0
+  element(id).replaceChildren(...rows.map((row) => {
+    const item = document.createElement('li')
+    const time = document.createElement('time')
+    time.dateTime = row.date
+    time.textContent = dateLabel(row.date)
+    const description = document.createElement('span')
+    const title = document.createElement('b')
+    title.textContent = row.title
+    description.append(title)
+    if (planned) {
+      const status = document.createElement('small')
+      status.textContent = row.due < row.date ? 'Просрочено · ' + dateLabel(row.due) : kinds[row.kind]
+      description.append(status)
+    }
+    const value = document.createElement('span')
+    value.className = row.amount > 0 ? 'amount positive' : 'amount'
+    value.textContent = amount.format(row.amount)
+    item.append(time, description, value)
+    return item
+  }))
+}
+function render(data) {
+  if (data.error) {
+    answer('Проверь введённые данные', data.error)
+    return
+  }
+  const currency = element('currency')
+  const previousCurrency = currency.value
+  currency.replaceChildren(...(data.currencies.length ? data.currencies : ['']).map(value => new Option(value || 'Из Data', value)))
+  currency.value = data.currencies.includes(data.currency) ? data.currency : previousCurrency
+  currency.disabled = !data.currencies.length
+  element('horizon').textContent = 'До ' + fullDate(data.end)
+  element('issues').hidden = !data.issues.length
+  element('issue-list').replaceChildren(...data.issues.slice(0, 12).map(issue => {
+    const row = document.createElement('li')
+    row.textContent = issue
+    return row
+  }))
+  element('summary').hidden = data.status === 'empty'
+  if (data.currency) {
+    list('events', data.events, data.currency, true)
+    list('history', data.history, data.currency, false)
+  } else {
+    element('events').replaceChildren()
+    element('history').replaceChildren()
+    element('events-empty').hidden = false
+    element('history-empty').hidden = false
+  }
+  if (data.status === 'empty') {
+    answer('Добавь остатки в Data', 'Открой Finance · Accounts и заполни название счёта, Balance и Currency, например VND или USD.')
+    return
+  }
+  const format = new Intl.NumberFormat('ru', { style: 'currency', currency: data.currency })
+  element('balance').textContent = format.format(data.balance)
+  element('reserve-summary').textContent = format.format(data.reserve)
+  if (data.status === 'incomplete') {
+    answer('План пока неполный', 'Уточни исходные данные. После этого Finance сможет назвать дату покупки.')
+  } else if (data.earliest) {
+    const conditions = data.afterIncome ? 'После поступления дохода в этот день. ' : ''
+    answer(fullDate(data.earliest), conditions + 'По этому сценарию хватит на внесённые платежи до ' + fullDate(data.end) + ' и резерв ' + format.format(data.reserve) + '.')
+  } else if (lastInput.price !== null) {
+    answer('Покупка пока не помещается', 'До ' + fullDate(data.end) + ' покупка опускает остаток ниже резерва.')
+  } else {
+    answer('Введи цену покупки', 'Посмотри, с какой даты хватит на покупку, платежи и резерв.')
+  }
+}
+function calculate() {
+  if (!port || pending || !element('simulate').reportValidity()) return
+  const input = {
+    today: today(), currency: element('currency').value, price: amountInput('price'), reserve: amountInput('reserve'),
+    delay: Number(element('delay').value), days: Number(element('days').value),
+  }
+  lastInput = input
+  pending = String(++requestNumber)
+  element('calculate').disabled = true
+  answer('Считаем прогноз…', 'Проверяем остаток по дням.')
+  port.postMessage({ id: pending, input })
+}
+element('simulate').addEventListener('submit', event => { event.preventDefault(); calculate() })
+element('simulate').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+    event.preventDefault()
+    calculate()
+  }
+})
+element('calculate').addEventListener('click', calculate)
+element('currency').addEventListener('change', calculate)
+window.addEventListener('message', event => {
+  if (event.source !== window.parent || event.data?.type !== 'zugoid-app-connect' || !event.ports[0] || port) return
+  port = event.ports[0]
+  port.onmessage = ({ data }) => {
+    if (data?.id !== pending) return
+    pending = undefined
+    element('calculate').disabled = false
+    if (data.error) answer('Не удалось получить прогноз', data.error)
+    else render(data.result)
+  }
+  calculate()
+})
+</script>
+</body>
+</html>

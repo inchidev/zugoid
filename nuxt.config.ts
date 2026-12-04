@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { zugoidNitroPlugins, zugoidNodeAliases } from './nitro.runtime.mjs'
 import { communityRailIcons, uiIcons } from './packages/client-ui/icons'
 import { SERVER_PERMISSIONS_POLICY } from './shared/security-headers'
+import { DEFAULT_SERVER_FAVICON } from './shared/server-favicon'
 
 const devPublicHost = process.env.ZUGOID_DEV_HOST?.trim() || ''
 const requestedClientMode = process.env.ZUGOID_CLIENT_MODE
@@ -166,10 +167,7 @@ export default defineNuxtConfig({
         { name: 'apple-mobile-web-app-title', content: 'Zugoid' },
       ],
       link: [
-        { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
-        { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/favicon-32x32.png' },
-        { rel: 'icon', type: 'image/png', sizes: '16x16', href: '/favicon-16x16.png' },
-        { rel: 'shortcut icon', href: '/favicon.ico' },
+        { key: 'server-favicon', rel: 'icon', type: 'image/png', sizes: '32x32', href: DEFAULT_SERVER_FAVICON },
         { rel: 'apple-touch-icon', href: '/pwa/icon' },
         { rel: 'manifest', href: '/pwa/manifest.webmanifest' },
       ],

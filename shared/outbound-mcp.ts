@@ -1,5 +1,18 @@
 import { z } from 'zod'
 
+export const UNOT_DRAFT_PROVIDER = 'unot-dev-games'
+export const UNOT_STUDIO_MCP_NAME = 'Unot Studio Games'
+export const STUDIO_MCP_KEY_HEADER = 'x-zugoid-studio-mcp-key'
+export const unotDraftWrites: readonly string[] = ['save_draft', 'playtest_draft']
+export function unotDraftOrigin(origin: string | undefined) {
+  if (!origin) return false
+  try {
+    const url = new URL(origin)
+    return url.origin === origin && url.protocol === 'https:' && !url.port
+      && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-studio-dev\.unot\.app$/u.test(url.hostname)
+  } catch { return false }
+}
+
 /** Reviewed origins and operations, not instructions or hints supplied by an MCP server. */
 export const outboundMcpProviders = [{
   id: 'cloudflare-docs', name: 'Cloudflare documentation', endpoint: 'https://docs.mcp.cloudflare.com/mcp',
@@ -7,7 +20,14 @@ export const outboundMcpProviders = [{
 }, {
   id: 'deepwiki', name: 'DeepWiki public documentation', endpoint: 'https://mcp.deepwiki.com/mcp',
   readTools: ['read_wiki_structure', 'read_wiki_contents'],
+}, {
+  id: UNOT_DRAFT_PROVIDER, name: 'Unot dev game drafts', endpoint: 'https://dev.unot.app/mcp/games',
+  readTools: ['read_draft', 'game_sdk'],
 }] as const
+
+export function reviewedMcpTools(provider: typeof outboundMcpProviders[number]): readonly string[] {
+  return provider.id === UNOT_DRAFT_PROVIDER ? [...provider.readTools, ...unotDraftWrites] : provider.readTools
+}
 
 /** A connection whose URL the Server Owner entered. Its results are private to the Server. */
 export const CUSTOM_MCP_PROVIDER = 'custom'
@@ -39,7 +59,7 @@ const secretHeader = z.object({
   value: z.string().min(1).max(4096).regex(/^[\x21-\x7e]+$/u),
 }).strict()
 export const mcpConnectionInput = z.object({
-  name: z.string().trim().min(1).max(60), providerId: z.enum(['cloudflare-docs', 'deepwiki', CUSTOM_MCP_PROVIDER]),
+  name: z.string().trim().min(1).max(60), providerId: z.enum(['cloudflare-docs', 'deepwiki', CUSTOM_MCP_PROVIDER, UNOT_DRAFT_PROVIDER]),
   endpoint: z.string().trim().max(2048).optional(), description: z.string().trim().max(300).default(''),
   ownership: z.enum(['server', 'member']), enabled: z.boolean().default(false),
   grants: z.object({ agentIds: ids, memberIds: ids, roleIds: ids }).strict(),
@@ -50,13 +70,22 @@ export const mcpConnectionInput = z.object({
   credentialExpiresAt: z.string().datetime({ offset: true }).nullable().default(null),
 }).strict()
 export type McpConnectionInput = z.input<typeof mcpConnectionInput>
+export const managedMcpUpdate = z.union([
+  z.object({ agentIds: ids }).strict(),
+  z.object({
+    credential: z.string().regex(/^us1\.[0-9a-f-]{36}\.[0-9]{10}\.[0-9a-f]{64}$/u),
+    credentialExpiresAt: z.iso.datetime(),
+  }).strict(),
+])
 export type McpConnectionGrant = McpConnectionInput['grants']
 export type McpToolSnapshot = { name: string; remoteName: string; description: string; parameters: Record<string, unknown>; hash: string; declaredReadOnly?: boolean }
-export type McpAuthKind = 'none' | 'bearer' | 'headers'
+export type McpAuthKind = 'none' | 'bearer' | 'headers' | 'oauth'
+export const MCP_OAUTH_RETURN_QUERY = 'mcpOAuth'
 export type McpConnectionDTO = {
   id: string; name: string; providerId: string; endpoint: string | null; description: string; authKind: McpAuthKind; ownership: 'server' | 'member'; enabled: boolean; revision: number
   grants: McpConnectionGrant; toolNames: string[]; tools: McpToolSnapshot[]; hasCredential: boolean
   credentialExpiresAt: string | null; checkedAt: string | null; lastError: string | null
+  managedByDeployment?: boolean
 }
 
 /**

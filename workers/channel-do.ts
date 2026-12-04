@@ -1,5 +1,6 @@
 import { advanceChatRead, chatAttention } from './chat-attention'
-import { AGENT_ANSWER_MAX } from '../shared/agent-execution'
+import { AGENT_ANSWER_MAX, type RunMandate } from '../shared/agent-execution'
+import { scheduleConversationPath } from '../shared/paths'
 import { authorizedPublicationMessage } from '../server/utils/run-publication'
 import { retryDeletedFiles } from '../shared/file-cleanup'
 import { messageDeleteRole, messageSendRate, removeChannelMessage, takeRate } from '../server/utils/message-service'
@@ -37,7 +38,8 @@ import {
 } from './live-room'
 import { signalChannelActivity, signalChannelRead } from './channel-activity'
 import { signalAgentsForMessage } from './agent-ingress'
-import { conversationFacts, deliveredMessage, deliversFromChannel, NOTE, outboundDelivery, teamMessageStatements, type ConversationFacts } from './customer-delivery'
+import { conversationFacts, deliverMailReply, deliveredMessage, deliversFromChannel, NOTE, outboundDelivery, teamMessageStatements, type ConversationFacts } from './customer-delivery'
+import { channelMailReplyStatements } from '../server/utils/mail-outbound'
 import { pollTelegram, sendTelegramReply } from './customer-telegram'
 import { persistMessageEdit } from './message-edits'
 import { mentionedRoleIds, mentionFanout, roleMentionStatement, type RoleMention } from './role-mentions'
@@ -81,6 +83,7 @@ const updateSchema = z.object({
 
 const agentPostSchema = z.object({
   sourceRunId: z.string().uuid().optional(),
+  sourceScheduleRunId: z.string().uuid().optional(),
   sourcePublicationId: z.string().uuid().optional(),
   agentId: z.string().min(8),
   // A Run's answer can be long; a person's message stays at 2,000 characters.
@@ -333,8 +336,19 @@ export class ChannelDurableObject extends DurableObject<ZugoidEnv> {
       throw new Error('Agent cannot send in this mailbox')
     }
 
-    if (body.sourceRunId && body.sourcePublicationId) throw new Error('Ambiguous publication identity')
+    if ([body.sourceRunId, body.sourcePublicationId, body.sourceScheduleRunId].filter(Boolean).length > 1) throw new Error('Ambiguous publication identity')
     let id = newId()
+    let content = body.content
+    if (body.sourceScheduleRunId) {
+      const run = await this.env.DB.prepare("SELECT mandate_json as mandate FROM agent_runs WHERE id=? AND agent_id=? AND status='running'")
+        .bind(body.sourceScheduleRunId, body.agentId).first<{ mandate: string }>()
+      const origin = run && (JSON.parse(run.mandate) as RunMandate).scheduledOrigin
+      if (!origin || origin.channelId !== channel.id) throw new Error('Scheduled Run is not active in this conversation')
+      id = origin.messageId
+      content = `Scheduled run started. [Open schedule chat](${scheduleConversationPath(origin.scheduleId)})`
+      const previous = await this.env.DB.prepare('SELECT id FROM messages WHERE id=? AND channel_id=? AND author_id=?').bind(id, channel.id, agent.id).first()
+      if (previous) return { id, channelId: channel.id }
+    }
     if (body.sourcePublicationId) {
       id = await authorizedPublicationMessage(this.env, channel.id, { ...body, sourcePublicationId: body.sourcePublicationId })
       const previous = await this.env.DB.prepare('SELECT id FROM messages WHERE id=? AND channel_id=? AND author_id=?').bind(id, channel.id, agent.id).first()
@@ -354,7 +368,7 @@ export class ChannelDurableObject extends DurableObject<ZugoidEnv> {
       channelId: channel.id,
       serverId: (await getServerId(this.env.DB)),
       author: agent,
-      content: body.content,
+      content,
       replyTo: null,
       mentions: [],
       attachments: [],
@@ -660,7 +674,7 @@ export class ChannelDurableObject extends DurableObject<ZugoidEnv> {
     // In a Customer Conversation a message is a note, or with `deliver` a reply through its Source.
     const customer = authz.type === 'conversation' ? await conversationFacts(this.env, this.channelId()) : null
     if (body.deliver && (!customer || !deliversFromChannel(customer.sourceKind))) {
-      fail('bad_request', customer ? 'Answer email from its Mailbox' : 'Only a Customer Conversation delivers a reply')
+      fail('bad_request', customer ? 'This Conversation has no way out' : 'Only a Customer Conversation delivers a reply')
       return
     }
     const idemKey = `idem:${sock.userId}:${body.clientId}`
@@ -736,6 +750,20 @@ export class ChannelDurableObject extends DurableObject<ZugoidEnv> {
     }
 
     const customerRows = customer ? teamMessageStatements(this.env, customer, { messageId: id, at: createdAt, deliver: Boolean(body.deliver) }) : []
+    if (customer && body.deliver && customer.sourceKind === 'mailbox') {
+      const mailStatements = await channelMailReplyStatements(this.env, {
+        mailboxChannelId: customer.sourceChannelId,
+        threadChannelId: customer.channelId,
+        messageId: id,
+        at: createdAt,
+        clientId: body.clientId,
+      })
+      if (!mailStatements.length) {
+        fail('no_recipient', 'This conversation has no external recipient')
+        return
+      }
+      customerRows.push(...mailStatements)
+    }
     await this.persistMessage(dto, body.replyToId ?? null, roleMentions, customerRows)
     this.ctx.waitUntil(signalNotificationOutbox(this.env))
     this.ctx.waitUntil(signalChannelActivity(this.env, {
@@ -752,6 +780,7 @@ export class ChannelDurableObject extends DurableObject<ZugoidEnv> {
     this.send(ws, { t: 'ack', clientId: body.clientId, id })
     if (customer) {
       if (body.deliver && customer.sourceKind === 'telegram') this.ctx.waitUntil(this.deliverTelegram(customer, dto))
+      if (body.deliver && customer.sourceKind === 'mailbox') this.ctx.waitUntil(deliverMailReply(this.env, id))
       // An Agent answering first in a Conversation is its Source's to decide; Chat's mentions do not start one.
       return
     }

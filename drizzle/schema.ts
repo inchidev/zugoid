@@ -3,6 +3,7 @@ import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 import { relations, sql } from 'drizzle-orm'
 import { check, index, integer, primaryKey, real, sqliteTable, text, unique, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import { CHANNEL_PERMISSION_MASK } from '../shared/channel-permissions'
+import { taskStatuses } from '../shared/task-status'
 
 function isoTimestamps() {
   return {
@@ -522,7 +523,6 @@ export const channels = sqliteTable('channels', {
     or (${table.type} = 'conversation' and ${table.parentId} is not null and ${table.parentMessageId} is null)
     or (${table.type} not in ('thread', 'conversation') and ${table.parentId} is null and ${table.parentMessageId} is null)
   `),
-  check('channels_conversation_section_check', sql`${table.type} <> 'conversation' or ${table.section} = 'customers'`),
   index('channels_space_idx').on(table.spaceId),
 ])
 
@@ -1236,6 +1236,18 @@ export const dataBookmarks = sqliteTable('data_bookmarks', {
   index('data_bookmarks_user_position_idx').on(table.userId, table.position, table.createdAt),
 ])
 
+export const browserBookmarks = sqliteTable('browser_bookmarks', {
+  id: text('id').primaryKey(),
+  spaceId: text('space_id').notNull().references(() => spaces.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  url: text('url').notNull(),
+  createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+  ...isoTimestamps(),
+}, table => [
+  uniqueIndex('browser_bookmarks_space_url').on(table.spaceId, table.url),
+  index('browser_bookmarks_space_position').on(table.spaceId, table.createdAt, table.id),
+])
+
 /** Declarative internal tools. Drafts are mutable; published versions are immutable snapshots. */
 export const gadgets = sqliteTable('gadgets', {
   spaceId: text('space_id').notNull().default(DEFAULT_SPACE_ID),
@@ -1326,6 +1338,24 @@ export const projectReleases = sqliteTable('project_releases', {
   createdBy: text('created_by').notNull().references(() => users.id), createdAt: text('created_at').notNull(),
 }, table => [unique().on(table.projectId, table.tag), index('project_releases_project').on(table.projectId)])
 
+export const projectBuilds = sqliteTable('project_builds', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  repositoryId: text('repository_id').notNull().references(() => projectRepositories.id, { onDelete: 'cascade' }),
+  ref: text('ref').notNull(),
+  sha: text('sha').notNull(),
+  state: text('state').notNull(),
+  destination: text('destination').notNull(),
+  sandbox: text('sandbox'),
+  log: text('log').notNull().default(''),
+  digest: text('digest'),
+  previewUrl: text('preview_url'),
+  appRevision: integer('app_revision'),
+  publishedVersion: integer('published_version'),
+  startedAt: text('started_at'),
+  createdAt: text('created_at').notNull(),
+}, table => [index('project_builds_project').on(table.projectId, table.createdAt)])
+
 export const projectPolicies = sqliteTable('project_policies', {
   id: text('id').primaryKey(), name: text('name').notNull().unique(), description: text('description').notNull().default(''),
   permissionsBitmask: integer('permissions_bitmask').notNull(), version: integer('version').notNull().default(1),
@@ -1392,7 +1422,7 @@ export const tasks = sqliteTable('tasks', {
   boardId: text('board_id').notNull().references(() => taskBoards.id, { onDelete: 'cascade' }),
   title: text('title').notNull(),
   description: text('description').notNull().default(''),
-  status: text('status', { enum: ['backlog', 'ready', 'review', 'done', 'failed'] }).notNull().default('backlog'),
+  status: text('status', { enum: taskStatuses }).notNull().default('backlog'),
   priority: text('priority', { enum: ['low', 'normal', 'high', 'urgent'] }).notNull().default('normal'),
   dueAt: text('due_at'),
   position: integer('position').notNull().default(0),
@@ -1764,6 +1794,7 @@ export const agentSchedules = sqliteTable('agent_schedules', {
   principalId: text('principal_id').notNull().references(() => users.id),
   createdBy: text('created_by').notNull().references(() => users.id),
   channelId: text('channel_id').notNull().references(() => channels.id),
+  discussionChannelId: text('discussion_channel_id').references(() => channels.id, { onDelete: 'set null' }),
   kind: text('kind').notNull(),
   content: text('content').notNull(),
   agentId: text('agent_id').references(() => agents.userId),
@@ -1783,6 +1814,7 @@ export const agentSchedules = sqliteTable('agent_schedules', {
 }, table => [
   index('agent_schedules_created_by_status_idx').on(table.createdBy, table.status, table.nextAt),
   index('agent_schedules_principal_status_idx').on(table.principalId, table.status, table.nextAt),
+  uniqueIndex('agent_schedules_discussion_channel_idx').on(table.discussionChannelId),
 ])
 
 export const agentScheduleOccurrences = sqliteTable('agent_schedule_occurrences', {

@@ -1,12 +1,12 @@
 import { AGENT_ANSWER_MAX, type AgentRun, type RunMandate } from '../../shared/agent-execution'
 import { autonomousExecution, type AgentExecutionMode } from '../../shared/agent-execution-policy'
-import { CUSTOM_MCP_PROVIDER } from '../../shared/outbound-mcp'
+import { CUSTOM_MCP_PROVIDER, UNOT_DRAFT_PROVIDER } from '../../shared/outbound-mcp'
 import type { ZugoidEnv } from '../../workers/env'
 import { compatibleRunHistory } from './agent-context'
 import { fail } from './cf'
 
 export type ToolEffect = 'control' | 'read' | 'write' | 'external' | 'unknown'
-const controls = new Set(['get_current_time', 'search_tools', 'get_tool_details'])
+const controls = new Set(['get_current_time', 'search_tools', 'get_tool_details', 'prepare_work_schedule'])
 /**
  * factory_publish, factory_plan and request_network_window carry their own review: the execution mode gates
  * what leaves the box. factory_merge is the Project's own choice: only its agent_after_checks Git flow offers
@@ -14,14 +14,14 @@ const controls = new Set(['get_current_time', 'search_tools', 'get_tool_details'
  */
 const reads = new Set(['generate_image', 'search_data', 'list_data_trash', 'list_item_revisions', 'get_delegated_run', 'list_project_agents', 'list_public_project_repositories', 'inspect_public_project_repository', 'list_private_project_repositories', 'inspect_private_project_repository', 'read_private_project_file', 'factory_status', 'factory_publish', 'factory_plan', 'request_network_window', 'factory_merge', 'factory_feedback', 'list_tasks', 'get_task', 'list_tables', 'list_items', 'list_data', 'get_item', 'read_records', 'list_schedules', 'read_code_tree', 'read_github_repository', 'check_code_proposal', 'list_app_drafts', 'get_app_draft'])
 const writes = new Set(['start_build', 'bulk_create_records', 'trash_data', 'restore_data', 'restore_item_revision', 'delegate_task', 'create_task', 'update_task', 'execute_task', 'create_table', 'create_record', 'update_record', 'move_item', 'create_item', 'update_item', 'create_reminder', 'update_reminder', 'cancel_schedule', 'publish_code_changes', 'create_app_draft', 'update_app_draft'])
-const external = new Set(['read_url', 'search_web', 'read_code_file', 'read_github_issue', 'read_github_pull_request'])
+const external = new Set(['read_url', 'search_web', 'search_x', 'search_threads', 'search_instagram', 'search_tiktok_trends', 'watch_youtube', 'read_code_file', 'read_github_issue', 'read_github_pull_request'])
 // A picture is drawn from the Agent's own prompt by the Server's provider: it reads no Server data.
 const publicReads = new Set(['generate_image', 'list_public_project_repositories', 'inspect_public_project_repository', 'list_project_agents'])
 /** Reads of Server data that not every Member or outside party may see. */
 export const privateSourceTools = [...reads].filter(name => !publicReads.has(name))
 /** Tools whose free-form arguments reach third parties, so they can carry data out. */
 export function arbitraryEgress(name: string): boolean {
-  return name === 'read_url' || name === 'search_web' || name.startsWith('mcp_')
+  return name === 'read_url' || name === 'search_web' || name === 'search_x' || name === 'search_threads' || name === 'search_instagram' || name === 'search_tiktok_trends' || name === 'watch_youtube' || name.startsWith('mcp_')
 }
 /** Server-owned classification. Remote hints/descriptions and tool-name prefixes never grant authority. */
 export function toolEffect(name: string): ToolEffect {
@@ -69,12 +69,11 @@ export async function privateContext(env: ZugoidEnv, run: AgentRun): Promise<boo
   const { where, value } = await runLineage(env, run)
   return Boolean(await env.DB.prepare(`SELECT 1 AS found FROM agent_runs r WHERE ${where} AND r.private_at IS NOT NULL LIMIT 1`).bind(value).first())
 }
-/** A custom connection is a source the Owner trusts with this Server's data; a reviewed public one is not. */
-async function customConnectionTool(env: ZugoidEnv, name: string): Promise<boolean> {
-  if (!name.startsWith('mcp_')) return false
-  const row = await env.DB.prepare("SELECT 1 AS found FROM mcp_outbound_connections WHERE replace(id,'-','')=? AND provider_id=?")
-    .bind(name.slice(4, 36), CUSTOM_MCP_PROVIDER).first()
-  return Boolean(row)
+async function connectionProvider(env: ZugoidEnv, name: string): Promise<string | null> {
+  if (!name.startsWith('mcp_')) return null
+  const row = await env.DB.prepare("SELECT provider_id AS id FROM mcp_outbound_connections WHERE replace(id,'-','')=?")
+    .bind(name.slice(4, 36)).first<{ id: string }>()
+  return row?.id ?? null
 }
 export function toolSecurityReason(name: string, untrusted: boolean, mode: AgentExecutionMode = 'review', privateData = false): string | null {
   const effect = toolEffect(name)
@@ -93,15 +92,19 @@ export async function guardRunTool(env: ZugoidEnv, run: AgentRun, name: string, 
   const untrusted = await untrustedContext(env, run)
   const mandate = JSON.parse(run.mandateJson) as RunMandate
   const role = autonomousExecution(mandate.execution?.mode)
-  const custom = await customConnectionTool(env, name)
-  const reason = toolSecurityReason(name, untrusted, mandate.execution?.mode, role && arbitraryEgress(name) && !custom && await privateContext(env, run))
+  const provider = await connectionProvider(env, name)
+  const custom = provider === CUSTOM_MCP_PROVIDER
+  const unot = provider === UNOT_DRAFT_PROVIDER
+  const unotRestricted = unot && ((mandate.toolConnections?.length ?? 0) !== 1 || await readPrivateSource(env, run))
+  const reason = toolSecurityReason(name, untrusted, mandate.execution?.mode, role && arbitraryEgress(name)
+    && (unot ? unotRestricted : !custom && await privateContext(env, run)))
   // Mark before starting any read: concurrent calls, failed reads and process death cannot clear taint.
   if (!reason && (effect === 'read' || effect === 'external')) await markUntrustedContext(env, run)
-  if (!reason && custom) await env.DB.prepare('UPDATE agent_runs SET private_at=COALESCE(private_at,?) WHERE id=?').bind(new Date().toISOString(), run.id).run()
+  if (!reason && (custom || unot)) await env.DB.prepare('UPDATE agent_runs SET private_at=COALESCE(private_at,?) WHERE id=?').bind(new Date().toISOString(), run.id).run()
   if (callId) await env.DB.prepare(`INSERT INTO agent_tool_decisions(run_id,call_id,tool,effect,untrusted_context,decision,reason,created_at)
     SELECT ?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM agent_tool_decisions WHERE run_id=?)<?
     ON CONFLICT(run_id,call_id) DO NOTHING`)
-    .bind(run.id, callId, effect === 'external' ? 'external_tool' : effect === 'unknown' ? 'unknown_tool' : name, effect, untrusted ? 1 : 0, reason ? 'blocked' : 'allowed', reason ?? 'context_guard_passed', new Date().toISOString(), run.id, mandate.maxToolCalls).run()
+    .bind(run.id, callId, effect === 'external' ? 'external_tool' : effect === 'unknown' ? 'unknown_tool' : name, effect, untrusted ? 1 : 0, reason ? 'blocked' : 'allowed', reason ?? (unot ? 'unot_draft_author_connection' : 'context_guard_passed'), new Date().toISOString(), run.id, mandate.maxToolCalls).run()
   if (reason === 'private_context_blocks_egress') fail(403, 'private_context_egress', 'This Run has read private data, so it cannot send requests to outside services. Start a new conversation for web research; no request was sent.')
   if (reason) fail(403, 'tool_review_required', 'This operation requires exact human review. Sensitive-action approvals are unavailable; no effect was executed.')
 }
@@ -124,10 +127,14 @@ export async function runReport(env: ZugoidEnv, run: AgentRun): Promise<{ text: 
   const mandate = JSON.parse(run.mandateJson) as RunMandate
   // The initiating Member chose this conversation as the destination for the answer. An answer
   // drawn from private sources may only be posted where the initiator is the only human reader.
-  if (!run.taskId && run.status === 'completed' && run.resultText && autonomousExecution(mandate.execution?.mode)
+  if ((!run.taskId || mandate.scheduledOrigin) && run.status === 'completed' && run.resultText && autonomousExecution(mandate.execution?.mode)) {
+    const { where, value } = await runLineage(env, run)
+    const unot = await env.DB.prepare(`SELECT 1 FROM agent_tool_decisions d JOIN agent_runs r ON r.id=d.run_id WHERE ${where} AND d.reason='unot_draft_author_connection' LIMIT 1`).bind(value).first()
+    const privateSource = Boolean(run.taskId || mandate.scheduledOrigin || unot) || await readPrivateSource(env, run)
     // A custom connection's answer stays here: the Owner granted it to the person asking, for use where they ask.
-    && (!await readPrivateSource(env, run) || await initiatorOnlyAudience(env, run))) {
-    return { restricted: false, text: run.resultText.slice(0, AGENT_ANSWER_MAX) }
+    if (!privateSource || await initiatorOnlyAudience(env, run)) {
+      return { restricted: false, text: run.resultText.slice(0, AGENT_ANSWER_MAX) }
+    }
   }
   return { restricted: true, text: `Run ${run.status}. ${PRIVATE_RUN_SUMMARY}\n\n[Open private Run](/runs/${run.id})` }
 }
@@ -138,7 +145,7 @@ export async function runReport(env: ZugoidEnv, run: AgentRun): Promise<{ text: 
  */
 export async function runStreamAudience(env: ZugoidEnv, run: AgentRun): Promise<'channel' | 'initiator'> {
   const mandate = JSON.parse(run.mandateJson) as RunMandate
-  if (run.taskId || !autonomousExecution(mandate.execution?.mode)) return 'initiator'
+  if (run.taskId || mandate.scheduledOrigin || !autonomousExecution(mandate.execution?.mode)) return 'initiator'
   return !await readPrivateSource(env, run) || await initiatorOnlyAudience(env, run) ? 'channel' : 'initiator'
 }
 /** A direct conversation between the initiator and this Agent, including its threads. */

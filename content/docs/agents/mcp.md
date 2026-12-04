@@ -26,6 +26,18 @@ This permission only allows the connection. It adds no Task, message or mail per
 
 The client must be able to reach your Server's address. If you put an access gate in front of the Server, it must let the OAuth discovery and token requests and `/mcp` through without an interactive login; the MCP token is the authorization.
 
+## OpenCode Desktop beta
+
+Install the [Zugoid extension](https://github.com/inchidev/zugoid-opencode). The beta was tested with OpenCode Desktop 2.4.4 on macOS.
+
+```sh
+opencode plugin add @zugoid/opencode
+```
+
+Open an OpenCode chat and click the Zugoid logo. Add your Server by pasting its address or a link to a page on it. Sign in inside the panel, choose **Connect MCP** and review the access request. The beta requests read access to tasks and Data, subject to your Member's Role.
+
+Select a Server in the panel to use its MCP tools in the current chat. Each chat keeps its own Server selection.
+
 ## Connect with OAuth
 
 Use OAuth when your client supports remote MCP servers with OAuth sign-in. This is the recommended way.
@@ -126,15 +138,21 @@ The full reference is in [docs/mcp.md](https://github.com/inchidev/zugoid/blob/m
 
 ## External tools for Agents
 
-The other direction, Agents on your Server calling outside MCP servers, is set up in **Server settings → Tools**. There are two kinds of source, both read-only: reviewed public documentation (Cloudflare documentation and DeepWiki), and, for the Server Owner, your own HTTPS MCP server such as Coolify or DBHub. Local commands, external writes and automatic OAuth are not available.
+Agents on your Server can call outside MCP servers from **Server settings → Tools**. Public documentation sources and Owner-configured HTTPS endpoints offer read-only tools. Unot development studios can also connect a personal Unot draft account.
+
+### Connect Unot development drafts
+
+In a hosted Unot development studio, select **Unot dev game drafts** in **Tools**. Enter the bearer access token and its expiry from the author's Unot dev MCP connection. Choose an Agent and allow the tools it needs. The author starts the Run with that connection and names the draft. The Agent can open it, save against the current version, play that exact new version, and return its private preview link. Turn on **Use external tools** for the Agent's Role and the Run initiator.
 
 ### Connect your own MCP server
 
 1. In **Tools**, choose **Discover / Connect** and **Custom MCP server**.
 2. Enter the name, the HTTPS URL and **What it holds**, for example "Customers, subscriptions and payments". Agents read this to decide when to use it.
-3. Under **Credential change**, set a bearer token, a Cloudflare Access service token or an API key.
-4. Choose **Allowed Agents**, **Allowed initiating Members** and **Allowed Roles**, then save. Zugoid lists the tools the URL offers.
-5. Choose the tools Agents may use, save, and select **Enable**.
+3. Under **Allowed Agents**, **Allowed initiating Members** and **Allowed Roles**, select who may use the connection.
+4. Under **Credential change**, choose **Connect with OAuth** in the web Client. Enter the scopes you want to request. For another Zugoid Server, start with a read scope such as `messages:read` for listing channels. If the OAuth issuer uses a separate origin, enter its issuer URL.
+5. Select **Continue to OAuth**. Sign in to the source and approve the requested access. Zugoid returns you to **Tools**, where you choose the tools Agents may use, save and select **Enable**.
+
+OAuth sources need public client registration and S256 PKCE. Zugoid renews access automatically if the source issues a refresh token. If the source revokes access or the grant expires, select **Reconnect with OAuth**. For sources that use a manual credential, choose a bearer token, a Cloudflare Access service token or an API key instead, save, and then choose the tools to enable.
 
 A URL cannot change later: to use another address, create a new connection. Zugoid refuses IP addresses, names such as `localhost` or `.internal`, and your Server's own address. Tools that say they can change data are not offered.
 

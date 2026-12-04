@@ -1,0 +1,12 @@
+{
+  "name": "zugoid-finance-app",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.65.1"
+  }
+}
