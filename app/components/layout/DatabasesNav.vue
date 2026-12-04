@@ -41,7 +41,7 @@ const bookmarks = computed(() => (resourcesQ.data.value?.bookmarks ?? []).flatMa
 
 <template>
   <div class="space-y-3">
-    <div class="px-2"><LayoutNavRow to="/data" :active="route.path === '/data'"><template #leading><UIcon name="i-ph-stack" class="size-[18px] text-muted" /></template>All data</LayoutNavRow></div>
+    <div class="px-2"><LayoutNavRow to="/data" :active="route.path === '/data'"><template #leading><UIcon name="i-ph-stack" class="size-[18px] text-muted" /></template>Overview</LayoutNavRow></div>
     <LayoutNavSection v-if="bookmarks.length" label="Bookmarks" collapse-key="data:bookmarks">
       <ul>
         <li v-for="bookmark in bookmarks" :key="`${bookmark.targetType}:${bookmark.targetId}`">
