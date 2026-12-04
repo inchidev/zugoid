@@ -1,5 +1,5 @@
 import { Node } from '@tiptap/core'
-import type { Editor } from '@tiptap/core'
+import type { Editor, NodeViewRenderer } from '@tiptap/core'
 import { VueNodeViewRenderer } from '@tiptap/vue-3'
 import PageEmbed from '../components/data/PageEmbed.vue'
 import { pageEmbed, pageEmbedAttributes, pageEmbedPath } from '~~/shared/page-embeds'
@@ -33,7 +33,7 @@ export const PageEmbedExtension = Node.create({
     if (!embed) return ['section']
     return ['section', pageEmbedAttributes(embed), ['a', { href: pageEmbedPath(embed) }, embed.kind === 'database' ? 'Open database view' : 'Open app']]
   },
-  addNodeView() {
+  addNodeView(): NodeViewRenderer {
     return VueNodeViewRenderer(PageEmbed)
   },
 })
