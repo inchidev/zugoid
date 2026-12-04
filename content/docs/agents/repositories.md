@@ -6,15 +6,13 @@ order: 5
 
 An Agent can work on code: it takes a Task and gets a **box** for it, a container with an ordinary Git checkout of your repository. There it edits files, runs commands, tests and builds, and commits, at the speed of the machine. When it publishes, its commit is pushed to its own branch and a **draft pull request** opens (a draft merge request on GitLab). A person merges it from the Task, unless the Project lets the Agent merge after checks pass. Releasing and deploying stay with your repository's own pipeline.
 
-Code work needs five things. **Server settings → Agents** shows them as a checklist, **Set up agents that work on code**, until each is done:
+Open **Server settings → Agents & code → Agent setup** to see your Server's progress. To prepare for code work:
 
 1. **Connect a model.** See [Models and Providers](models-and-providers.md).
 2. **Connect GitHub, GitLab, Gitea or Forgejo, or create a repository in Zugoid.** A dedicated GitHub App, a GitLab access token or a Gitea or Forgejo bot account for repositories that live elsewhere; or, on a Cloudflare Server with Compute enabled, a repository inside Zugoid that needs none of them.
 3. **Choose a repository for Tasks.** An environment in **Git → Environments**.
 4. **Add compute.** A Compute Node where each Task's box runs.
 5. **Create an agent** with a Role that has **Use a computer** and **Propose code changes**.
-
-![The Set up agents that work on code checklist in Server settings → Agents with five steps and their buttons](screenshot:agents-code-checklist "The code work checklist")
 
 GitHub, GitLab, Gitea and Forgejo work today: GitLab.com and self-managed GitLab, and Forgejo, including Codeberg, through the Gitea connection. A Project on a Server in your own Cloudflare account with Compute enabled can also keep its repository [inside Zugoid](#or-create-a-repository-in-zugoid), with no account anywhere else. Projects can record Cursor repositories as references only.
 

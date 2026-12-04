@@ -87,6 +87,7 @@ const auditQ = useQuery({
   enabled: computed(() => Boolean(props.serverId) && open.value && section.value === 'audit'),
 })
 const isOwner = computed(() => mine.value?.role.key === 'owner')
+const canSetUpAgents = computed(() => isOwner.value && can(Permission.manageServer) && can(Permission.manageAgents))
 const overviewQ = useQuery({
   queryKey: computed(() => ['server-overview', props.serverId]),
   queryFn: () => api<{ totals: Record<string, number> }>(`/api/servers/${props.serverId}/overview`),
@@ -114,8 +115,8 @@ const communicationNav = computed(() => [
   ...(can(Permission.manageServer) ? [{ id: 'email' as const, label: 'Mail', icon: 'i-ph-envelope-simple', keywords: ['email', 'mailbox', 'inbox', 'domain'] }] : []),
   ...(isOwner.value ? [{ id: 'live' as const, label: 'Live', icon: 'i-ph-waveform', keywords: ['calls', 'video', 'audio', 'screen share', 'realtimekit'] }] : []),
 ])
-// The path to an agent that opens pull requests, in setup order: no models, no agents.
 const agentNav = computed(() => [
+  ...(canSetUpAgents.value ? [{ id: 'agent-setup' as const, label: 'Agent setup', icon: 'i-ph-list-checks', keywords: ['finish setup', 'set up agent work', 'checklist'] }] : []),
   // Members with Use agents manage their own ChatGPT connections here.
   ...(isOwner.value || can(Permission.useAgents) ? [{ id: 'models' as const, label: 'Models', icon: 'i-ph-plugs-connected', aliases: ['models', 'model-defaults'], keywords: ['providers', 'openrouter', 'anthropic', 'claude', 'chatgpt', 'google', 'gemini', 'api key', 'default model'] }] : []),
   ...(can(Permission.manageAgents) ? [{ id: 'agents' as const, label: 'Agents', icon: 'i-ph-robot', keywords: ['bots', 'grok', 'external agents', 'automation', 'tasks', 'execution', 'limits', 'audit'] }] : []),
@@ -768,8 +769,10 @@ v-if="rolesListVisible || section === 'project-policies'"
       <SettingsEditor v-model:open="localComputeOpen" back="Compute" title="Server compute setup"><template #body><SettingsFactorySetup /></template></SettingsEditor>
     </template>
 
+    <SettingsAgentSetup v-else-if="open && section === 'agent-setup' && canSetUpAgents" :server-id="serverId" @close="open = false" @section="section = $event" />
+
     <template v-else-if="section === 'agents'">
-      <SettingsAgentSettings :server-id="serverId" :is-owner="isOwner" :can-manage-server="can(Permission.manageServer)" @navigate="open = false" @section="section = $event" />
+      <SettingsAgentSettings :server-id="serverId" :is-owner="isOwner" @navigate="open = false" />
     </template>
 
     <template v-else-if="section === 'models' || section === 'model-defaults'">
