@@ -75,6 +75,8 @@ const others = computed(() => (channel.value?.participants ?? []).filter((p) => 
 const directAgentId = computed(() => isDm.value && others.value[0]?.kind === 'agent' ? others.value[0].id : undefined)
 const browserAvailable = computed(() => Boolean(directAgentId.value && others.value.length === 1))
 const browserPanelOpen = ref(false)
+const threadPanelOpen = computed(() => Boolean(ui.rightPanelOpen && ui.rightPanelTab === 'threads' && ui.threadId))
+const threadBesideBrowser = computed(() => browserAvailable.value && browserPanelOpen.value && threadPanelOpen.value && !detailsOverlay.value)
 const selectedBrowserProfile = useSafeLocalStorage<BrowserProfileId | ''>(
   computed(() => `zugoid:agent-browser-profile:${serverId.value}/${session.user?.id ?? ''}/${channelId.value}`), '',
 )
@@ -375,6 +377,7 @@ defineShortcuts({
   <LivePortalModal v-if="canOpenPortal" v-model:open="portalOpen" :channel-id="channelId" />
   <div class="relative flex-1 min-h-0 h-full flex bg-default">
     <div
+      v-show="!threadBesideBrowser"
       class="relative flex-1 min-w-0 flex flex-col min-h-0"
       @dragenter="onDragEnter"
       @dragover="onDragOver"
@@ -548,7 +551,7 @@ defineShortcuts({
           :browser-profile-id="browserProfile"
           :placeholder="composerPlaceholder"
           :group-mentions="!isDm"
-          primary
+          :primary="!threadBesideBrowser"
         >
           <template #activity><ChatAgentActivity :channel-id="channelId" :members="members" :send="send" :can-approve="canApproveAgent" /></template>
         </ChatComposer>
@@ -571,8 +574,9 @@ defineShortcuts({
     </div>
     <Transition name="right-panel" :css="isMobile">
       <ChatThreadPanel
-        v-if="ui.rightPanelOpen && ui.rightPanelTab === 'threads' && ui.threadId"
+        v-if="threadPanelOpen"
         key="thread"
+        :beside-browser="threadBesideBrowser"
         :agent-id="directAgentId"
         :browser-profile-id="browserProfile"
         :server-id="serverId"

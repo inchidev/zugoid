@@ -17,6 +17,7 @@ const props = defineProps<{
   canCreateTasks?: boolean
   agentId?: string
   browserProfileId?: BrowserProfileId
+  besideBrowser?: boolean
 }>()
 const ui = useUiStore()
 // A thread can take most of the window; the conversation beside it keeps room to read.
@@ -80,12 +81,16 @@ defineShortcuts({
   <aside
     v-if="ui.threadId"
     id="channel-details"
-    class="absolute inset-x-0 bottom-[calc(-1*var(--df-safe-area-bottom))] top-0 z-30 flex min-h-0 w-full shrink-0 flex-col border-default bg-elevated dark:bg-black pb-[var(--df-safe-area-bottom)] lg:relative lg:border-l lg:inset-auto lg:z-auto lg:w-[var(--df-right-panel-width)] lg:p-0"
-    :style="{ '--df-right-panel-width': `${Math.min(ui.rightPanelWidth, threadMaxWidth)}px` }"
+    class="flex min-h-0 flex-col border-default bg-elevated dark:bg-black"
+    :class="besideBrowser
+      ? 'relative min-w-0 flex-1'
+      : 'absolute inset-x-0 bottom-[calc(-1*var(--df-safe-area-bottom))] top-0 z-30 w-full shrink-0 pb-[var(--df-safe-area-bottom)] lg:relative lg:border-l lg:inset-auto lg:z-auto lg:w-[var(--df-right-panel-width)] lg:p-0'"
+    :style="besideBrowser ? undefined : { '--df-right-panel-width': `${Math.min(ui.rightPanelWidth, threadMaxWidth)}px` }"
     aria-label="Thread"
     v-on="swipe"
   >
     <LayoutResizeHandle
+      v-if="!besideBrowser"
       v-model="ui.rightPanelWidth"
       class="hidden lg:block"
       :min="180"
@@ -135,6 +140,7 @@ defineShortcuts({
       :agent-busy="agentBusy"
       :agent-id="agentId"
       :browser-profile-id="browserProfileId"
+      :primary="besideBrowser"
       placeholder="Reply in thread"
     >
       <template #activity><ChatAgentActivity :channel-id="threadId" :members="members" :send="send as (msg: ClientMsg) => void" :can-approve="canApproveAgent" /></template>
