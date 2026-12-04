@@ -18,7 +18,7 @@ A Database gives its records a shared set of properties. Create one with **New d
 | **Person** | Members of this Server |
 | **Relation** | Records of a Database, this one included; a link opens the record |
 
-- Type in the last row to add a record, or use **Record**.
+- Fill any cell in the last row to add a record. If you start with a property, the record is called **Untitled** until you edit its title. **Record** takes you to the last row in the table.
 - Click a cell to edit it. **Open** on a row, or a card in any other view, opens its property panel. Choose **Open page** to edit the same Item's content and child pages.
 - **Filter**, **Sort** and **Properties** above the table change the current view as you set them. Saved views keep their own filters, sort and shown fields; **View settings** has them all in one place.
 - Views come as a **Table**, **Board** grouped by a Select field, **Calendar** on a Date field, **List** or **Gallery** of cards.
