@@ -27,6 +27,8 @@ export const ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
   '[...missing]': unscoped('api.missing.any'),
   'browser/bookmarks.get': inActiveSpace('browser.bookmarks.read'),
   'browser/bookmarks.post': inActiveSpace('browser.bookmarks.update'),
+  'browser/profiles.get': forAccount('browser.profiles.read'),
+  'browser/profiles.post': forAccount('browser.profiles.create'),
   'browser/session.post': forAccount('browser.session.create'),
   'agent-auth/callback.get': unscoped('agent-auth-callback.read'),
   'agent-auth/complete.post': unscoped('agent-auth-complete.create'),

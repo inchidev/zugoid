@@ -1,15 +1,15 @@
 import { z } from 'zod'
-import { browserUrl, cloudBrowserRegion, cloudBrowserViewerDomain } from '../../../shared/browser'
-import { getServerId } from '../../../shared/server-id'
+import { browserProfileId, browserUrl, cloudBrowserRegion, cloudBrowserViewerDomain, defaultBrowserProfile } from '../../../shared/browser'
 import { readServerSetting, sha256Hex, writeServerSetting } from '../../../shared/server-settings'
-import { cf, fail } from '../../utils/cf'
-import { requireMember } from '../../utils/guards'
+import { browserProfilePrefix, requireBrowserAccount } from '../../utils/browser-account'
+import { fail } from '../../utils/cf'
 import { parseBody } from '../../utils/validate'
 
 const viewport = z.object({ width: z.number().int().min(640).max(2560), height: z.number().int().min(480).max(1600) }).strict()
+const profileId = browserProfileId.default(defaultBrowserProfile.id)
 const input = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('open'), url: browserUrl.optional(), viewport: viewport.optional() }).strict(),
-  z.object({ action: z.literal('pause') }).strict(),
+  z.object({ action: z.literal('open'), profileId, url: browserUrl.optional(), viewport: viewport.optional() }).strict(),
+  z.object({ action: z.literal('pause'), profileId }).strict(),
 ])
 const sandboxId = z.string().regex(/^[a-z\d_-]+$/iu)
 const sandboxState = z.object({ status: z.string() })
@@ -32,14 +32,12 @@ const browserSetup = [
 
 export default defineEventHandler(async event => {
   setHeader(event, 'Cache-Control', 'no-store')
-  const { env } = cf(event)
-  const serverId = await getServerId(env.DB)
-  const member = await requireMember(event, serverId)
-  const { principal, credential, delegation } = member.authorization
-  if (principal.kind !== 'human' || credential.kind !== 'session' || delegation) {
-    fail(403, 'forbidden', 'Open Browser from your own Account')
-  }
+  const { env, serverId, member } = await requireBrowserAccount(event)
   const body = parseBody(input, await readBody(event))
+  const personal = body.profileId === defaultBrowserProfile.id
+  if (!personal && !await readServerSetting(env.DB, browserProfilePrefix(member.user.id) + body.profileId)) {
+    fail(404, 'not_found', 'Browser profile not found')
+  }
   const project = env.FACTORY_LIZARD_PROJECT, apiKey = env.FACTORY_LIZARD_KEY
   if (!project || !apiKey) fail(409, 'lizard_missing', 'Ask the Server Owner to connect Lizard in Server settings → Integrations')
 
@@ -56,9 +54,9 @@ export default defineEventHandler(async event => {
     return response.json() as Promise<unknown>
   }
 
-  // D1 holds the Account-to-sandbox mapping. Viewer URLs go only to that Account and are not stored by Zugoid.
-  // Chromium stores its profile on the volume.
-  const profile = (await sha256Hex(`${serverId}/${project}/${member.user.id}`)).slice(0, 28)
+  // Keep the existing volume for Personal. Named profiles each get their own volume.
+  const accountKey = `${serverId}/${project}/${member.user.id}`
+  const profile = (await sha256Hex(personal ? accountKey : `${accountKey}/${body.profileId}`)).slice(0, 28)
   const volumeName = 'zugoid-browser-' + profile
   const storageKey = 'browser.profile.' + profile
   const lockKey = storageKey + '.lock'
