@@ -6,8 +6,9 @@ import { cf, fail } from '../../utils/cf'
 import { requireMember } from '../../utils/guards'
 import { parseBody } from '../../utils/validate'
 
+const viewport = z.object({ width: z.number().int().min(640).max(2560), height: z.number().int().min(480).max(1600) }).strict()
 const input = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('open'), url: browserUrl.optional() }).strict(),
+  z.object({ action: z.literal('open'), url: browserUrl.optional(), viewport: viewport.optional() }).strict(),
   z.object({ action: z.literal('pause') }).strict(),
 ])
 const sandboxId = z.string().regex(/^[a-z\d_-]+$/iu)
@@ -92,7 +93,7 @@ export default defineEventHandler(async event => {
       await lizard('POST', '/sandboxes/' + encodeURIComponent(id) + '/resume', {})
     }
     const path = '/sandboxes/' + encodeURIComponent(id)
-    const desktop = z.object({ url: z.url() }).parse(await lizard('POST', path + '/desktop', { width: 1440, height: 900 }))
+    const desktop = z.object({ url: z.url() }).parse(await lizard('POST', path + '/desktop', body.viewport ?? { width: 1440, height: 900 }))
     const viewer = new URL(desktop.url)
     if (viewer.protocol !== 'https:' || !viewer.hostname.endsWith('.' + cloudBrowserViewerDomain) || viewer.username || viewer.password || viewer.port) {
       fail(502, 'lizard_viewer', 'Lizard did not return an HTTPS viewer')

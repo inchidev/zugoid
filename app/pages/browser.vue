@@ -13,6 +13,7 @@ const modes = [
 ] as const
 const mode = ref<(typeof modes)[number]['value']>('cloud')
 const viewer = ref('')
+const cloudPane = useTemplateRef('cloudPane')
 const runningAction = ref<'open' | 'pause' | null>(null)
 const browserError = ref('')
 const paused = ref(false)
@@ -27,8 +28,14 @@ async function control(action: 'open' | 'pause', url?: string) {
   runningAction.value = action
   browserError.value = ''
   try {
+    const viewport = action === 'open' && cloudPane.value
+      ? {
+          width: Math.min(2560, Math.max(640, cloudPane.value.clientWidth)),
+          height: Math.min(1600, Math.max(480, cloudPane.value.clientHeight)),
+        }
+      : undefined
     const result = await api<{ state: 'running' | 'paused', viewer?: string }>('/api/browser/session', {
-      method: 'POST', body: { action, ...(url ? { url } : {}) },
+      method: 'POST', body: { action, ...(url ? { url } : {}), ...(viewport ? { viewport } : {}) },
     })
     paused.value = result.state === 'paused'
     viewer.value = result.viewer ?? ''
@@ -122,7 +129,7 @@ async function save(remove = false) {
           </li>
         </ul>
       </aside>
-      <div v-show="mode === 'cloud'" class="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div v-show="mode === 'cloud'" ref="cloudPane" class="flex min-h-0 min-w-0 flex-1 flex-col">
         <UAlert v-if="browserError" class="m-3" color="error" :description="browserError" />
         <iframe
           v-if="viewer" :src="viewer" title="Cloud browser" class="min-h-0 w-full flex-1 border-0"
