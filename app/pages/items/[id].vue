@@ -277,6 +277,7 @@ function retryLoad() {
         <UEditor
           v-model="content"
           :editable="can(Permission.writeData) && !nav.documentCreating.value"
+          :starter-kit="{ link: { openOnClick: true } }"
           content-type="html"
           placeholder="Start writing…"
           class="min-h-64"
