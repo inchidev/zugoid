@@ -2,11 +2,12 @@
 import SettingsEditor from './SettingsEditor.vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { Permission } from '~~/shared/permissions'
-import { CUSTOM_MCP_PROVIDER, mcpEndpointProblem, outboundMcpProviders, reviewedMcpTools, UNOT_DRAFT_PROVIDER, type McpConnectionDTO, type McpConnectionInput } from '~~/shared/outbound-mcp'
+import { CUSTOM_MCP_PROVIDER, MCP_OAUTH_RETURN_QUERY, mcpEndpointProblem, outboundMcpProviders, reviewedMcpTools, UNOT_DRAFT_PROVIDER, type McpConnectionDTO, type McpConnectionInput } from '~~/shared/outbound-mcp'
 import type { ToolsSettingsDTO, ToolAuditPage } from '~~/shared/agent-tools-settings'
 const props=defineProps<{serverId:string}>()
 const emit=defineEmits<{roles:[]}>()
-const {api}=useApi(), qc=useQueryClient(), toast=useToast()
+const {api, native}=useApi(), qc=useQueryClient(), toast=useToast()
+const router = useRouter(), route = useRoute()
 const {can}=useRoleGrants()
 const root=computed(()=>`/api/servers/${props.serverId}`)
 const tab=ref('installed'), selectedAgent=ref<string>(), search=ref(''), auditSearch=ref(''), page=ref(1)
@@ -36,16 +37,19 @@ const editorOpen=ref(false), editing=ref<string|null>(null), busy=ref(''), error
 const fresh=():McpConnectionInput=>({name:'',providerId:'cloudflare-docs',endpoint:undefined,description:'',ownership:settings.value?.mayManageServer?'server':'member',enabled:false,grants:{agentIds:[],memberIds:[],roleIds:[]},toolNames:['search_cloudflare_documentation'],credentialExpiresAt:null})
 const form=reactive(fresh())
 const credential=ref(''), credentialAction=ref('keep'), expiry=ref(''), accessId=ref(''), accessSecret=ref('')
+const oauthScopes = ref(''), oauthIssuer = ref('')
+const editingConnection = computed(() => connections.value.find(connection => connection.id === editing.value))
 const custom=computed(()=>form.providerId===CUSTOM_MCP_PROVIDER)
 const unotDrafts=computed(()=>form.providerId===UNOT_DRAFT_PROVIDER)
 const provider=computed(()=>outboundMcpProviders.find(p=>p.id===form.providerId))
 const endpointProblem=computed(()=>custom.value&&form.endpoint?mcpEndpointProblem(form.endpoint,window.location.origin):null)
-const discovered=computed(()=>connections.value.find(c=>c.id===editing.value)?.tools??[])
-const credentialOptions=computed(()=>[{label:connections.value.find(c=>c.id===editing.value)?.hasCredential?'Keep saved credential':'No credential',value:'keep'},{label:'Set or replace bearer token',value:'replace'},...(custom.value?[{label:'Set Cloudflare Access service token',value:'access'},{label:'Set X-API-Key',value:'apikey'}]:[]),{label:'Remove credential',value:'remove'}])
+const discovered=computed(()=>editingConnection.value?.tools??[])
+const credentialOptions=computed(()=>[{label:editingConnection.value?.hasCredential?'Keep saved credential':'No credential',value:'keep'},...(custom.value&&!native?[{label:'Connect with OAuth',value:'oauth'}]:[]),{label:'Set or replace bearer token',value:'replace'},...(custom.value?[{label:'Set Cloudflare Access service token',value:'access'},{label:'Set X-API-Key',value:'apikey'}]:[]),{label:'Remove credential',value:'remove'}])
 const sources=computed(()=>[...(settings.value?.mayManageServer?[{id:CUSTOM_MCP_PROVIDER as McpConnectionInput['providerId'],name:'Custom MCP server',endpoint:'Your own HTTPS URL, such as Coolify or DBHub'}]:[]),...(connectionsQ.data.value?.providers??outboundMcpProviders.filter(p=>p.id!==UNOT_DRAFT_PROVIDER))])
 watch(()=>form.providerId,()=>{
   if (editing.value) return
   form.toolNames=provider.value?[provider.value.readTools[0]]:[]
+  if (!custom.value && credentialAction.value === 'oauth') credentialAction.value = 'keep'
   if (unotDrafts.value) {
     form.ownership='member'
     credentialAction.value='replace'
@@ -56,6 +60,7 @@ function openEditor(connection?:McpConnectionDTO, providerId?:McpConnectionInput
   editing.value=connection?.id??null
   Object.assign(form,connection?{name:connection.name,providerId:connection.providerId,endpoint:connection.endpoint??undefined,description:connection.description,ownership:connection.ownership,enabled:connection.enabled,grants:{agentIds:[...connection.grants.agentIds],memberIds:[...connection.grants.memberIds],roleIds:[...connection.grants.roleIds]},toolNames:[...connection.toolNames],credentialExpiresAt:connection.credentialExpiresAt}:fresh())
   if(providerId&&!connection){form.providerId=providerId;if(providerId===CUSTOM_MCP_PROVIDER){form.ownership='server';form.grants.memberIds=[]}}
+  oauthScopes.value = ''; oauthIssuer.value = ''
   accessId.value='';accessSecret.value='';credential.value='';credentialAction.value='keep';expiry.value=connection?.credentialExpiresAt??'';error.value='';editorOpen.value=true
 }
 const clearSecrets=()=>{credential.value='';accessId.value='';accessSecret.value=''}
@@ -74,24 +79,54 @@ async function save(){
   if(credentialAction.value==='replace')body.credential=credential.value
   if(credentialAction.value==='access')body.credentialHeaders=[{name:'CF-Access-Client-Id',value:accessId.value},{name:'CF-Access-Client-Secret',value:accessSecret.value}]
   if(credentialAction.value==='apikey')body.credentialHeaders=[{name:'X-API-Key',value:credential.value}]
+  const oauth = credentialAction.value === 'oauth'
+  const existing = editingConnection.value
+  const oauthOnly = oauth && existing && existing.name === body.name && existing.description === body.description
+    && JSON.stringify(existing.grants) === JSON.stringify(body.grants)
+    && JSON.stringify(existing.toolNames) === JSON.stringify(body.toolNames)
   const isNew=!editing.value, needsTools=custom.value&&(isNew||credentialAction.value!=='keep')
   await action('save',async()=>{
-    const saved=await api<{connection:McpConnectionDTO}>(root.value+'/tool-connections'+(editing.value?'/'+editing.value:''),{method:editing.value?'PUT':'POST',body})
-    clearSecrets();credentialAction.value='keep'
+    const saved = oauthOnly ? existing : (await api<{connection:McpConnectionDTO}>(root.value+'/tool-connections'+(editing.value?'/'+editing.value:''),{method:editing.value?'PUT':'POST',body})).connection
+    clearSecrets()
+    if (oauth) {
+      editing.value = saved.id
+      if (!oauthOnly) await reload()
+      const started = await api<{authorizationUrl: string}>(root.value + '/tool-connections/' + saved.id + '/oauth/start', {
+        method: 'POST', body: { scopes: oauthScopes.value, issuer: oauthIssuer.value },
+      })
+      window.location.assign(started.authorizationUrl)
+      return
+    }
+    credentialAction.value='keep'
     if(!needsTools){editorOpen.value=false;return}
     // A custom URL has no reviewed list: fetch what it offers, then stay here to choose.
-    editing.value=saved.connection.id
-    const found=await listTools(saved.connection.id)
+    editing.value=saved.id
+    const found=await listTools(saved.id)
     if(!found.connection.tools.length)error.value='This connection lists no tools an Agent can read.'
-  },needsTools?'Connection saved. Choose its tools':'Connection saved')
+  },oauth?'Opening OAuth sign-in':needsTools?'Connection saved. Choose its tools':'Connection saved')
   // Never retain submitted credentials after an error or a successful request.
   clearSecrets()
 }
 const hiddenTools=ref<string[]>([])
 async function listTools(id:string){const found=await api<{connection:McpConnectionDTO;hiddenWriteTools:string[]}>(root.value+'/tool-connections/'+id+'/refresh',{method:'POST',body:{}});hiddenTools.value=found.hiddenWriteTools;return found}
-const health=(c:McpConnectionDTO)=>c.credentialExpiresAt&&Date.parse(c.credentialExpiresAt)<=Date.now()?'Credentials expired':c.lastError?'Needs attention':!c.tools.length?'Refresh required':c.enabled?'Enabled':'Disabled'
+const health=(c:McpConnectionDTO)=>c.authKind!=='oauth'&&c.credentialExpiresAt&&Date.parse(c.credentialExpiresAt)<=Date.now()?'Credentials expired':c.lastError?'Needs attention':!c.tools.length?'Refresh required':c.enabled?'Enabled':'Disabled'
 function toggle(c:McpConnectionDTO){void action(c.id,()=>api(root.value+'/tool-connections/'+c.id,{method:'PUT',body:{...config(c),enabled:!c.enabled}}),c.enabled?'Connection disabled':'Connection enabled')}
 function refresh(c:McpConnectionDTO){void action(c.id,()=>listTools(c.id),'Tools refreshed; start a new Run')}
+watch([() => route.query[MCP_OAUTH_RETURN_QUERY], connections], async ([result, available]) => {
+  if (typeof result !== 'string' || !settings.value?.mayConnect || connectionsQ.isPending.value) return
+  const connection = available.find(item => item.id === result && item.authKind === 'oauth')
+  await router.replace({ query: { ...route.query, [MCP_OAUTH_RETURN_QUERY]: undefined } })
+  tab.value = 'installed'
+  if (!connection) {
+    error.value = result === 'declined' ? 'MCP OAuth sign-in was declined.' : 'MCP OAuth sign-in could not be completed. Open the connection to try again.'
+    return
+  }
+  openEditor(connection)
+  await action('oauth-discovery', async () => {
+    const found = await listTools(connection.id)
+    if (!found.connection.tools.length) error.value = 'This connection lists no tools an Agent can read.'
+  }, 'OAuth connected. Choose its tools.')
+}, { immediate: true })
 async function remove(){const c=removeTarget.value;if(!c)return;await action(c.id,async()=>{await api(root.value+'/tool-connections/'+c.id,{method:'DELETE'});removeTarget.value=null},'Connection revoked')}
 </script>
 <template>
@@ -134,12 +169,12 @@ async function remove(){const c=removeTarget.value;if(!c)return;await action(c.i
             </form>
             <template v-else>
             <p class="text-xs text-muted">{{ connection.ownership==='server'?'Server-owned':'Personal' }} · {{ connection.endpoint ?? connection.providerId }} · revision {{ connection.revision }}</p>
-            <p class="text-xs text-muted">{{ connection.checkedAt?'Last checked '+new Date(connection.checkedAt).toLocaleString():'Not checked yet' }} · {{ connection.hasCredential?'Credential saved (hidden)':'No credential' }}</p>
+            <p class="text-xs text-muted">{{ connection.checkedAt?'Last checked '+new Date(connection.checkedAt).toLocaleString():'Not checked yet' }} · {{ connection.authKind==='oauth'?'Connected with OAuth':connection.hasCredential?'Credential saved (hidden)':'No credential' }}</p>
             <p v-if="connection.description" class="text-sm text-muted">{{ connection.description }}</p>
             <p v-if="hiddenTools.length" class="text-sm text-warning">Not available, because they can change data: {{ hiddenTools.join(', ') }}. Agents cannot write through a connection yet.</p>
             <p v-if="connection.lastError" class="text-sm text-warning">Refresh or reconnect this source. Status: {{ connection.lastError }}</p>
-            <p v-if="connection.credentialExpiresAt" class="text-xs text-muted">Credential expiry: {{ new Date(connection.credentialExpiresAt).toLocaleString() }}</p>
-            <div class="flex flex-wrap gap-2"><UButton label="Edit connection" color="neutral" variant="outline" :disabled="Boolean(busy)" @click="openEditor(connection); selectedConnectionId = null" /><UButton label="Refresh tools" color="neutral" variant="outline" :loading="busy===connection.id" @click="refresh(connection)" /><UButton :label="connection.enabled?'Disable':'Enable'" color="neutral" variant="outline" :disabled="Boolean(busy)||(!connection.enabled&&(!connection.tools.length||!connection.toolNames.length||Boolean(connection.lastError)))" @click="toggle(connection)" /><UButton label="Revoke" color="error" variant="soft" :disabled="Boolean(busy)" @click="removeTarget=connection; selectedConnectionId = null" /></div>
+            <p v-if="connection.credentialExpiresAt && connection.authKind!=='oauth'" class="text-xs text-muted">Credential expiry: {{ new Date(connection.credentialExpiresAt).toLocaleString() }}</p>
+            <div class="flex flex-wrap gap-2"><UButton label="Edit connection" color="neutral" variant="outline" :disabled="Boolean(busy)" @click="openEditor(connection); selectedConnectionId = null" /><UButton v-if="connection.providerId===CUSTOM_MCP_PROVIDER && !native" :label="connection.authKind==='oauth'?'Reconnect with OAuth':'Connect with OAuth'" color="neutral" variant="outline" :disabled="Boolean(busy)" @click="openEditor(connection); credentialAction='oauth'; selectedConnectionId=null" /><UButton label="Refresh tools" color="neutral" variant="outline" :loading="busy===connection.id" @click="refresh(connection)" /><UButton :label="connection.enabled?'Disable':'Enable'" color="neutral" variant="outline" :disabled="Boolean(busy)||(!connection.enabled&&(!connection.tools.length||!connection.toolNames.length||Boolean(connection.lastError)))" @click="toggle(connection)" /><UButton label="Revoke" color="error" variant="soft" :disabled="Boolean(busy)" @click="removeTarget=connection; selectedConnectionId = null" /></div>
             </template>
             <details v-for="tool in connection.tools.filter(tool=>connection.toolNames.includes(tool.remoteName))" :key="tool.name" class="min-w-0 rounded border border-default p-3"><summary class="cursor-pointer break-all text-sm">{{ tool.remoteName }} · read-only</summary><p class="mt-2 break-words text-sm text-muted">{{ tool.description }}</p><p class="mt-2 break-all text-xs text-muted">{{ tool.name }} · {{ tool.hash }}</p><pre class="mt-2 max-h-64 overflow-auto text-xs">{{ JSON.stringify(tool.parameters,null,2) }}</pre></details>
             </template>
@@ -147,7 +182,7 @@ async function remove(){const c=removeTarget.value;if(!c)return;await action(c.i
         </section>
       </template>
       <template v-else-if="tab==='connect'">
-        <p class="text-sm text-muted">Connect a reviewed public source, or, as the Owner, your own HTTPS MCP server. External writes, local commands and automatic OAuth authorization are unavailable.</p>
+        <p class="text-sm text-muted">Connect a reviewed public source, or, as the Owner, your own HTTPS MCP server. Custom connections can sign in with OAuth or use a credential.</p>
         <SettingsList :items="sources" :item-key="source => source.id" :search-text="source => source.name" :noun="['source', 'sources']" @select="source => { if (settings?.mayConnect) openEditor(undefined, source.id) }"><template #row="{ item: source }"><span class="flex size-8 shrink-0 items-center justify-center rounded-md bg-elevated text-muted"><UIcon name="i-ph-plugs-connected" class="size-4" /></span><span class="min-w-0 flex-1"><span class="block text-sm font-medium">{{ source.name }}</span><span class="block truncate text-xs text-muted">{{ source.endpoint }}</span></span></template></SettingsList>
         <p v-if="!settings.mayConnect" class="text-sm text-muted">Ask an authorized Role manager for Use external tools. This grant does not share a connection.</p>
       </template>
@@ -194,18 +229,26 @@ async function remove(){const c=removeTarget.value;if(!c)return;await action(c.i
         <fieldset v-if="provider" class="space-y-2"><legend class="mb-2 text-sm font-medium">{{ unotDrafts ? 'Unot draft permissions' : 'Reviewed read-only tools' }}</legend><UCheckbox v-for="name in reviewedMcpTools(provider)" :key="name" :model-value="form.toolNames.includes(name)" :label="name" @update:model-value="value=>{form.toolNames=value?[...form.toolNames,name]:form.toolNames.filter(t=>t!==name)}" /></fieldset>
         <fieldset v-else-if="discovered.length" class="space-y-2"><legend class="mb-2 text-sm font-medium">Tools Agents may use</legend><UCheckbox v-for="tool in discovered" :key="tool.name" :model-value="form.toolNames.includes(tool.remoteName)" :label="tool.remoteName" :description="tool.declaredReadOnly?'The service says this only reads.':'The service does not say whether this only reads. Choose it only if the credential cannot change anything.'" @update:model-value="value=>{form.toolNames=value?[...form.toolNames,tool.remoteName]:form.toolNames.filter(t=>t!==tool.remoteName)}" /></fieldset>
         <p v-if="custom && hiddenTools.length" class="text-sm text-warning">Not available, because they can change data: {{ hiddenTools.join(', ') }}.</p>
-        <p v-else-if="custom && !discovered.length" class="text-sm text-muted">Save to connect. Zugoid then lists the tools this URL offers and you choose which ones Agents may use.</p>
-        <p class="text-sm text-muted">Saving disables the connection. Refresh tools, then enable it when ready. Saving, credential rotation or refreshing changes the revision: existing Runs must be restarted.</p>
+        <p v-else-if="custom && !discovered.length" class="text-sm text-muted">After connecting, choose which of the available tools Agents may use.</p>
+        <p class="text-sm text-muted">Saving changes disables the connection. Saving or refreshing tools requires a new Run.</p>
         <UFormField label="Credential change"><USelect v-model="credentialAction" :items="credentialOptions" value-key="value" aria-label="Credential change" class="w-full" /></UFormField>
         <UFormField v-if="credentialAction==='replace'||credentialAction==='apikey'" :label="credentialAction==='apikey'?'API key':'Bearer token'" required><UInput v-model="credential" type="password" autocomplete="new-password" :aria-label="credentialAction==='apikey'?'API key':'Bearer token'" required class="w-full" /></UFormField>
         <template v-if="credentialAction==='access'">
           <UFormField label="Client ID" required><UInput v-model="accessId" type="password" autocomplete="off" aria-label="Cloudflare Access client ID" required class="w-full" /></UFormField>
           <UFormField label="Client secret" required><UInput v-model="accessSecret" type="password" autocomplete="new-password" aria-label="Cloudflare Access client secret" required class="w-full" /></UFormField>
         </template>
-        <UFormField label="Credential expiry (ISO date/time)"><UInput v-model="expiry" aria-label="Credential expiry" placeholder="2026-12-31T23:59:59Z" class="w-full" /></UFormField>
-        <p class="text-xs text-muted">Saved credentials are never displayed. Changing expiry requires a new token. Expired/revoked OAuth tokens require manual replacement; automatic OAuth authorization/refresh is unavailable.</p>
+        <template v-if="credentialAction==='oauth'">
+          <UFormField label="OAuth scopes" help="Request only the scopes the Agent needs. For a Zugoid Server, use a read scope.">
+            <UInput v-model="oauthScopes" aria-label="OAuth scopes" placeholder="messages:read" maxlength="500" class="w-full" />
+          </UFormField>
+          <UFormField label="OAuth issuer URL" help="Enter the issuer URL when it uses a different origin from the MCP URL.">
+            <UInput v-model="oauthIssuer" type="url" aria-label="OAuth issuer URL" maxlength="2048" class="w-full" />
+          </UFormField>
+        </template>
+        <UFormField v-else-if="credentialAction!=='keep' || editingConnection?.authKind!=='oauth'" label="Credential expiry (ISO date/time)"><UInput v-model="expiry" aria-label="Credential expiry" placeholder="2026-12-31T23:59:59Z" class="w-full" /></UFormField>
+        <p v-if="credentialAction!=='oauth'" class="text-xs text-muted">Saved credentials are never displayed.</p>
       </form></template>
-      <template #footer><UButton label="Cancel" color="neutral" variant="outline" :disabled="Boolean(busy)" @click="editorOpen=false" /><UButton label="Save connection" type="submit" form="mcp-connection-form" :loading="busy==='save'" :disabled="!form.name.trim()||(custom?!form.endpoint||Boolean(endpointProblem):!form.toolNames.length)" /></template>
+      <template #footer><UButton label="Cancel" color="neutral" variant="outline" :disabled="Boolean(busy)" @click="editorOpen=false" /><UButton :label="credentialAction==='oauth'?'Continue to OAuth':'Save connection'" type="submit" form="mcp-connection-form" :loading="Boolean(busy)" :disabled="Boolean(busy)||!form.name.trim()||(custom?!form.endpoint||Boolean(endpointProblem):!form.toolNames.length)" /></template>
     </SettingsEditor>
     <UModal :open="Boolean(removeTarget)" title="Revoke connection?" @update:open="value=>{if(!value)removeTarget=null}"><template #body><p class="text-sm text-muted">{{ removeTarget?.name }} will be removed. Active Runs lose access to subsequent calls and cached results.</p></template><template #footer><UButton label="Cancel" color="neutral" variant="outline" :disabled="Boolean(busy)" @click="removeTarget=null" /><UButton label="Revoke connection" color="error" :loading="Boolean(busy)" @click="remove" /></template></UModal>
   </div>

@@ -1236,6 +1236,18 @@ export const dataBookmarks = sqliteTable('data_bookmarks', {
   index('data_bookmarks_user_position_idx').on(table.userId, table.position, table.createdAt),
 ])
 
+export const browserBookmarks = sqliteTable('browser_bookmarks', {
+  id: text('id').primaryKey(),
+  spaceId: text('space_id').notNull().references(() => spaces.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  url: text('url').notNull(),
+  createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+  ...isoTimestamps(),
+}, table => [
+  uniqueIndex('browser_bookmarks_space_url').on(table.spaceId, table.url),
+  index('browser_bookmarks_space_position').on(table.spaceId, table.createdAt, table.id),
+])
+
 /** Declarative internal tools. Drafts are mutable; published versions are immutable snapshots. */
 export const gadgets = sqliteTable('gadgets', {
   spaceId: text('space_id').notNull().default(DEFAULT_SPACE_ID),

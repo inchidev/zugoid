@@ -16,6 +16,8 @@ export const integrationFields = {
   INSTAGRAM_USER_ACCESS_TOKEN: { schema: secret(8).regex(/^[!-~]+$/u, 'Enter a Facebook User access token'), secret: true },
   TIKTOK_ADVERTISER_ID: { schema: z.string().trim().regex(/^[1-9]\d{0,31}$/u, 'Enter the numeric TikTok advertiser ID'), secret: false },
   TIKTOK_ADVERTISER_ACCESS_TOKEN: { schema: secret(8).regex(/^[!-~]+$/u, 'Enter a TikTok advertiser access token'), secret: true },
+  FACTORY_LIZARD_PROJECT: { schema: z.string().trim().min(1).max(200), secret: false },
+  FACTORY_LIZARD_KEY: { schema: secret(8).regex(/^[!-~]+$/u, 'Enter a Lizard API key'), secret: true },
   BROWSER_CDP_URL: { schema: z.string().trim().max(2048).refine(cdp, 'Enter an http(s) or ws(s) address'), secret: true },
   CLOUDFLARE_ACCOUNT_ID: { schema: z.string().trim().regex(/^[0-9a-f]{32}$/iu, 'An account ID has 32 hexadecimal characters'), secret: false },
   CLOUDFLARE_API_TOKEN: { schema: secret(32), secret: true },
@@ -32,7 +34,7 @@ export type IntegrationKey = keyof typeof integrationFields
 export const integrationKeys = Object.keys(integrationFields) as IntegrationKey[]
 /** What only makes sense where the Server is not already on Cloudflare's network. */
 export const offCloudflareKeys: IntegrationKey[] = integrationKeys.filter(key =>
-  !['EXA_API_KEY', 'XAI_API_KEY', 'INSTAGRAM_ACCOUNT_ID', 'INSTAGRAM_USER_ACCESS_TOKEN', 'TIKTOK_ADVERTISER_ID', 'TIKTOK_ADVERTISER_ACCESS_TOKEN'].includes(key))
+  !['EXA_API_KEY', 'XAI_API_KEY', 'INSTAGRAM_ACCOUNT_ID', 'INSTAGRAM_USER_ACCESS_TOKEN', 'TIKTOK_ADVERTISER_ID', 'TIKTOK_ADVERTISER_ACCESS_TOKEN', 'FACTORY_LIZARD_PROJECT', 'FACTORY_LIZARD_KEY'].includes(key))
 
 export type IntegrationFieldStatus = { source: 'deployment' | 'settings' | null; value: string | null }
 export type IntegrationsDTO = {

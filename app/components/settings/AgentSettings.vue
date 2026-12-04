@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { useQuery } from '@tanstack/vue-query'
 import type { AgentDTO } from '~~/shared/types'
-const emit = defineEmits<{ navigate: []; section: [section: 'models' | 'environments' | 'compute'] }>()
-const props = defineProps<{ serverId: string; isOwner?: boolean; canManageServer?: boolean }>()
+const emit = defineEmits<{ navigate: [] }>()
+const props = defineProps<{ serverId: string; isOwner?: boolean }>()
 const { api } = useApi()
 const editing = shallowRef<AgentDTO | null>(null)
 const editorOpen = ref(false)
@@ -26,7 +26,6 @@ function edit(agent: AgentDTO | null = null) { editing.value = agent; editorOpen
   <SettingsAgentExecutionSettings v-if="tab === 'execution' && isOwner" :server-id="serverId" />
   <SettingsAgentAudit v-else-if="tab === 'audit'" :server-id="serverId" @navigate="emit('navigate')" />
   <template v-else>
-  <ProjectsFactorySetupGuide v-if="isOwner && canManageServer && !query && !external" class="mb-8" />
   <p v-if="external" class="mb-4 text-sm text-muted">Connect agents that work on their own computer and answer in Zugoid.</p>
   <UInput v-model="query" icon="i-ph-magnifying-glass" placeholder="Search agents" aria-label="Search agents" class="w-full" />
   <LayoutSkeleton v-if="agentsQ.isPending.value" variant="nav" class="mt-6" :rows="3" />

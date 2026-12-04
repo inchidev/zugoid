@@ -624,7 +624,7 @@ defineExpose({ addFiles, appendQuote, focus })
             aria-label="Emoji"
           />
           <template #content>
-            <ChatEmojiPicker @select="insertEmoji" />
+            <EmojiPicker show-message-tip @select="insertEmoji" />
           </template>
         </UPopover>
         <UTooltip v-if="!recording" text="Record audio">

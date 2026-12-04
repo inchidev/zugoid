@@ -85,8 +85,8 @@ export const useUiStore = defineStore('ui', () => {
     ? useSafeLocalStorage<LastChannel | null>(`zugoid:last:${scope}`, null, { serializer: lastChannelSerializer })
     : ref<LastChannel | null>(null)
 
-  function isCollapsed(key: string) {
-    return Boolean(navCollapsed.value[key])
+  function isCollapsed(key: string, defaultCollapsed = false) {
+    return navCollapsed.value[key] ?? defaultCollapsed
   }
 
   function setCollapsed(key: string, value: boolean) {

@@ -5,6 +5,7 @@ import customersTelegramSql from '../../drizzle/server-migrations/0001_customers
 import mediaSql from '../../drizzle/server-migrations/0002_media.sql?raw'
 import scheduledConversationsSql from '../../drizzle/server-migrations/0003_scheduled_conversations.sql?raw'
 import factoryBuildsSql from '../../drizzle/server-migrations/0004_factory_builds.sql?raw'
+import browserBookmarksSql from '../../drizzle/server-migrations/0005_browser_bookmarks.sql?raw'
 import { schema } from '../../drizzle/schema'
 import { isUuidV4 } from '../../shared/server-settings'
 import { isOperatorManaged } from '../../shared/server-runtime'
@@ -34,6 +35,7 @@ export const INIT_SQL = d1ExecSql([
   mediaSql,
   scheduledConversationsSql,
   factoryBuildsSql,
+  browserBookmarksSql,
 ].join('\n--> statement-breakpoint\n'))
 
 /** Bootstrap is only for an empty database. Deployed changes use D1 migrations. */

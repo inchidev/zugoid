@@ -12,6 +12,7 @@ import { agentTools } from '../../server/utils/agent-tools'
 import type { Membership } from '../../server/utils/guards'
 import { advanceFactoryBuilds, afterArtifactChange, createBuild, listBuilds, previewAppBuild, publishAppBuild, stageBuild } from '../../server/utils/factory-builds'
 import type { ZugoidEnv } from '../../workers/env'
+import { saveIntegrations } from '../../workers/integrations'
 
 vi.mock('../../server/utils/ai-functions', () => ({ inferAiFunction: vi.fn() }))
 
@@ -270,7 +271,7 @@ describe('Gadgets', () => {
     sqlite.close()
   })
 
-  it('builds an App from a Project Version and publishes that exact checked artifact once', async () => {
+  it.each(['deployment', 'settings'] as const)('builds an App from a Project Version with Lizard configured through %s', async (source) => {
     const sqlite = fixture()
     const manager = actor()
     const values = new Map<string, string>()
@@ -281,7 +282,7 @@ describe('Gadgets', () => {
       DB: d1(sqlite),
       FILES: { put: (key: string, value: string) => values.set(key, value),
         get: (key: string) => values.has(key) ? { json: () => JSON.parse(values.get(key)!) } : null },
-      FACTORY_LIZARD_KEY: 'fixture-runner-key', FACTORY_LIZARD_PROJECT: 'fixture-project',
+      AUTH_SECRET: 'factory-fixture-auth-secret-for-encryption',
       SERVER_DO: { getByName: () => ({ runFactoryBuilds: alarm }) },
       FACTORY_CODE: { get: async () => ({
         info: async () => ({ remote: 'https://git.fixture.test/source' }),
@@ -289,6 +290,9 @@ describe('Gadgets', () => {
         revokeToken: revoke, [Symbol.dispose]: () => {},
       }) },
     } as unknown as ZugoidEnv
+    const lizard = { FACTORY_LIZARD_KEY: 'fixture-runner-key', FACTORY_LIZARD_PROJECT: 'fixture-project' }
+    if (source === 'deployment') Object.assign(env, lizard)
+    else await saveIntegrations(env, lizard)
     const artifact = { spec, name: 'Checked App' }
     const network = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = new URL(String(input))
@@ -297,7 +301,11 @@ describe('Gadgets', () => {
         const line = (value: string) => (value.length + 4).toString(16).padStart(4, '0') + value
         return new Response(line(tag + ' refs/tags/v1.0.0\n') + line(commit + ' refs/tags/v1.0.0^{}\n') + '0000')
       }
-      if (url.pathname.endsWith('/api/sandboxes')) return Response.json({ sandboxId: 'build-fixture' })
+      if (url.pathname.endsWith('/api/sandboxes')) {
+        expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fixture-runner-key')
+        expect(JSON.parse(String(init?.body)).projectId).toBe('fixture-project')
+        return Response.json({ sandboxId: 'build-fixture' })
+      }
       if (url.pathname.endsWith('/exec')) return Response.json({ exitCode: 0, stdout: 'checks passed' })
       if (url.pathname.endsWith('/files')) return new Response(url.searchParams.get('path') === '/tmp/factory-exit' ? '0' : JSON.stringify(artifact))
       if (init?.method === 'DELETE') return new Response(null, { status: 204 })
