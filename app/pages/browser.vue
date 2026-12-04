@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
-import { defaultBrowserProfile, type BrowserBookmark, type BrowserProfile } from '~~/shared/browser'
+import { useElementSize, useIntervalFn, watchDebounced } from '@vueuse/core'
+import { defaultBrowserProfile, fitBrowserViewport, type BrowserBookmark, type BrowserProfile } from '~~/shared/browser'
 
 definePageMeta({ layout: 'server', middleware: ['auth'] })
 
@@ -18,8 +19,12 @@ const modes = [
 ] as const
 const mode = ref<(typeof modes)[number]['value']>('cloud')
 const cloudPane = useTemplateRef('cloudPane')
+const { width: paneWidth, height: paneHeight } = useElementSize(cloudPane)
+const viewport = computed(() => fitBrowserViewport(paneWidth.value, paneHeight.value))
+const viewId = import.meta.client ? crypto.randomUUID() : undefined
 const runningAction = ref<'open' | 'pause' | null>(null)
 const browserError = ref('')
+let viewportUpdate: Promise<unknown> | undefined
 const accountScope = computed(() => `${serverId.value}/${session.user?.id ?? ''}`)
 const profilesKey = computed(() => ['browser-profiles', accountScope.value])
 const storedProfile = useSafeLocalStorage(
@@ -57,14 +62,13 @@ async function control(action: 'open' | 'pause', url?: string) {
   runningAction.value = action
   browserError.value = ''
   try {
-    const viewport = action === 'open' && cloudPane.value
-      ? {
-          width: Math.min(2560, Math.max(640, cloudPane.value.clientWidth)),
-          height: Math.min(1600, Math.max(480, cloudPane.value.clientHeight)),
-        }
+    await viewportUpdate?.catch(() => {})
+    const size = action === 'open' && cloudPane.value
+      ? fitBrowserViewport(cloudPane.value.clientWidth, cloudPane.value.clientHeight)
       : undefined
     const result = await api<{ state: 'running' | 'paused', viewer?: string }>('/api/browser/session', {
-      method: 'POST', body: { action, profileId, ...(url ? { url } : {}), ...(viewport ? { viewport } : {}) },
+      method: 'POST',
+      body: { action, profileId, ...(url ? { url } : {}), ...(size ? { viewport: size } : {}), ...(action === 'open' ? { viewId } : {}) },
     })
     browserSessions.value[sessionKey] = result
   } catch (cause) {
@@ -73,6 +77,23 @@ async function control(action: 'open' | 'pause', url?: string) {
     runningAction.value = null
   }
 }
+
+async function syncViewport() {
+  const size = viewport.value
+  if (!size || !viewId || !viewer.value || mode.value !== 'cloud' || document.hidden || viewportUpdate || runningAction.value) return
+  viewportUpdate = api('/api/browser/session', { method: 'POST', body: { action: 'resize', profileId: activeProfile.value.id, viewId, viewport: size } })
+  try {
+    await viewportUpdate
+  } catch {
+    // The viewer stays connected during a temporary failure. The next sync retries.
+  } finally {
+    viewportUpdate = undefined
+    if (viewport.value && (viewport.value.width !== size.width || viewport.value.height !== size.height)) void syncViewport()
+  }
+}
+
+watchDebounced([paneWidth, paneHeight, viewer], syncViewport, { debounce: 300 })
+useIntervalFn(syncViewport, 20_000)
 
 const profileOpen = ref(false)
 const profileName = ref('')
