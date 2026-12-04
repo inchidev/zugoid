@@ -76,6 +76,7 @@ it('offers a waiting update in the web Client', async () => {
   vi.stubGlobal('useRequestURL', () => new URL('https://server.example.com'))
   vi.stubGlobal('useClientServers', () => ({ native: false }))
   vi.stubGlobal('useServerLinks', () => ({ available: false }))
+  vi.stubGlobal('useHead', vi.fn())
   vi.stubGlobal('useSeoMeta', vi.fn())
   vi.stubGlobal('useSessionStore', () => ({ health: null }))
   vi.stubGlobal('useShowZugoid', () => computed(() => true))

@@ -113,4 +113,17 @@ describe('layout defaults', () => {
   it('starts the right panel at a comfortable width', () => {
     expect(useUiStore().rightPanelWidth).toBe(280)
   })
+
+  it('uses a section default only until the member chooses a state', () => {
+    const ui = useUiStore()
+
+    expect(ui.isCollapsed('data:pages')).toBe(false)
+    expect(ui.isCollapsed('data:databases', true)).toBe(true)
+
+    ui.setCollapsed('data:databases', false)
+    expect(ui.isCollapsed('data:databases', true)).toBe(false)
+
+    ui.setCollapsed('data:databases', true)
+    expect(ui.isCollapsed('data:databases')).toBe(true)
+  })
 })

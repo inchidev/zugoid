@@ -32,6 +32,8 @@ const props = withDefaults(defineProps<{
   canCreateTasks?: boolean
   /** Ordinary chats can be left unread in Inbox; task discussions have their own destination. */
   canMarkUnread?: boolean
+  /** Opening an email marks its loaded conversation read before scrolling. */
+  readOnOpen?: boolean
   /** An archived conversation: history only. Existing threads still open; nothing new is added. */
   readOnly?: boolean
 }>(), { channelName: undefined, linkPath: undefined, showIntro: true, allowThreads: true })
@@ -41,6 +43,8 @@ const emit = defineEmits<{
   thread: [msg: MessageDTO]
   read: [messageId: string, generation: number]
   retry: [clientId: string]
+  mailRetry: [msg: MessageDTO]
+  forward: [msg: MessageDTO]
   rootMessage: [message: MessageDTO | null]
 }>()
 
@@ -275,7 +279,8 @@ function scrollToBottom(smooth = false) {
 function markReadIfVisible() {
   const message = messages.value.findLast(item => !isStream(item))
   if (leaveUnread.value || !scroller.value || !message || message.channelId !== props.channelId || ui.searchOpen || document.hidden || !document.hasFocus()) return
-  if (distanceFromBottom() > BOTTOM_SLACK || message.id === lastRead || message.id.startsWith('tmp:')) return
+  if (message.id === lastRead || message.id.startsWith('tmp:')) return
+  if ((!props.readOnOpen || lastRead) && distanceFromBottom() > BOTTOM_SLACK) return
   if (readGeneration === undefined && (!readSnapshot.isFetchedAfterMount.value || readSnapshot.isFetching.value)) return
   readGeneration ??= readSnapshot.data.value?.readGeneration
   if (readGeneration === undefined) return
@@ -538,6 +543,9 @@ function actionsFor(message: MessageDTO): DropdownMenuItem[][] {
   ]
   if (mine && !props.readOnly) main.push({ label: 'Edit message', icon: 'i-ph-pencil-simple', onSelect: () => startEdit(message) })
   if (!props.readOnly) main.push({ label: 'Reply', icon: 'i-ph-arrow-bend-up-left', onSelect: () => emit('reply', message.id) })
+  if (message.email && !message.deletedAt && !message.id.startsWith('tmp:')) {
+    main.push({ label: 'Forward', icon: 'i-ph-arrow-bend-double-up-right', onSelect: () => emit('forward', message) })
+  }
   if (canThread(message)) {
     main.push({ label: message.threadId ? 'Open thread' : 'Create thread', icon: 'i-ph-chats', onSelect: () => emit('thread', message) })
   }
@@ -796,6 +804,7 @@ defineExpose({ focusMessage })
               @react="(emoji) => react(m.id, emoji)"
               @pin="togglePin(m)"
               @retry="m.clientId && emit('retry', m.clientId)"
+              @mail-retry="emit('mailRetry', m)"
               @longpress="sheetMessage = m"
             />
           </div>

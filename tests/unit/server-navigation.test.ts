@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chatNavigationTarget, hasServerNavigationMenu, serverNavigationSection } from '../../shared/server-navigation'
+import { apiModuleSection, chatNavigationTarget, hasServerNavigationMenu, isMobilePrimarySection, serverNavigationSection } from '../../shared/server-navigation'
 
 describe('Server rail destinations', () => {
   it('keeps channels, DMs and threads in Chat', () => {
@@ -26,7 +26,7 @@ describe('Server rail destinations', () => {
   })
 
   it('opens context menus and keeps boards in Tasks, and Projects and Runs in Factory', () => {
-    for (const section of ['tasks', 'factory', 'customers', 'inbox', 'agents', 'media', 'gadgets']) {
+    for (const section of ['tasks', 'factory', 'customers', 'inbox', 'agents', 'media', 'apps']) {
       expect(serverNavigationSection(`/${section}`)).toBe(section)
       expect(hasServerNavigationMenu(`/${section}`)).toBe(true)
     }
@@ -45,11 +45,32 @@ describe('Server rail destinations', () => {
   it('keeps the earlier addresses in their sections while they redirect', () => {
     expect(serverNavigationSection('/tasks')).toBe('tasks')
     for (const path of ['/factory', '/factory/projects/project-id']) expect(serverNavigationSection(path)).toBe('factory')
+    expect(serverNavigationSection('/gadgets')).toBe('apps')
+    expect(apiModuleSection('/api/gadgets/app-id')).toBe('apps')
   })
 
-  it('puts Schedules in Agents', () => {
-    expect(serverNavigationSection('/schedules')).toBe('agents')
-    expect(hasServerNavigationMenu('/schedules')).toBe(true)
+  it('opens Scheduled directly and assigns its page and API to its own module', () => {
+    expect(serverNavigationSection('/schedules')).toBe('schedules')
+    expect(hasServerNavigationMenu('/schedules')).toBe(false)
+    expect(apiModuleSection('/api/schedules')).toBe('schedules')
+    expect(apiModuleSection('/api/schedules/id/occurrences')).toBe('schedules')
+    expect(apiModuleSection('/api/agents')).toBe('agents')
+  })
+
+  it('opens Browser as a workspace and applies its module switch to bookmarks and sessions', () => {
+    expect(serverNavigationSection('/browser')).toBe('browser')
+    expect(hasServerNavigationMenu('/browser')).toBe(false)
+    expect(apiModuleSection('/api/browser/bookmarks')).toBe('browser')
+    expect(apiModuleSection('/api/browser/session')).toBe('browser')
+  })
+
+  it('keeps the mobile primary tabs active on their nested routes', () => {
+    for (const path of ['/inbox', '/channels/c/threads/t', '/projects/board', '/items/id']) {
+      expect(isMobilePrimarySection(path)).toBe(true)
+    }
+    for (const path of ['/schedules', '/runs/id', '/mail/mb/inbox', '/agents/id', '/media', '/settings']) {
+      expect(isMobilePrimarySection(path)).toBe(false)
+    }
   })
 
   it('leaves settings with only the compact rail', () => {

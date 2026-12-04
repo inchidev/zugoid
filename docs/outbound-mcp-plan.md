@@ -16,10 +16,6 @@ A tool that can write, such as DBHub `execute_sql` without `readonly`, Coolify d
 
 The client side only: Zugoid pays another service. Each payment gets its own approval, and Zugoid shows the price and recipient from the parsed request, not from remote text. A read tool that asks for money stops there. A wallet, spending limits and selling are out of scope. A wallet key should not live under `AUTH_SECRET`, which is shared by every Space and restored with a backup: prefer an external signer with its own hard limit.
 
-## OAuth client
-
-For services without a token. The MCP client SDK provides `authProvider`. Discovery runs only while a signed-in Owner configures the connection, never inside a Run, and refresh uses a database lease as `agent-chatgpt.ts` does.
-
 ## Server to Server
 
-Connecting to another Zugoid's `/mcp` already works read-only. The bridge is a separate Agent on the other Server with a narrow Role and its own token, so that Server's Role is the whole policy. A Run started by a message that arrived through an Agent's MCP connection should not request a write through a bridge, which breaks loops between Servers.
+Connecting to another Zugoid's `/mcp` already works read-only. An OAuth connection can act as a separate Agent with a narrow Role on the other Server. The remote Role and OAuth scopes limit what the bridge can read. A Run started by a message that arrived through an Agent's MCP connection should not request a write through a bridge, which breaks loops between Servers.

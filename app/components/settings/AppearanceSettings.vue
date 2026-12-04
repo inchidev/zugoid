@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { useQuery } from '@tanstack/vue-query'
-import { contrastRatio, DEFAULT_SERVER_THEME, HIDEABLE_SECTIONS, serverThemeCss, type HideableSection, type ServerTheme, type ThemeFont } from '~~/shared/server-theme'
+import { contrastRatio, DEFAULT_SERVER_THEME, serverThemeCss, type ServerTheme, type ThemeFont } from '~~/shared/server-theme'
 import { MAX_EMBED_ORIGINS, type ServerEmbedding } from '~~/shared/server-embedding'
+import { DEFAULT_SERVER_FAVICON, serverFaviconPath } from '~~/shared/server-favicon'
+import { FAVICON_ACCEPT, prepareFaviconImage } from '~/utils/favicon-image'
 
-const props = defineProps<{ serverId: string; isOwner: boolean }>()
-const { api } = useApi()
+const props = defineProps<{ serverId: string; isOwner: boolean; hasServerIcon: boolean }>()
+const { api, serverUrl } = useApi()
 const toast = useToast()
 const session = useSessionStore()
 
@@ -31,15 +33,6 @@ const accentWarning = computed(() => {
 // The page previews the theme while it is edited, and puts the saved one back on leaving.
 useHead(() => ({ style: [{ key: 'server-theme-preview', innerHTML: serverThemeCss(theme) }] }))
 
-const SECTION_LABELS: Record<HideableSection, string> = {
-  inbox: 'Inbox', tasks: 'Tasks', factory: 'Factory', customers: 'Customers', agents: 'Agents', data: 'Data', media: 'Media',
-}
-const sectionItems = HIDEABLE_SECTIONS.map(value => ({ value, label: SECTION_LABELS[value] }))
-const shownSections = computed<HideableSection[]>({
-  get: () => HIDEABLE_SECTIONS.filter(section => !theme.hiddenSections.includes(section)),
-  set: (shown: HideableSection[]) => { theme.hiddenSections = HIDEABLE_SECTIONS.filter(section => !shown.includes(section)) },
-})
-
 function colourModel(key: 'accent' | 'accentDark' | 'signInBackground') {
   return computed({
     get: () => theme[key] ?? '',
@@ -64,6 +57,36 @@ async function saveTheme() {
 }
 
 function resetTheme() { Object.assign(theme, { ...DEFAULT_SERVER_THEME, hiddenSections: [] }) }
+
+const faviconInput = useTemplateRef<HTMLInputElement>('faviconInput')
+const faviconAction = ref<'generate' | 'upload' | 'reset' | null>(null)
+const faviconVersion = computed(() => session.health?.faviconVersion)
+const faviconPreview = computed(() => faviconVersion.value ? serverUrl(serverFaviconPath(faviconVersion.value)) : DEFAULT_SERVER_FAVICON)
+
+async function saveFavicon(action: NonNullable<typeof faviconAction.value>, loadImage?: () => Promise<Blob>) {
+  if (faviconAction.value) return
+  faviconAction.value = action
+  try {
+    const png = loadImage ? await prepareFaviconImage(await loadImage()) : null
+    const result = await api<{ faviconVersion: string | null }>(`/api/servers/${props.serverId}/favicon`, { method: 'PUT', body: { png } })
+    if (session.health) session.health = { ...session.health, faviconVersion: result.faviconVersion }
+    toast.add({ title: png ? 'Favicon saved' : 'Default favicon restored', color: 'success' })
+  }
+  catch (error) { toast.add({ title: errorMessage(error), color: 'error' }) }
+  finally { faviconAction.value = null }
+}
+
+function generateFavicon() {
+  if (!props.hasServerIcon) return
+  void saveFavicon('generate', () => api<Blob>(`/api/servers/${props.serverId}/icon`, { responseType: 'blob', cache: 'no-store' }))
+}
+
+function uploadFavicon(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (file) void saveFavicon('upload', async () => file)
+}
 
 const embedding = useQuery({
   queryKey: computed(() => ['embedding', props.serverId]),
@@ -126,14 +149,30 @@ function removeOrigin(origin: string) { void saveOrigins(origins.value.filter(it
       </div>
       <UAlert v-if="accentWarning" color="warning" icon="i-ph-warning" :title="accentWarning" />
       <USwitch v-model="theme.hideZugoid" label="Show this Server instead of Zugoid" description="Members see this Server's name and icon on the sign-in page, in the title and while it loads, not Zugoid's." />
-      <UFormField label="Sections" description="What the sidebar shows besides Chat. A hidden section keeps its data, and its links open the Server's start page.">
-        <UCheckboxGroup v-model="shownSections" :items="sectionItems" value-key="value" label-key="label" orientation="horizontal" class="mt-1" :ui="{ fieldset: 'flex-wrap gap-x-4 gap-y-2' }" />
-      </UFormField>
       <div class="flex flex-wrap justify-end gap-2">
         <UButton type="button" color="neutral" variant="ghost" label="Reset to default" @click="resetTheme" />
         <UButton type="submit" label="Save appearance" :loading="themeSaving" />
       </div>
     </form>
+
+    <section v-if="faviconVersion !== undefined" class="space-y-3 border-t border-default pt-4">
+      <div class="flex items-start gap-3">
+        <div class="grid size-10 shrink-0 place-items-center rounded-md border border-default bg-elevated">
+          <img :src="faviconPreview" alt="" class="size-4">
+        </div>
+        <div>
+          <h3 class="font-medium">Favicon</h3>
+          <p class="mt-1 text-sm text-muted">The icon people see in their browser tab.</p>
+        </div>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <UButton color="neutral" variant="outline" label="Generate from logo" :disabled="!hasServerIcon || !!faviconAction" :loading="faviconAction === 'generate'" @click="generateFavicon" />
+        <UButton color="neutral" variant="outline" label="Upload favicon" :disabled="!!faviconAction" :loading="faviconAction === 'upload'" @click="faviconInput?.click()" />
+        <UButton v-if="faviconVersion" color="neutral" variant="ghost" label="Use default favicon" :disabled="!!faviconAction" :loading="faviconAction === 'reset'" @click="saveFavicon('reset')" />
+        <input ref="faviconInput" type="file" :accept="FAVICON_ACCEPT" hidden @change="uploadFavicon">
+      </div>
+      <p v-if="!hasServerIcon" class="text-sm text-muted">Add a Server icon in Overview to generate a favicon from it.</p>
+    </section>
 
     <section v-if="isOwner" class="space-y-3 border-t border-default pt-4">
       <div>

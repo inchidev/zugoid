@@ -21,6 +21,7 @@ const databases = computed(() => {
   const list = resourcesQ.data.value?.databases ?? []
   return list.filter(database => Boolean(database.archivedAt) === archived.value)
 })
+const hasArchivedDatabases = computed(() => resourcesQ.data.value?.databases.some(database => database.archivedAt))
 const items = computed(()=>resourcesQ.data.value?.items ?? [])
 const activeDatabaseId = computed(() => route.path === '/databases' ? String(route.query.database || '') || databases.value[0]?.id || '' : '')
 const bookmarks = computed(() => (resourcesQ.data.value?.bookmarks ?? []).flatMap((bookmark) => {
@@ -41,7 +42,13 @@ const bookmarks = computed(() => (resourcesQ.data.value?.bookmarks ?? []).flatMa
 
 <template>
   <div class="space-y-3">
-    <div class="px-2"><LayoutNavRow to="/data" :active="route.path === '/data'"><template #leading><UIcon name="i-ph-stack" class="size-[18px] text-muted" /></template>All data</LayoutNavRow></div>
+    <div class="px-2"><LayoutNavRow to="/data" :active="route.path === '/data'"><template #leading><UIcon name="i-ph-stack" class="size-[18px] text-muted" /></template>Overview</LayoutNavRow></div>
+    <LayoutNavSection label="Pages" collapse-key="data:pages" :create-label="can(Permission.writeData) ? 'Create page' : undefined" @create="nav.createDocumentOpen.value = true">
+      <LayoutSkeleton v-if="resourcesQ.isPending.value" variant="nav" :rows="2" />
+      <LayoutLoadError v-else-if="resourcesQ.error.value" inline message="Pages did not load." :retry="resourcesQ.refetch" />
+      <DataItemTree v-else :items="items" />
+    </LayoutNavSection>
+
     <LayoutNavSection v-if="bookmarks.length" label="Bookmarks" collapse-key="data:bookmarks">
       <ul>
         <li v-for="bookmark in bookmarks" :key="`${bookmark.targetType}:${bookmark.targetId}`">
@@ -53,15 +60,10 @@ const bookmarks = computed(() => (resourcesQ.data.value?.bookmarks ?? []).flatMa
       </ul>
     </LayoutNavSection>
 
-    <LayoutNavSection label="Pages" collapse-key="data:pages" :create-label="can(Permission.writeData) ? 'Create page' : undefined" @create="nav.createDocumentOpen.value = true">
-      <LayoutSkeleton v-if="resourcesQ.isPending.value" variant="nav" :rows="2" />
-      <LayoutLoadError v-else-if="resourcesQ.error.value" inline message="Pages did not load." :retry="resourcesQ.refetch" />
-      <DataItemTree v-else :items="items" />
-    </LayoutNavSection>
-
     <LayoutNavSection
       label="Databases"
       collapse-key="data:databases"
+      :default-collapsed="route.path !== '/databases'"
       :create-label="!archived && can(Permission.manageDatabases) ? 'Create database' : undefined"
       @create="nav.createDatabaseOpen.value = true"
     >
@@ -77,13 +79,21 @@ const bookmarks = computed(() => (resourcesQ.data.value?.bookmarks ?? []).flatMa
           </LayoutNavRow>
         </li>
       </ul>
+      <LayoutNavRow v-if="archived || hasArchivedDatabases" :to="databasePath(null, !archived)">
+        <template #leading><UIcon :name="archived ? 'i-ph-table' : 'i-ph-archive'" class="size-[18px] shrink-0 text-dimmed" /></template>
+        {{ archived ? 'Active databases' : 'Archived databases' }}
+      </LayoutNavRow>
     </LayoutNavSection>
 
-    <div v-if="!resourcesQ.isPending.value" class="px-2 pt-2">
-      <LayoutNavRow :to="databasePath(null, !archived)" :active="archived">
-        <template #leading><UIcon name="i-ph-archive" class="size-[18px] shrink-0 text-dimmed" /></template>
-        Archived databases
-      </LayoutNavRow>
+    <div v-if="can(Permission.manageDatabases)" class="px-2">
+      <DataTrashButton>
+        <template #trigger="{ open }">
+          <LayoutNavRow aria-haspopup="dialog" @click="open">
+            <template #leading><UIcon name="i-ph-trash" class="size-[18px] shrink-0 text-dimmed" /></template>
+            Trash
+          </LayoutNavRow>
+        </template>
+      </DataTrashButton>
     </div>
   </div>
 </template>

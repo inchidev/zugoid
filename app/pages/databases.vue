@@ -28,10 +28,7 @@ const selectedDatabaseId = computed({
   get: () => String(route.query.database || '') || null,
   set: value => void navigateTo(databasePath(value, showArchived.value)),
 })
-const selectedViewId = computed({
-  get: () => String(route.query.view || '') || null,
-  set: value => void navigateTo(databasePath(selectedDatabaseId.value, showArchived.value, value)),
-})
+const selectedViewId = computed(() => String(route.query.view || '') || null)
 /** A record opened as a page keeps its id in the URL, so a link to it opens it. */
 const selectedRecordId = computed({
   get: () => String(route.query.record || '') || null,
@@ -91,6 +88,17 @@ const activeDatabase = computed<DatabaseDTO | null>(() => databaseQ.data.value
   : null)
 const views = computed(() => databaseQ.data.value?.views ?? [])
 const activeView = computed(() => databaseQ.data.value?.view ?? null)
+// Keep the view tabs available while the next page of records is loading.
+const viewTabs = computed(() => (databaseQ.data.value?.views ?? activeDatabaseSummary.value?.views ?? []).map(view => ({
+  value: view.id, label: view.name, icon: viewIcon(view.layout),
+})))
+const activeViewTab = computed(() => viewTabs.value.find(view => view.value === selectedViewId.value)?.value ?? activeView.value?.id ?? viewTabs.value[0]?.value ?? '')
+
+function selectView(viewId: string) {
+  const database = activeDatabaseSummary.value
+  if (database && viewId !== activeViewTab.value) void navigateTo(databasePath(database.id, showArchived.value, viewId))
+}
+
 const membersQ = useQuery({
   queryKey: computed(() => ['members', serverId.value]),
   queryFn: () => api<{ members: MemberDTO[] }>(`/api/servers/${serverId.value}/members`),
@@ -204,10 +212,13 @@ const rowEdits = useDatabaseEdits(
   // The saved record comes back with the response; the 10-second poll covers other changes.
   item => putItem(item),
 )
-onBeforeRouteUpdate(() => rowEdits.flush())
-onBeforeRouteLeave(() => rowEdits.flush())
+async function flushRecordEdits() {
+  return await newRecords.flush() && await rowEdits.flush()
+}
+onBeforeRouteUpdate(flushRecordEdits)
+onBeforeRouteLeave(flushRecordEdits)
 function beforeUnload(event: BeforeUnloadEvent) {
-  if (!rowEdits.isDirty()) return
+  if (!newRecords.pending.value.length && !rowEdits.isDirty()) return
   event.preventDefault()
   event.returnValue = ''
 }
@@ -627,13 +638,6 @@ function dropBoard(group: string) {
   if (item && field) void updateFieldValue(item, field, group || null)
 }
 
-/**
- * The table ends in a "New record" row, like Notion: type a title and press
- * Enter to create the record with it. The row shows immediately while it saves,
- * and the field stays focused for the next one.
- */
-const newRecordTitle = ref('')
-
 function focusNewRecord() {
   void nextTick(() => {
     const input = document.querySelector<HTMLInputElement>('[data-new-record] input')
@@ -658,10 +662,14 @@ function filterDefaults(): Record<string, DatabaseValue> {
   return values
 }
 
+// A picker or focused input stays mounted as its row changes from blank to saving to saved.
+const createdRowKeys = new Map<string, number>()
 const newRecords = useNewRecords(
-  async (databaseId, title, values) => (await api<{ item: DatabaseItemDTO }>(`/api/databases/${databaseId}/items`, { method: 'POST', body: { title, values } })).item,
+  async (databaseId, title, values, requestId) => (await api<{ item: DatabaseItemDTO }>(`/api/databases/${databaseId}/items`, { method: 'POST', body: { title, values, requestId } })).item,
   {
-    onCreated(databaseId, item) {
+    onCreated(databaseId, item, rowKey, patch) {
+      createdRowKeys.set(item.id, rowKey)
+      if (patch.title !== undefined || patch.values) rowEdits.update(item, patch)
       void qc.invalidateQueries({ queryKey: ['data-resources'] })
       const key = databaseKey.value
       if (key[1] !== databaseId) return
@@ -674,10 +682,6 @@ const newRecords = useNewRecords(
       }
       if (!page.items.some(existing => existing.id === item.id)) qc.setQueryData<DatabasePageDTO>(key, { ...page, items: [...page.items, item], total: page.total + 1 })
     },
-    onFailed(title, error) {
-      toast.add({ title: errorMessage(error), color: 'error' })
-      if (!newRecordTitle.value) newRecordTitle.value = title
-    },
     // Once a burst of typed records has saved, reload the view so the ones its
     // filters leave out are marked; they stay on screen through createdHere.
     onIdle() {
@@ -687,12 +691,51 @@ const newRecords = useNewRecords(
 )
 const pendingRecords = computed(() => newRecords.pending.value.filter(record => record.databaseId === activeDatabase.value?.id))
 
-function submitNewRecord() {
-  const title = newRecordTitle.value.trim()
+type TableRow = { key: string; title: string; values: Record<string, DatabaseValue> } & (
+  | { kind: 'saved'; item: DatabaseItemDTO }
+  | { kind: 'pending'; record: (typeof newRecords.pending.value)[number] }
+  | { kind: 'draft' }
+)
+const tableRows = computed(() => {
+  const rows: TableRow[] = visibleItems.value.map(item => ({
+    kind: 'saved', item, title: item.title, values: item.values,
+    key: createdRowKeys.has(item.id) ? `new:${createdRowKeys.get(item.id)}` : item.id,
+  }))
+  for (const record of pendingRecords.value) {
+    rows.push({ kind: 'pending', record, title: record.title, values: record.values, key: `new:${record.key}` })
+  }
+  if (!showArchived.value && !search.value && can(Permission.writeData)) {
+    rows.push({ kind: 'draft', title: '', values: {}, key: `new:${newRecords.nextKey.value}` })
+  }
+  return rows
+})
+
+function submitNewRecord(title: string, values: Record<string, DatabaseValue> = {}) {
   const database = activeDatabase.value
-  if (!title || !database) return
-  newRecordTitle.value = ''
-  void newRecords.submit(database.id, title, filterDefaults())
+  if (database) void newRecords.submit(database.id, title, { ...filterDefaults(), ...values })
+}
+
+function updateTableTitle(row: TableRow, event: Event) {
+  const title = inputValue(event).trim()
+  if (!title || title === row.title) return
+  if (row.kind === 'saved') void updateTitle(row.item, event)
+  else if (row.kind === 'pending') newRecords.update(row.record, { title })
+  else submitNewRecord(title)
+}
+
+function enterTableTitle(row: TableRow, event: KeyboardEvent) {
+  if (row.kind !== 'draft' || event.isComposing) return
+  event.preventDefault()
+  if (!inputValue(event).trim()) return
+  updateTableTitle(row, event)
+  focusNewRecord()
+}
+
+function updateTableValue(row: TableRow, field: DatabaseFieldDTO, value: DatabaseValue) {
+  const values = { [field.id]: value }
+  if (row.kind === 'saved') void updateFieldValue(row.item, field, value)
+  else if (row.kind === 'pending') newRecords.update(row.record, { values })
+  else if (value !== null && value !== '' && (!Array.isArray(value) || value.length)) submitNewRecord('Untitled', values)
 }
 
 /** + Record: in a table, go to the New record row; elsewhere add an "Untitled" record. */
@@ -821,6 +864,44 @@ function retryLoad() {
         </template>
       </LayoutPageHeader>
 
+      <LayoutViewToolbar v-if="viewTabs.length" :model-value="activeViewTab" :items="viewTabs" label="Database views" @update:model-value="selectView">
+        <template #view-actions>
+          <UButton v-if="!showArchived" color="neutral" variant="ghost" size="sm" icon="i-ph-plus" class="shrink-0" :disabled="!activeDatabase || !can(Permission.manageDatabases)" aria-label="Create view" @click="openCreateView" />
+        </template>
+        <template #actions>
+          <!-- Filter, Sort and Properties open in place and apply as you change them, like Notion. -->
+          <UPopover v-if="activeView && can(Permission.manageDatabases) && !showArchived" v-model:open="quickFiltersOpen" :content="{ align: 'end' }">
+            <UButton :color="activeView.config.filters.length ? 'primary' : 'neutral'" variant="ghost" size="sm" icon="i-ph-funnel-simple" :label="isMobile ? undefined : activeView.config.filters.length ? `${activeView.config.filters.length} ${activeView.config.filters.length === 1 ? 'filter' : 'filters'}` : 'Filter'" aria-label="Filters" />
+            <template #content><div class="w-[min(92vw,30rem)] p-3"><DataViewRules v-model:filters="quickFilters" :fields="fields" :members="members" show="filters" /></div></template>
+          </UPopover>
+          <UPopover v-if="activeView && can(Permission.manageDatabases) && !showArchived" v-model:open="quickSortsOpen" :content="{ align: 'end' }">
+            <UButton :color="activeView.config.sorts.length ? 'primary' : 'neutral'" variant="ghost" size="sm" icon="i-ph-arrows-down-up" :label="isMobile ? undefined : activeView.config.sorts.length ? `${activeView.config.sorts.length} ${activeView.config.sorts.length === 1 ? 'sort' : 'sorts'}` : 'Sort'" aria-label="Sorts" />
+            <template #content><div class="w-[min(92vw,28rem)] p-3"><DataViewRules v-model:sorts="quickSorts" :fields="fields" show="sorts" /></div></template>
+          </UPopover>
+          <UPopover v-if="activeView && can(Permission.manageDatabases) && !showArchived" v-model:open="propertiesOpen" :content="{ align: 'end' }">
+            <UButton color="neutral" variant="ghost" size="sm" icon="i-ph-sliders-horizontal" :label="isMobile ? undefined : 'Properties'" aria-label="Properties" />
+            <template #content>
+              <div class="w-64 p-2">
+                <p class="px-2 pb-1 text-xs font-medium text-muted">Shown in this view</p>
+                <ul v-if="fields.length">
+                  <li v-for="field in fields" :key="field.id" class="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-elevated">
+                    <UIcon :name="fieldIcon(field.type)" class="size-4 shrink-0 text-dimmed" />
+                    <span class="min-w-0 flex-1 truncate text-sm">{{ field.name }}</span>
+                    <USwitch size="xs" :model-value="visibleFields.some(candidate => candidate.id === field.id)" :aria-label="`Show ${field.name}`" @update:model-value="setFieldVisible(field.id, Boolean($event))" />
+                  </li>
+                </ul>
+                <p v-else class="px-2 py-2 text-xs text-muted">No fields yet.</p>
+                <UButton label="Add field" icon="i-ph-plus" color="neutral" variant="ghost" size="xs" class="mt-1" @click="propertiesOpen = false; openCreateField()" />
+              </div>
+            </template>
+          </UPopover>
+          <UInput v-model="search" size="sm" icon="i-ph-magnifying-glass" placeholder="Search" aria-label="Search this view" class="w-28 sm:w-44" />
+          <UDropdownMenu v-if="activeView && !showArchived && can(Permission.manageDatabases)" :items="viewMenu">
+            <UButton color="neutral" variant="ghost" size="sm" icon="i-ph-sliders-horizontal" aria-label="View options" />
+          </UDropdownMenu>
+        </template>
+      </LayoutViewToolbar>
+
       <div v-if="resourcesQ.isPending.value || (activeDatabaseSummary && databaseQ.isPending.value)"><LayoutSkeleton variant="table" /></div>
       <LayoutLoadError v-else-if="resourcesQ.error.value || databaseQ.error.value" message="Data did not load." :retry="retryLoad" />
       <LayoutEmptyState v-else-if="!activeDatabase && showArchived" icon="i-ph-archive" title="Nothing archived" description="Databases you archive show up here." />
@@ -828,56 +909,12 @@ function retryLoad() {
         <UButton v-if="can(Permission.manageDatabases)" icon="i-ph-plus" label="Create first database" @click="openCreateDatabase" />
       </LayoutEmptyState>
       <template v-else-if="activeView">
-        <!-- One toolbar, like Notion: views on the left, tools on the right, all the same height. -->
-        <div class="flex shrink-0 flex-wrap items-center gap-1 border-b border-default px-3 py-1.5">
-          <div class="flex min-w-0 items-center gap-0.5 overflow-x-auto">
-            <UButton
-              v-for="view in views"
-              :key="view.id"
-              :label="view.name"
-              :icon="viewIcon(view.layout)"
-              color="neutral"
-              :variant="view.id === activeView.id ? 'soft' : 'ghost'"
-              size="sm"
-              :class="view.id === activeView.id ? 'text-highlighted' : 'text-muted'"
-              @click="navigateTo(databasePath(activeDatabase.id, showArchived, view.id))"
-            />
-            <UButton v-if="!showArchived" color="neutral" variant="ghost" size="sm" icon="i-ph-plus" :disabled="!can(Permission.manageDatabases)" aria-label="Create view" @click="openCreateView" />
-          </div>
-          <div class="ms-auto flex items-center gap-1">
-            <!-- Filter, Sort and Properties open in place and apply as you change them, like Notion. -->
-            <UPopover v-if="can(Permission.manageDatabases) && !showArchived" v-model:open="quickFiltersOpen" :content="{ align: 'end' }">
-              <UButton :color="activeView.config.filters.length ? 'primary' : 'neutral'" variant="ghost" size="sm" icon="i-ph-funnel-simple" :label="isMobile ? undefined : activeView.config.filters.length ? `${activeView.config.filters.length} ${activeView.config.filters.length === 1 ? 'filter' : 'filters'}` : 'Filter'" aria-label="Filters" />
-              <template #content><div class="w-[min(92vw,30rem)] p-3"><DataViewRules v-model:filters="quickFilters" :fields="fields" :members="members" show="filters" /></div></template>
-            </UPopover>
-            <UPopover v-if="can(Permission.manageDatabases) && !showArchived" v-model:open="quickSortsOpen" :content="{ align: 'end' }">
-              <UButton :color="activeView.config.sorts.length ? 'primary' : 'neutral'" variant="ghost" size="sm" icon="i-ph-arrows-down-up" :label="isMobile ? undefined : activeView.config.sorts.length ? `${activeView.config.sorts.length} ${activeView.config.sorts.length === 1 ? 'sort' : 'sorts'}` : 'Sort'" aria-label="Sorts" />
-              <template #content><div class="w-[min(92vw,28rem)] p-3"><DataViewRules v-model:sorts="quickSorts" :fields="fields" show="sorts" /></div></template>
-            </UPopover>
-            <UPopover v-if="can(Permission.manageDatabases) && !showArchived" v-model:open="propertiesOpen" :content="{ align: 'end' }">
-              <UButton color="neutral" variant="ghost" size="sm" icon="i-ph-sliders-horizontal" :label="isMobile ? undefined : 'Properties'" aria-label="Properties" />
-              <template #content>
-                <div class="w-64 p-2">
-                  <p class="px-2 pb-1 text-xs font-medium text-muted">Shown in this view</p>
-                  <ul v-if="fields.length">
-                    <li v-for="field in fields" :key="field.id" class="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-elevated">
-                      <UIcon :name="fieldIcon(field.type)" class="size-4 shrink-0 text-dimmed" />
-                      <span class="min-w-0 flex-1 truncate text-sm">{{ field.name }}</span>
-                      <USwitch size="xs" :model-value="visibleFields.some(candidate => candidate.id === field.id)" :aria-label="`Show ${field.name}`" @update:model-value="setFieldVisible(field.id, Boolean($event))" />
-                    </li>
-                  </ul>
-                  <p v-else class="px-2 py-2 text-xs text-muted">No fields yet.</p>
-                  <UButton label="Add field" icon="i-ph-plus" color="neutral" variant="ghost" size="xs" class="mt-1" @click="propertiesOpen = false; openCreateField()" />
-                </div>
-              </template>
-            </UPopover>
-            <UInput v-model="search" size="sm" icon="i-ph-magnifying-glass" placeholder="Search" aria-label="Search this view" class="w-28 sm:w-44" />
-            <UDropdownMenu v-if="!showArchived && can(Permission.manageDatabases)" :items="viewMenu">
-              <UButton color="neutral" variant="ghost" size="sm" icon="i-ph-sliders-horizontal" aria-label="View options" />
-            </UDropdownMenu>
-          </div>
-        </div>
-
+        <UAlert v-for="record in pendingRecords.filter(record => record.error)" :key="record.key" color="error" :title="`${record.title}: record not created`" :description="errorMessage(record.error)" class="mx-3 my-2">
+          <template #actions>
+            <UButton label="Retry creation" color="error" variant="soft" @click="newRecords.retry(record)" />
+            <UButton label="Discard new record" color="neutral" variant="outline" @click="newRecords.discard(record)" />
+          </template>
+        </UAlert>
         <UAlert v-for="item in [...rowEdits.edits.values()].filter(edit => edit.item.databaseId === activeDatabase?.id && edit.error).map(edit => edit.item)" :key="item.id" color="error" :title="`${item.title}: changes not saved`" :description="errorMessage(rowEdits.edits.get(item.id)?.error)" class="mx-3 my-2">
           <template #actions>
             <UButton label="Save my changes" color="error" variant="soft" @click="retryItem(item)" />
@@ -941,60 +978,49 @@ function retryLoad() {
               <tr v-if="!visibleItems.length && search">
                 <td :colspan="visibleFields.length + 3" class="border-b border-default px-4 py-6 text-center text-sm text-muted">No matching records</td>
               </tr>
-              <tr v-for="(item, index) in visibleItems" :key="item.id" class="group">
+              <tr v-for="(row, index) in tableRows" :key="row.key" class="group">
                 <td class="sticky start-0 z-[2] w-12 border-b border-e border-default bg-default px-1 text-center text-xs text-dimmed group-hover:bg-elevated/40">
-                  <!-- The row number doubles as the row handle, like Notion; a dot means a change is saving. -->
                   <span class="flex h-9 items-center justify-center">
-                    <span v-if="rowEdits.edits.get(item.id)?.saving" class="size-1.5 animate-pulse rounded-full bg-primary" aria-label="Saving" />
-                    <template v-else>
+                    <UIcon v-if="row.kind === 'draft'" name="i-ph-plus" class="size-3.5" />
+                    <UIcon v-else-if="row.kind === 'pending' && row.record.error" name="i-ph-warning-circle" class="size-4 text-error" aria-label="Record not created" />
+                    <span v-else-if="row.kind === 'pending' || rowEdits.edits.get(row.item.id)?.saving" class="size-1.5 animate-pulse rounded-full bg-primary" aria-label="Saving" />
+                    <template v-else-if="row.kind === 'saved'">
                       <!-- Touch screens cannot hover, so they always get the row menu. -->
                       <span :class="showArchived ? '' : 'group-hover:hidden pointer-coarse:hidden'">{{ (page - 1) * pageSize + index + 1 }}</span>
-                      <UDropdownMenu v-if="!showArchived && can(Permission.manageDatabases)" :items="rowMenu(item)">
-                        <UButton class="hidden group-hover:inline-flex pointer-coarse:inline-flex" color="neutral" variant="ghost" size="xs" icon="i-ph-dots-three" :aria-label="`${item.title} actions`" />
+                      <UDropdownMenu v-if="!showArchived && can(Permission.manageDatabases)" :items="rowMenu(row.item)">
+                        <UButton class="hidden group-hover:inline-flex pointer-coarse:inline-flex" color="neutral" variant="ghost" size="xs" icon="i-ph-dots-three" :aria-label="`${row.title} actions`" />
                       </UDropdownMenu>
                     </template>
                   </span>
                 </td>
-                <td class="df-cell sticky start-12 z-[2] border-b border-e border-default bg-default group-hover:bg-elevated/40">
-                  <div :data-record-title="item.id">
-                    <UInput :model-value="item.title" variant="none" aria-label="Record title" :disabled="showArchived || !can(Permission.writeData)" class="w-full" :ui="{ base: 'h-9 px-3 pe-16 font-medium text-highlighted', trailing: 'pe-1.5' }" @change="updateTitle(item, $event)">
-                      <template #trailing>
-                        <UTooltip v-if="outsideViewIds.has(item.id)" text="Doesn't match this view's filters. It hides when you leave the view.">
+                <td class="df-cell sticky start-12 z-[2] border-b border-e border-default bg-default group-hover:bg-elevated/40" :data-new-record="row.kind === 'draft' ? '' : undefined">
+                  <div :data-record-title="row.kind === 'saved' ? row.item.id : undefined">
+                    <UInput
+                      :model-value="row.title"
+                      variant="none"
+                      :aria-label="row.kind === 'draft' ? 'New record title' : 'Record title'"
+                      :placeholder="row.kind === 'draft' ? 'New record' : undefined"
+                      :disabled="showArchived || !can(Permission.writeData)"
+                      class="w-full"
+                      :ui="{ base: 'h-9 px-3 pe-16 font-medium text-highlighted', trailing: 'pe-1.5' }"
+                      @change="updateTableTitle(row, $event)"
+                      @keydown.enter="enterTableTitle(row, $event)"
+                    >
+                      <template v-if="row.kind === 'saved'" #trailing>
+                        <UTooltip v-if="outsideViewIds.has(row.item.id)" text="Doesn't match this view's filters. It hides when you leave the view.">
                           <UIcon name="i-ph-eye-slash" class="size-4 text-dimmed" aria-label="Outside this view's filters" />
                         </UTooltip>
-                        <!-- Open the record as a page, like Notion's OPEN on hover. -->
-                        <UButton label="Open" icon="i-ph-arrows-out-simple" size="xs" color="neutral" variant="soft" class="hidden group-hover:inline-flex pointer-coarse:inline-flex" :aria-label="`Open ${item.title}`" @click="openRecord(item)" />
+                        <UButton label="Open" icon="i-ph-arrows-out-simple" size="xs" color="neutral" variant="soft" class="hidden group-hover:inline-flex pointer-coarse:inline-flex" :aria-label="`Open ${row.title}`" @click="openRecord(row.item)" />
                       </template>
                     </UInput>
                   </div>
                 </td>
                 <td v-for="field in visibleFields" :key="field.id" class="df-cell border-b border-e border-default group-hover:bg-elevated/40">
                   <div class="flex min-h-9 items-center">
-                    <DataFieldEditor :field="field" :value="item.values[field.id]" :members="members" :linked="linked" :disabled="showArchived || !can(Permission.writeData)" cell @update="updateFieldValue(item, field, $event)" @linked="rememberLinked" />
+                    <DataFieldEditor :field="field" :value="row.values[field.id]" :members="members" :linked="linked" :disabled="showArchived || !can(Permission.writeData)" cell @update="updateTableValue(row, field, $event)" @linked="rememberLinked" />
                   </div>
                 </td>
                 <td class="border-b border-default" />
-              </tr>
-              <tr v-for="record in pendingRecords" :key="`pending-${record.key}`" class="opacity-60">
-                <td class="sticky start-0 z-[2] border-b border-e border-default bg-default"><span class="flex h-9 items-center justify-center"><span class="size-1.5 animate-pulse rounded-full bg-primary" /></span></td>
-                <td class="sticky start-12 z-[2] truncate border-b border-e border-default bg-default px-3 font-medium">{{ record.title }}</td>
-                <td :colspan="visibleFields.length + 1" class="border-b border-default" />
-              </tr>
-              <tr v-if="!showArchived && !search && can(Permission.writeData)">
-                <td class="sticky start-0 z-[2] border-b border-e border-default bg-default text-dimmed"><span class="flex h-9 items-center justify-center"><UIcon name="i-ph-plus" class="size-3.5" /></span></td>
-                <td class="df-cell sticky start-12 z-[2] border-b border-e border-default bg-default" data-new-record>
-                  <UInput
-                    v-model="newRecordTitle"
-                    variant="none"
-                    :placeholder="visibleItems.length ? 'New record' : 'Type a title to add the first record'"
-                    aria-label="New record title"
-                    class="w-full"
-                    :ui="{ base: 'h-9 px-3' }"
-                    @keydown.enter.prevent="submitNewRecord"
-                    @blur="submitNewRecord"
-                  />
-                </td>
-                <td :colspan="visibleFields.length + 1" class="border-b border-default" />
               </tr>
             </tbody>
           </table>

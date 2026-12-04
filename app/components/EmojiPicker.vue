@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { emojiCategories, searchEmoji, type EmojiEntry } from '~~/shared/emoji'
 
+defineProps<{ showMessageTip?: boolean }>()
+
 const emit = defineEmits<{ select: [emoji: string] }>()
 
 const prefs = usePrefsStore()
@@ -95,7 +97,8 @@ function onSearchKey(event: KeyboardEvent) {
         <span class="text-xl leading-none">{{ hovered.emoji }}</span>
         <span v-if="hovered.name" class="truncate font-medium text-toned">:{{ hovered.name }}:</span>
       </template>
-      <span v-else class="text-xs text-muted">Tip: type <kbd class="font-mono">:name</kbd> in a message</span>
+      <span v-else-if="showMessageTip" class="text-xs text-muted">Tip: type <kbd class="font-mono">:name</kbd> in a message</span>
+      <slot name="actions" />
     </footer>
   </div>
 </template>
