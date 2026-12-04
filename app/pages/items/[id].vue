@@ -6,6 +6,7 @@ import { itemPath } from '~~/shared/data-items'
 import type { DataItemDetail, DataItem } from '~~/shared/data-items'
 import type { DatabaseValue } from '~~/shared/database'
 import type { DocumentDTO, DatabaseItemDTO, MemberDTO } from '~~/shared/types'
+import { PageEmbedExtension } from '~/utils/page-embed-extension'
 
 definePageMeta({ layout: 'server', middleware: ['auth', 'manage-databases'], key: (route) => String(route.params.id) })
 
@@ -112,6 +113,16 @@ function beforeUnload(event: BeforeUnloadEvent) {
   event.preventDefault()
   event.returnValue = ''
 }
+
+function openPageLink(event: MouseEvent) {
+  if (event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return
+  const link = event.target.closest<HTMLAnchorElement>('a[href]')
+  if (!link || link.closest('[contenteditable]')?.getAttribute('contenteditable') !== 'true') return
+  if (!['http:', 'https:', 'mailto:', 'tel:'].includes(link.protocol)) return
+  event.preventDefault()
+  window.open(link.href, '_blank', 'noopener,noreferrer')
+}
+
 onMounted(() => window.addEventListener('beforeunload', beforeUnload))
 onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
@@ -276,18 +287,19 @@ function retryLoad() {
         <h2 v-if="activeDocument.kind === 'canvas'" class="mb-3 text-sm font-medium text-muted">Notes</h2>
         <UEditor
           v-model="content"
-          :editable="can(Permission.writeData) && !nav.documentCreating.value"
+          :editable="can(Permission.writeData)"
+          :extensions="[PageEmbedExtension]"
           content-type="html"
           placeholder="Start writing…"
           class="min-h-64"
           @update:model-value="scheduleSave"
+          @click.capture="openPageLink"
         >
           <template #default="{ editor }">
-            <UEditorToolbar
-              v-if="can(Permission.writeData)"
-              :editor="editor"
-              class="sticky top-0 z-10 mb-4 border-b border-default bg-default/95 py-2 backdrop-blur"
-            />
+            <div v-if="can(Permission.writeData)" class="sticky top-0 z-10 mb-4 flex flex-wrap items-center gap-2 border-b border-default bg-default/95 py-2 backdrop-blur">
+              <UEditorToolbar :editor="editor" />
+              <DataPageEmbedPicker :editor="editor" />
+            </div>
           </template>
         </UEditor>
         <section class="my-8 space-y-2" aria-label="Child pages">

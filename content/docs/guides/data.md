@@ -29,6 +29,8 @@ A Database gives its records a shared set of properties. Create one with **New d
 
 Create a page with **New page**; its title and formatted text save as you type. **Icon & cover** changes its appearance, **Page history** shows previous text versions, and **Add page** creates a page inside it. The sidebar shows nested pages. Navigation saves your draft first; an unsaved draft is protected when you close or reload the browser tab.
 
+Use **Embed** in the page editor to insert a saved table view or a published App. An embedded table uses the original view's fields, filters, and sort. A person who can edit its records can change fields from the page. Embedded Apps use their published version and check the reader's existing access to the App and its data.
+
 Use **Move** to choose a parent page or a Database. These are independent: an Item can be nested without belonging to a Database, and can belong to at most one Database. Its address, content, child pages, history, bookmarks and ordinary links stay with it when it moves.
 
 Leaving a Database or choosing another one requires confirmation to remove the old property values and incoming/outgoing Relation links. Moving a page never grants access to it: readers must have access to its parent pages and its Database too.
