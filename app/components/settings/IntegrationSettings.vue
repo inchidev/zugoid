@@ -87,7 +87,7 @@ async function copy(text: string) {
           <h3 class="flex-1 font-medium">Lizard</h3>
           <UBadge :label="lizardKeys.every(key => field(key)?.source) ? 'Configured' : 'Off'" color="neutral" variant="subtle" />
         </div>
-        <p class="text-sm text-muted">Factory uses Lizard to build and test code. Enter the project ID and API key from Lizard. Builds also need a Cloudflare Artifacts repository, private files and a configured destination.</p>
+        <p class="text-sm text-muted">Zugoid uses Lizard for Cloud Browser and Factory builds. Enter the project ID and API key from Lizard. Builds also need a Cloudflare Artifacts repository, private files and a configured destination.</p>
         <SettingsIntegrationField v-model="draft.FACTORY_LIZARD_PROJECT" label="Lizard project ID" plain :status="field('FACTORY_LIZARD_PROJECT')" :busy="busy === 'remove-FACTORY_LIZARD_PROJECT'" @remove="remove('FACTORY_LIZARD_PROJECT')" />
         <SettingsIntegrationField v-model="draft.FACTORY_LIZARD_KEY" label="Lizard API key" :status="field('FACTORY_LIZARD_KEY')" :busy="busy === 'remove-FACTORY_LIZARD_KEY'" @remove="remove('FACTORY_LIZARD_KEY')" />
         <UButton label="Save" :loading="busy === 'lizard'" :disabled="!canSaveCredentials(lizardKeys)" @click="save('lizard', lizardKeys)" />
