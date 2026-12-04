@@ -7,7 +7,7 @@ const embed = computed(() => pageEmbed(props.node.attrs.kind, props.node.attrs.r
 </script>
 
 <template>
-  <NodeViewWrapper v-if="embed" contenteditable="false" class="not-prose my-5 min-w-0 rounded-lg border border-default">
+  <NodeViewWrapper v-if="embed" data-page-embed contenteditable="false" class="not-prose my-5 min-w-0 rounded-lg border border-default">
     <div class="flex items-center justify-end gap-1 px-2 py-1">
       <UButton :to="pageEmbedPath(embed)" :label="embed.kind === 'database' ? 'Open database' : 'Open app'" icon="i-ph-arrow-square-out" variant="ghost" color="neutral" size="xs" />
       <UButton v-if="editor.isEditable" aria-label="Remove embed" icon="i-ph-x" variant="ghost" color="neutral" size="xs" @click="deleteNode" />

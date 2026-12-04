@@ -239,7 +239,7 @@ function retryLoad() {
           />
         </template>
       </UAlert>
-      <div class="mx-auto w-full max-w-4xl px-5 py-8 sm:px-10">
+      <div class="data-page-content mx-auto w-full max-w-4xl px-5 py-8 sm:px-10">
         <DataItemLocation :item="activeDocument" :save-draft="save" :disabled="busy" @updated="itemChanged" />
         <DataItemAppearance
           :item="activeDocument"
@@ -357,3 +357,18 @@ function retryLoad() {
     </UModal>
   </div>
 </template>
+
+<style scoped>
+.data-page-content:has([data-page-embed]) {
+  max-width: none;
+  padding-inline: clamp(1rem, 2vw, 1.5rem);
+}
+
+.data-page-content:has([data-page-embed]) :deep(.tiptap) {
+  padding-inline: 0;
+}
+
+.data-page-content:has([data-page-embed]) :deep(.tiptap > :not([data-page-embed])) {
+  max-width: 70ch;
+}
+</style>
