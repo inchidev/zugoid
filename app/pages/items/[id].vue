@@ -6,6 +6,7 @@ import { itemPath } from '~~/shared/data-items'
 import type { DataItemDetail, DataItem } from '~~/shared/data-items'
 import type { DatabaseValue } from '~~/shared/database'
 import type { DocumentDTO, DatabaseItemDTO, MemberDTO } from '~~/shared/types'
+import { PageEmbedExtension } from '~/utils/page-embed-extension'
 
 definePageMeta({ layout: 'server', middleware: ['auth', 'manage-databases'], key: (route) => String(route.params.id) })
 
@@ -277,6 +278,7 @@ function retryLoad() {
         <UEditor
           v-model="content"
           :editable="can(Permission.writeData) && !nav.documentCreating.value"
+          :extensions="[PageEmbedExtension]"
           :starter-kit="{ link: { openOnClick: true } }"
           content-type="html"
           placeholder="Start writing…"
@@ -284,11 +286,10 @@ function retryLoad() {
           @update:model-value="scheduleSave"
         >
           <template #default="{ editor }">
-            <UEditorToolbar
-              v-if="can(Permission.writeData)"
-              :editor="editor"
-              class="sticky top-0 z-10 mb-4 border-b border-default bg-default/95 py-2 backdrop-blur"
-            />
+            <div v-if="can(Permission.writeData)" class="sticky top-0 z-10 mb-4 flex flex-wrap items-center gap-2 border-b border-default bg-default/95 py-2 backdrop-blur">
+              <UEditorToolbar :editor="editor" />
+              <DataPageEmbedPicker :editor="editor" />
+            </div>
           </template>
         </UEditor>
         <section class="my-8 space-y-2" aria-label="Child pages">
