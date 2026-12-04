@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { browserProfileId, browserUrl, browserViewport, cloudBrowserRegion, cloudBrowserSurface, cloudBrowserViewerDomain, defaultBrowserProfile, type BrowserSession } from '../../shared/browser'
+import type { BrowserControl } from '../../shared/browser-control'
+import { browserControlWaiting, controlBrowserWindow, type BrowserControlResult } from './browser-control'
 import { readServerSetting, sha256Hex, writeServerSetting } from '../../shared/server-settings'
 import type { ZugoidEnv } from '../../workers/env'
 import { browserProfilePrefix } from './browser-account'
@@ -63,13 +65,14 @@ export async function requireBrowserProfile(env: Pick<ZugoidEnv, 'DB'>, userId: 
   }
 }
 
+type SessionAction = z.output<typeof browserSessionInput>
+type ControlAction = { action: 'control'; profileId: string; runId: string; operation: BrowserControl }
+
+export function browserSession(env: ZugoidEnv, serverId: string, userId: string, body: SessionAction, signal?: AbortSignal): Promise<BrowserSession>
+export function browserSession(env: ZugoidEnv, serverId: string, userId: string, body: ControlAction, signal?: AbortSignal): Promise<BrowserControlResult>
 export async function browserSession(
-  env: ZugoidEnv,
-  serverId: string,
-  userId: string,
-  body: z.output<typeof browserSessionInput>,
-  signal?: AbortSignal,
-): Promise<BrowserSession> {
+  env: ZugoidEnv, serverId: string, userId: string, body: SessionAction | ControlAction, signal?: AbortSignal,
+): Promise<BrowserSession | BrowserControlResult> {
   const personal = body.profileId === defaultBrowserProfile.id
   await requireBrowserProfile(env, userId, body.profileId)
   const project = env.FACTORY_LIZARD_PROJECT, apiKey = env.FACTORY_LIZARD_KEY
@@ -96,6 +99,7 @@ export async function browserSession(
   const lockKey = storageKey + '.lock'
   const leaseKey = storageKey + '.viewport-owner'
   const readyKey = storageKey + '.ready'
+  const frameKey = storageKey + '.frame'
   if (body.action === 'view' && !await readServerSetting(env.DB, readyKey)) return { state: 'waiting' }
   const now = new Date()
 
@@ -131,9 +135,15 @@ export async function browserSession(
     }
 
     const sandbox = id ? sandboxState.safeParse(await lizard('GET', '/sandboxes/' + encodeURIComponent(id))).data : undefined
+    if (body.action === 'control') {
+      if (!id || sandbox?.status !== 'running' || await readServerSetting(env.DB, readyKey) !== id) return browserControlWaiting
+      const path = '/sandboxes/' + encodeURIComponent(id)
+      return await controlBrowserWindow(env, frameKey, body.runId, body.operation,
+        cmd => lizard('POST', path + '/exec', { cmd, timeoutMs: 12_000 }))
+    }
     if (body.action === 'pause') {
       if (id && sandbox?.status === 'running') await lizard('POST', '/sandboxes/' + encodeURIComponent(id) + '/pause', {})
-      await env.DB.prepare('DELETE FROM server_settings WHERE key IN (?, ?)').bind(leaseKey, readyKey).run()
+      await env.DB.prepare('DELETE FROM server_settings WHERE key IN (?, ?, ?)').bind(leaseKey, readyKey, frameKey).run()
       return { state: 'paused' }
     }
 
@@ -162,6 +172,7 @@ export async function browserSession(
       fail(502, 'lizard_viewer', 'Lizard did not return an HTTPS viewer')
     }
     if (body.action === 'open') {
+      await env.DB.prepare('DELETE FROM server_settings WHERE key = ?').bind(frameKey).run()
       const setup = z.object({ exitCode: z.number() }).parse(await lizard('POST', path + '/exec', {
         cmd: ['sh', '-ec', browserSetup, 'zugoid-browser', body.url ?? ''], timeoutMs: 15_000,
       }))

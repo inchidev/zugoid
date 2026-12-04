@@ -645,11 +645,15 @@ it('rejects direct Run admission into a pair DM so replies cannot bypass the mes
   await expect(createAgentRun(env, (await start())!, { ...input(), channelId: 'pair-dm-channel' })).rejects.toMatchObject({ statusCode: 400, data: { error: { code: 'thread_required' } } })
 })
 
-it('opens the selected Account profile from its private Agent Run and lets the Account watch it', async () => {
+it('opens and controls the selected Account profile from its private Agent Run', async () => {
   const destination = 'https://team.cgburn.com/'
   const viewingUrl = 'https://test.sandbox.us-east-1.onlizard.com/view'
   const namedProfile = '00000000-0000-4000-8000-000000000020'
   const sourceMessageId = 'browser-prompt'
+  const screen = { window: '123', title: 'CGBurn', left: 0, top: 0, width: 640, height: 480 }
+  const jpeg = '/9j/2Q=='
+  let sentImage: unknown
+  const actions: string[] = []
   db.exec(`UPDATE roles SET permissions_bitmask=permissions_bitmask | ${Permission.browseWeb} WHERE id='agent-role';
     INSERT INTO channels(id,name,type,visibility) VALUES('browser-dm','dm','dm','private');
     INSERT INTO channel_members(channel_id,user_id,joined_at) VALUES
@@ -664,6 +668,10 @@ it('opens the selected Account profile from its private Agent Run and lets the A
     CHANNEL_DO: { getByName: () => ({ fanout: async () => {} }) },
     FACTORY_LIZARD_PROJECT: 'test-project',
     FACTORY_LIZARD_KEY: 'test-key',
+    AI: undefined,
+    AI_BASE_URL: 'https://browser-model.example/v1',
+    AI_API_KEY: 'fixture-model-key',
+    AI_MODEL: 'vision-model',
   })
   const actor = (await start())!
   const request = { ...input(), channelId: 'browser-thread', sourceMessageId, browserProfileId: namedProfile }
@@ -678,9 +686,22 @@ it('opens the selected Account profile from its private Agent Run and lets the A
   const network = vi.fn(async (target: string, init?: RequestInit) => {
     const { hostname, pathname } = new URL(target)
     if (hostname === 'cloudflare-dns.com') return Response.json({ Answer: [{ type: 1, data: '1.1.1.1' }] })
+    if (hostname === 'browser-model.example') {
+      const payload = JSON.parse(String(init?.body))
+      sentImage = payload.messages.at(-1)?.content.find((part: { type: string }) => part.type === 'image_url')?.image_url?.url
+      const frame = (delta: unknown, finish_reason: string | null) => `data: ${JSON.stringify({
+        id: 'browser-model', object: 'chat.completion.chunk', model: 'vision-model', choices: [{ index: 0, delta, finish_reason }],
+      })}\n\n`
+      return new Response(frame({ content: 'The browser is visible' }, null) + frame({}, 'stop') + 'data: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
+    }
     if (hostname !== 'lizard.build') throw new Error('Unexpected network request')
     if (pathname.endsWith('/desktop')) return Response.json({ url: viewingUrl })
-    if (pathname.endsWith('/exec')) return Response.json({ exitCode: 0 })
+    if (pathname.endsWith('/exec')) {
+      const { cmd } = JSON.parse(String(init?.body)) as { cmd: string[] }
+      if (cmd[0] !== 'python3') return Response.json({ exitCode: 0 })
+      actions.push(JSON.parse(cmd[3]!).action)
+      return Response.json({ exitCode: 0, stdout: JSON.stringify({ geometry: screen, jpeg }) })
+    }
     if (pathname.endsWith('/sandbox-test') && init?.method === 'GET') return Response.json({ status: 'running' })
     throw new Error('Unexpected sandbox operation')
   })
@@ -695,8 +716,36 @@ it('opens the selected Account profile from its private Agent Run and lets the A
     expect(network.mock.calls.filter(([target]) => new URL(target).pathname.endsWith('/exec'))[0]?.[1]?.body).toContain(destination)
     await expect(browserSession(env, serverId, 'owner-user', { action: 'view', profileId: namedProfile })).resolves.toEqual({ state: 'running', viewer: viewingUrl + '?vnc=true' })
     await expect(browserSession(env, serverId, 'another-user', { action: 'view', profileId: namedProfile })).rejects.toMatchObject({ statusCode: 404 })
+    const capability = await runCapability(env, run.id)
+    const gateway = (operation: string, args: unknown) => agentGateway(new Request('http://server/' + operation, {
+      method: 'POST', headers: { Authorization: `Bearer ${capability}` }, body: JSON.stringify(args),
+    }), env, run.id, operation, () => {})
+    const control = (callId: string, arguments_: unknown) => gateway('tools', { callId, name: 'control_browser', arguments: arguments_ })
+    const observed = await control('observe-browser', { action: 'observe' })
+    expect(observed.status).toBe(200)
+    const receipt = await observed.json()
+    expect(receipt).toEqual({ frame: { id: expect.any(String), width: 640, height: 480 } })
+    const model = await gateway('v1/chat/completions', {
+      messages: [
+        { role: 'user', content: 'Look at the browser' },
+        { role: 'assistant', tool_calls: [{ id: 'observe-browser', function: { name: 'control_browser', arguments: '{"action":"observe"}' } }] },
+        { role: 'tool', tool_call_id: 'observe-browser', content: JSON.stringify(receipt) },
+      ],
+    })
+    expect(model.status).toBe(200)
+    expect(sentImage).toBe('data:image/jpeg;base64,' + jpeg)
+    await expect(call('browser-open-after-private-frame', { url: destination })).rejects.toMatchObject({ statusCode: 403 })
+    const next = await control('click-browser', { action: 'click', frameId: receipt.frame.id, x: 20, y: 30 })
+    expect(next.status).toBe(200)
+    const clicked = await next.json()
+    expect(clicked.frame.id).not.toBe(receipt.frame.id)
+    expect(await (await control('stale-browser', { action: 'reload', frameId: receipt.frame.id })).json()).toMatchObject({ status: 'observe' })
+    const typed = await (await control('type-browser', { action: 'type', frameId: clicked.frame.id, text: 'Fixture' })).json()
+    const scrolled = await (await control('scroll-browser', { action: 'scroll', frameId: typed.frame.id, x: 20, y: 30, direction: 'down', steps: 3 })).json()
+    expect(await (await control('reload-browser', { action: 'reload', frameId: scrolled.frame.id })).json()).toHaveProperty('frame')
+    expect(actions).toEqual(['observe', 'click', 'type', 'scroll', 'reload'])
     const unshared = await createAgentRun(env, actor, { ...input(), idempotencyKey: 'unshared-browser' })
-    expect(agentTools(env, await runAuthorization(env, unshared), () => {}, unshared).descriptors.some(tool => tool.name === 'open_browser_page')).toBe(false)
+    expect(agentTools(env, await runAuthorization(env, unshared), () => {}, unshared).descriptors.some(tool => ['open_browser_page', 'control_browser'].includes(tool.name))).toBe(false)
   } finally { vi.unstubAllGlobals() }
 })
 

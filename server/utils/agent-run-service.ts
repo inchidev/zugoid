@@ -292,7 +292,7 @@ export async function createAgentRun(env: ZugoidEnv, actor: AuthorizationContext
   }
   // The model never sees the chat UI, so the Run's instructions carry the Agent's name.
   const browserInstructions = mandate.browserProfileId
-    ? '\nA Browser profile is available for this Run. When asked to open a website in Browser, use open_browser_page. Pick the destination from the task. The person can see and use the same browser beside the chat.'
+    ? '\nA Browser profile is available for this Run. When asked to open a website in Browser, use open_browser_page. Pick the destination from the task. Use control_browser to observe the page, scroll, click, enter text, and reload. Use only the latest screenshot and frameId. The person can see and use the same browser beside the chat.'
     : ''
   const instructions = `You are ${profile.displayName}, an AI agent on this Server. ${profile.instructions}${browserInstructions}`.trim()
     + (scheduledOrigin ? '\nFor this scheduled run, finish with a concise summary of what happened, within 2000 characters.' : '')
