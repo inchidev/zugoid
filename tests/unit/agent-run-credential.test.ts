@@ -204,7 +204,8 @@ describe('an external Agent’s Run credential', () => {
   it('is refused when forged, expired, revoked, or not an external Agent’s', async () => {
     await external()
     const { run, token } = await wake(petya)
-    expect(await authenticate(token.slice(0, -4) + '0000')).toBeNull()
+    const replacement = token.endsWith('0') ? '1' : '0'
+    expect(await authenticate(token.slice(0, -1) + replacement)).toBeNull()
     expect(await authenticate(`dfrun_${crypto.randomUUID()}_${'a'.repeat(64)}`)).toBeNull()
     db.prepare("UPDATE agent_runs SET deadline='2000-01-01T00:00:00.000Z' WHERE id=?").run(run.id)
     expect(await authenticate(token)).toBeNull()

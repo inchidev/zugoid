@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { sha256 } from '@noble/hashes/sha2.js'
-import { useNow } from '@vueuse/core'
+import { useIntervalFn, useNow } from '@vueuse/core'
 import { useQuery } from '@tanstack/vue-query'
 import type { UpdateStatusDTO } from '~~/shared/releases'
 import { activeUpdate, type ServerUpdateJob } from '~~/shared/server-updates'
@@ -30,7 +30,7 @@ const progressQ = useQuery({
   refetchInterval: query => activeUpdate(query.state.data?.job ?? null) ? 4000 : false,
 })
 const job = computed(() => progressQ.data.value?.job ?? status.value?.updateControl?.job ?? null)
-const now = useNow({ interval: 10000 })
+const now = useNow({ scheduler: update => useIntervalFn(update, 10000) })
 const active = computed(() => activeUpdate(job.value))
 const canResume = computed(() => Boolean(job.value && active.value && (['queued', 'attention'].includes(job.value.stage) || now.value.getTime() - Date.parse(job.value.updatedAt) > 5 * 60 * 1000)))
 const installed = computed(() => progressQ.data.value?.installedVersion ?? status.value?.installedVersion ?? '')
