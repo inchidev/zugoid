@@ -87,6 +87,7 @@ const auditQ = useQuery({
   enabled: computed(() => Boolean(props.serverId) && open.value && section.value === 'audit'),
 })
 const isOwner = computed(() => mine.value?.role.key === 'owner')
+const canSetUpAgents = computed(() => isOwner.value && can(Permission.manageServer) && can(Permission.manageAgents))
 const overviewQ = useQuery({
   queryKey: computed(() => ['server-overview', props.serverId]),
   queryFn: () => api<{ totals: Record<string, number> }>(`/api/servers/${props.serverId}/overview`),
@@ -114,11 +115,11 @@ const communicationNav = computed(() => [
   ...(can(Permission.manageServer) ? [{ id: 'email' as const, label: 'Mail', icon: 'i-ph-envelope-simple', keywords: ['email', 'mailbox', 'inbox', 'domain'] }] : []),
   ...(isOwner.value ? [{ id: 'live' as const, label: 'Live', icon: 'i-ph-waveform', keywords: ['calls', 'video', 'audio', 'screen share', 'realtimekit'] }] : []),
 ])
-// The path to an agent that opens pull requests, in setup order: no models, no agents.
 const agentNav = computed(() => [
+  ...(canSetUpAgents.value ? [{ id: 'agent-setup' as const, label: 'Agent setup', icon: 'i-ph-list-checks', keywords: ['finish setup', 'set up agent work', 'checklist'] }] : []),
   // Members with Use agents manage their own ChatGPT connections here.
-  ...(isOwner.value || can(Permission.useAgents) ? [{ id: 'models' as const, label: 'Models', icon: 'i-ph-plugs-connected', aliases: ['models', 'model-defaults'], keywords: ['providers', 'openrouter', 'anthropic', 'claude', 'chatgpt', 'api key', 'default model'] }] : []),
-  ...(can(Permission.manageAgents) ? [{ id: 'agents' as const, label: 'Agents', icon: 'i-ph-robot', keywords: ['bots', 'automation', 'tasks', 'execution', 'limits', 'audit'] }] : []),
+  ...(isOwner.value || can(Permission.useAgents) ? [{ id: 'models' as const, label: 'Models', icon: 'i-ph-plugs-connected', aliases: ['models', 'model-defaults'], keywords: ['providers', 'openrouter', 'anthropic', 'claude', 'chatgpt', 'google', 'gemini', 'api key', 'default model'] }] : []),
+  ...(can(Permission.manageAgents) ? [{ id: 'agents' as const, label: 'Agents', icon: 'i-ph-robot', keywords: ['bots', 'grok', 'external agents', 'automation', 'tasks', 'execution', 'limits', 'audit'] }] : []),
   ...(can(Permission.manageServer) ? [{ id: 'environments' as const, label: 'Git', icon: 'i-ph-git-branch', keywords: ['agents', 'code', 'github', 'fork', 'repositories'] }] : []),
   ...(can(Permission.manageServer) ? [{ id: 'compute' as const, label: 'Compute', icon: 'i-ph-cpu', keywords: ['nodes', 'execution', 'containers', 'vps', 'cloud'] }] : []),
   ...(can(Permission.useAgents) || can(Permission.manageAgents) || can(Permission.useExternalTools) ? [{ id: 'tools' as const, label: 'Tools', icon: 'i-ph-wrench', keywords: ['mcp', 'connections', 'capabilities', 'permissions', 'approvals'] }] : []),
@@ -128,7 +129,7 @@ const accessNav = computed(() => [
   ...(isOwner.value ? [{ id: 'onboarding' as const, label: 'Onboarding', icon: 'i-ph-flag-banner', keywords: ['welcome', 'first run', 'branding'] }] : []),
   ...(can(Permission.manageServer) ? [{ id: 'audit' as const, label: 'Audit Log', icon: 'i-ph-list-magnifying-glass', keywords: ['history', 'activity', 'log'] }] : []),
 ])
-const storageNav = computed(() => isOwner.value ? [{ id: 'integrations' as const, label: 'Integrations', icon: 'i-ph-plugs', keywords: ['exa', 'search', 'browser', 'chromium', 'cloudflare', 'token', 'smtp', 'gateway', 'postmark', 'mailgun', 'ses', 'webhook', 'inbound', 'environment'] }, { id: 'storage' as const, label: 'Storage', icon: 'i-ph-database', keywords: ['files', 'kv', 'r2', 'quota'] }] : [])
+const storageNav = computed(() => isOwner.value ? [{ id: 'integrations' as const, label: 'Integrations', icon: 'i-ph-plugs', keywords: ['exa', 'xai', 'x search', 'threads', 'instagram', 'tiktok', 'trends', 'hashtags', 'meta', 'search', 'browser', 'chromium', 'cloudflare', 'token', 'smtp', 'gateway', 'postmark', 'mailgun', 'ses', 'webhook', 'inbound', 'environment'] }, { id: 'storage' as const, label: 'Storage', icon: 'i-ph-database', keywords: ['files', 'kv', 'r2', 'quota'] }] : [])
 const deploymentSections = ['cloudflare', 'domains', 'backups', 'updates', 'danger']
 const deploymentNav = computed(() => isOwner.value
   ? [{
@@ -768,8 +769,10 @@ v-if="rolesListVisible || section === 'project-policies'"
       <SettingsEditor v-model:open="localComputeOpen" back="Compute" title="Server compute setup"><template #body><SettingsFactorySetup /></template></SettingsEditor>
     </template>
 
+    <SettingsAgentSetup v-else-if="open && section === 'agent-setup' && canSetUpAgents" :server-id="serverId" @close="open = false" @section="section = $event" />
+
     <template v-else-if="section === 'agents'">
-      <SettingsAgentSettings :server-id="serverId" :is-owner="isOwner" :can-manage-server="can(Permission.manageServer)" @navigate="open = false" @section="section = $event" />
+      <SettingsAgentSettings :server-id="serverId" :is-owner="isOwner" @navigate="open = false" />
     </template>
 
     <template v-else-if="section === 'models' || section === 'model-defaults'">
@@ -835,7 +838,7 @@ v-if="rolesListVisible || section === 'project-policies'"
       <SettingsModulesSettings :server-id="serverId" />
     </template>
     <template v-else-if="section === 'appearance'">
-      <SettingsAppearanceSettings :server-id="serverId" :is-owner="isOwner" />
+      <SettingsAppearanceSettings :server-id="serverId" :is-owner="isOwner" :has-server-icon="!!serverIconUrl" />
     </template>
 
     <template v-else-if="section === 'onboarding'">

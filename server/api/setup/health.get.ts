@@ -9,9 +9,10 @@ import { schemaCurrent, userCount, serverReady } from '../../utils/db'
 import type { SetupBindings, SetupHealth, SetupHealthDetails } from '../../../shared/types'
 import { readAppBranding } from '../../../shared/app-branding'
 import { readOwnerSetup } from '../../utils/owner-setup'
-import { partnerSignInKey } from '../../utils/partner-signin'
+import { partnerLogin, partnerSignInKey } from '../../utils/partner-signin'
 import { serverVersion } from '../../utils/version'
 import { publicServerAppearance } from '../../utils/server-appearance'
+import { faviconVersion, readServerFavicon } from '../../utils/server-favicon'
 import { readServerTheme } from '../../utils/server-theme'
 import { requestServerOrigin } from '../../utils/server-origins'
 import { authMode } from '../../utils/cloudflare-access'
@@ -95,6 +96,7 @@ export default defineEventHandler(async (event): Promise<SetupHealth> => {
   const origin = await requestServerOrigin(env, getRequestURL(event).origin, '')
   const appearance = migrated ? await publicServerAppearance(env.DB, origin, branding.appName) : null
 
+  const login = partnerLogin(env)
   const health: SetupHealth = {
     version: serverVersion(env),
     authMode: authMode(env),
@@ -103,10 +105,14 @@ export default defineEventHandler(async (event): Promise<SetupHealth> => {
     migrated,
     ownerSetup: Boolean(ownerSetup),
     ...(partnerSignInKey(env) ? { partner: true } : {}),
+    ...(login ? { partnerLoginName: login.label } : {}),
     ...branding,
     ...(appearance ? { appName: appearance.name, iconUrl: appearance.iconUrl } : {}),
     // The sign-in page wears the theme too, so it is public like the name and icon.
-    ...(migrated ? { theme: await readServerTheme(env.DB) } : {}),
+    ...(migrated ? {
+      theme: await readServerTheme(env.DB),
+      faviconVersion: await faviconVersion(await readServerFavicon(env.DB)),
+    } : {}),
   }
   if (!ready) {
     // Unclaimed Server: the setup page and installer need these to explain a

@@ -16,6 +16,7 @@ import { testMcpMessages } from './test-mcp-messages.mjs'
 import { testAgentRoles } from './test-agent-roles.mjs'
 import { testRoleManagement } from './test-role-management.mjs'
 import { testGadgetAuthorization } from './test-gadget-authorization.mjs'
+import { testFactoryTargets, testUnotBuildReceiver, testUnotFactoryBuild, testWebApp } from './test-web-app.mjs'
 import { testInbox } from './test-inbox.mjs'
 import { testInboundMail } from './test-inbound-mail.mjs'
 import { testAccounts } from './test-accounts.mjs'
@@ -139,6 +140,7 @@ try {
             d1Databases: { DB: name },
             r2Buckets: basicStorage ? {} : { FILES: name + '-files', BACKUPS: name + '-backups' },
             kvNamespaces: { TICKETS: name + '-tickets' },
+            workerLoaders: { APP_WORKER_LOADER: {} },
             durableObjects: Object.fromEntries(
               Object.entries(classes).map(([binding, className]) => [
                 binding,
@@ -152,6 +154,7 @@ try {
               const mcp = await outboundMcpFixture(request)
               if (mcp) return mcp
               const url = new URL(request.url)
+              if (url.origin === 'https://dev.unot.app' && url.pathname === '/internal/factory/heavy') return testUnotBuildReceiver(request)
               if (url.hostname === 'preview.example.test') {
                 if (url.pathname === '/redirect-private') return new Response(null, { status: 302, headers: { Location: 'http://169.254.169.254/' } })
                 if (url.pathname === '/image.png') return new Response(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7foAAAAASUVORK5CYII=', 'base64'), { headers: { 'Content-Type': 'image/png' } })
@@ -172,6 +175,8 @@ try {
               ZUGOID_VERSION: '0.2.0-alpha.8',
               ...(basicStorage ? {} : { BACKUP_BUCKET_NAME: name + '-backups' }),
               AUTH_SECRET: (name + '-server-secret-').repeat(4),
+              FACTORY_PIPELINE_PROJECTS: testFactoryTargets,
+              FACTORY_UNOT_KEY: 'unot-integration-only',
               INBOUND_EMAIL_SECRET: (name + '-inbound-secret-').repeat(4),
               APP_NAME: name,
               ADMIN_USERNAME: 'owner',
@@ -236,6 +241,14 @@ try {
     assert.equal((await api(name, '/api/setup/health', { actor: 'anonymous' })).payload.version, '0.2.0-alpha.8')
     await api(name, `/api/servers/${ids[name]}/icon`, { actor: 'anonymous', expected: 401 })
     await api(name, '/.well-known/zugoid/icon', { actor: 'anonymous', expected: 404 })
+    const faviconSetting = `/api/servers/${ids[name]}/favicon`
+    assert.equal((await api(name, '/api/setup/health', { actor: 'anonymous' })).payload.faviconVersion, null)
+    await api(name, faviconSetting, { actor: 'anonymous', method: 'PUT', body: { png: null }, expected: 401 })
+    await api(name, faviconSetting, { method: 'PUT', body: { png: Buffer.from('invalid').toString('base64') }, expected: 400 })
+    const favicon = await readFile(resolve(root, 'public/favicon-32x32.png'))
+    const { faviconVersion } = (await api(name, faviconSetting, { method: 'PUT', body: { png: favicon.toString('base64') } })).payload
+    assert.match(faviconVersion, /^[a-f0-9]{64}$/u)
+    assert.equal((await api(name, '/api/setup/health', { actor: 'anonymous' })).payload.faviconVersion, faviconVersion)
     let previousIconUrl = ''
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGL8AAAAASUVORK5CYII=', 'base64')
     for (const bytes of [png, Buffer.concat([png, Buffer.from([0])])]) {
@@ -263,6 +276,18 @@ try {
     assert.ok(fallbackManifest.icons.some(icon => icon.src === '/android-chrome-192x192.png'))
     assert.equal((await api(name, '/pwa/icon', { actor: 'anonymous', redirect: 'manual', expected: 302 })).response.headers.get('location'), '/apple-touch-icon.png')
     await api(name, '/.well-known/zugoid/icon', { actor: 'anonymous', expected: 404 })
+    const faviconPath = `/api/setup/favicon?v=${faviconVersion}`
+    const publicFavicon = (await api(name, faviconPath, { actor: 'anonymous' })).response
+    assert.equal(publicFavicon.headers.get('content-type'), 'image/png')
+    assert.equal(publicFavicon.headers.get('cache-control'), 'no-store')
+    assert.deepEqual(Buffer.from(await publicFavicon.arrayBuffer()), favicon)
+    if (name === 'beta') {
+      assert.equal((await api(name, faviconSetting, { method: 'PUT', body: { png: null } })).payload.faviconVersion, null)
+      const fallback = (await api(name, faviconPath, { actor: 'anonymous', redirect: 'manual', expected: 302 })).response
+      assert.equal(fallback.headers.get('location'), '/favicon-32x32.png')
+      assert.equal((await api('alpha', '/api/setup/health', { actor: 'anonymous' })).payload.faviconVersion, faviconVersion)
+      await api('alpha', `/api/servers/${ids.alpha}/favicon`, { method: 'PUT', body: { png: null } })
+    }
     await api(name, '/api/servers/main/members', { expected: 404 })
     const page = await api(name, '/login', { actor: 'anonymous' })
     // Nobody else may embed a Server.
@@ -373,6 +398,10 @@ try {
   await testRoleManagement({ api, runtimes, ids, memberId })
   await testAgentRoles({ api, runtimes, ids, memberId })
   await testGadgetAuthorization({ api, runtimes, ids, memberId })
+  if (!basicStorage) {
+    await testWebApp({ api, runtimes, ids })
+    await testUnotFactoryBuild({ api, runtimes })
+  }
   await testMcpOAuth({ api, runtimes, origins, ids, cookies, memberId })
   await testMcpMessages({ api, runtimes, origins, ids, cookies, memberId })
   const recoveryDb = await runtimes.alpha.getD1Database('DB')

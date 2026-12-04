@@ -29,6 +29,28 @@ it('does not inherit an Agent or Server default and allows tool-free function mo
   expect((await aiFunctionCatalog(env, 'owner')).models.map(model => model.value)).toContain('zugoid:named:chosen')
   await expect(resolveAiFunction(env, 'thread.title', 'owner')).rejects.toMatchObject({ statusCode: 409 })
 })
+it('offers direct Nano Banana for drawing and excludes it from chat and other AI functions', async () => {
+  await saveAgentProvider(env, 'google-work', { kind: 'google', enabled: true, webSearch: false,
+    apiKey: 'synthetic-google-key', models: [{ id: 'gemini-nano-banana-2.1', api: 'google', tools: true },
+      { id: 'gemini-3.8-flash', api: 'google', inputs: ['text', 'video'], outputs: ['text'] }] })
+  const model = 'zugoid:google-work:gemini-nano-banana-2.1'
+  const chat = 'zugoid:google-work:gemini-3.8-flash'
+  await saveAiFunction(env, authorization, 'image.generate', { model })
+  await saveAiFunction(env, authorization, 'avatar.generate', { model })
+  const catalog = await aiFunctionCatalog(env, 'owner')
+  expect(catalog.models).toEqual(expect.arrayContaining([
+    expect.objectContaining({ value: model, drawsImages: true, drawingOnly: true, youtube: false }),
+    expect.objectContaining({ value: chat, drawsImages: false, drawingOnly: false, youtube: true }),
+  ]))
+  for (const id of ['image.generate', 'avatar.generate'] as const) {
+    expect(catalog.functions.find(entry => entry.id === id)).toMatchObject({ model, available: true })
+  }
+  expect((await agentProviderCatalog(env)).models.map(option => option.value)).not.toContain(model)
+  await expect(saveAiFunction(env, authorization, 'image.describe', { model })).rejects.toMatchObject({ statusCode: 400 })
+  await expect(saveAiFunction(env, authorization, 'image.generate', { model: chat })).rejects.toMatchObject({ statusCode: 400 })
+  await writeServerSetting(env.DB, aiFunctionKey('thread.title'), JSON.stringify({ model }))
+  await expect(resolveAiFunction(env, 'thread.title', 'owner')).rejects.toMatchObject({ statusCode: 409 })
+})
 it('requires owner authorization to assign a model and rejects ambient deployment IDs', async () => {
   await expect(saveAiFunction(env, { ...authorization, principal: { ...authorization.principal, isOwner: false } }, 'apps.assist', { model: null })).rejects.toMatchObject({ statusCode: 403 })
   await expect(saveAiFunction(env, authorization, 'apps.assist', { model: '@cf/model' })).rejects.toMatchObject({ statusCode: 400 })
@@ -36,11 +58,21 @@ it('requires owner authorization to assign a model and rejects ambient deploymen
 it('fails closed when a selected connection is disabled and never chooses its first model', async () => {
   await saveAgentProvider(env, 'named', config)
   await saveAgentProvider(env, 'other', config)
-  await saveAiFunction(env, authorization, 'web.search', { model: 'zugoid:named:chosen' })
-  expect(await resolveAiFunction(env, 'web.search', 'owner')).toBe('zugoid:named:chosen')
+  await saveAiFunction(env, authorization, 'web.search', { model: 'zugoid:named:first' })
+  expect(await resolveAiFunction(env, 'web.search', 'owner')).toBe('zugoid:named:first')
   await saveAgentProvider(env, 'named', { ...config, enabled: false })
   await expect(resolveAiFunction(env, 'web.search', 'owner')).rejects.toMatchObject({ statusCode: 409 })
-  expect((await aiFunctionCatalog(env, 'owner')).functions.find(entry => entry.id === 'web.search')?.model).toBe('zugoid:named:chosen')
+  expect((await aiFunctionCatalog(env, 'owner')).functions.find(entry => entry.id === 'web.search')?.model).toBe('zugoid:named:first')
+})
+it('excludes models that lack tool support and marks existing search assignments unavailable', async () => {
+  await saveAgentProvider(env, 'named', config)
+  const model = 'zugoid:named:chosen'
+  await expect(saveAiFunction(env, authorization, 'web.search', { model })).rejects.toMatchObject({ statusCode: 400 })
+  await writeServerSetting(env.DB, aiFunctionKey('web.search'), JSON.stringify({ model }))
+  const catalog = await aiFunctionCatalog(env, 'owner')
+  expect(catalog.models.find(option => option.value === model)?.webSearch).toBe(false)
+  expect(catalog.functions.find(entry => entry.id === 'web.search')).toMatchObject({ model, available: false })
+  await expect(resolveAiFunction(env, 'web.search', 'owner')).rejects.toMatchObject({ statusCode: 409 })
 })
 it('requires explicit web-search enablement and respects later revocation', async () => {
   await saveAgentProvider(env, 'named', { ...config, webSearch: false })
@@ -56,8 +88,8 @@ it('never borrows another Member’s personal subscription', async () => {
   expect((await aiFunctionCatalog(env, 'member')).functions.find(entry => entry.id === 'thread.title')?.available).toBe(false)
   await expect(resolveAiFunction(env, 'thread.title', 'member')).rejects.toMatchObject({ statusCode: 409 })
 })
-it('leaves the paused Apps function out of Settings', async () => {
-  expect((await aiFunctionCatalog(env, 'owner')).functions.map(entry => entry.id)).not.toContain('apps.assist')
+it('includes the Apps function in Settings', async () => {
+  expect((await aiFunctionCatalog(env, 'owner')).functions.map(entry => entry.id)).toContain('apps.assist')
 })
 it('keeps invalid stored assignments closed instead of guessing a fallback', async () => {
   await writeServerSetting(env.DB, aiFunctionKey('apps.assist'), 'not json')

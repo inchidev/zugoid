@@ -5,6 +5,7 @@
   // start a remote wrangler session and fail without CLOUDFLARE_API_TOKEN.
   "main": "workers/index.ts",
   "compatibility_date": "2026-10-16",
+  "worker_loaders": [{ "binding": "APP_WORKER_LOADER" }],
   "triggers": { "crons": ["17 4 * * 1"] },
   "d1_databases": [
     {

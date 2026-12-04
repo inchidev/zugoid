@@ -1,6 +1,9 @@
 import type { JSONContent } from '@tiptap/core'
 import type { DatabaseFieldType, DatabaseValue, DatabaseViewConfig, DatabaseViewLayout } from './database'
 import type { ServerTheme } from './server-theme'
+import type { TaskStatus } from './task-status'
+
+export type { TaskStatus } from './task-status'
 
 export type PresenceStatus = 'online' | 'idle' | 'offline'
 export type UserStatus = 'pending' | 'active' | 'removed'
@@ -70,7 +73,6 @@ export type AgentStreamDTO = {
   startedAt: string
 }
 
-export type TaskStatus = 'backlog' | 'ready' | 'review' | 'done' | 'failed'
 export type TaskPriority = 'low' | 'normal' | 'high' | 'urgent'
 
 export type TaskLabelDTO = {
@@ -1004,9 +1006,11 @@ export type SetupHealth = {
   ownerSetup: boolean
   /** A partner's platform made this Server: people open it signed in from the partner's app, not with a password. */
   partner?: boolean
+  partnerLoginName?: string
   adminEnv?: boolean
   appName: string
   iconUrl?: string | null
+  faviconVersion?: string | null
   /** Server settings → Appearance; absent before the schema exists. */
   theme?: ServerTheme
   appTitle: string

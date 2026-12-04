@@ -92,6 +92,15 @@ it.each(['<a href="jav&#x61;script:alert(1)">bad</a>', '<svg><a onload="bad()">x
   expect(sanitizeDocumentHtml(html)).toBe(html)
 })
 
+it('keeps typed page embeds while removing invalid resources and unsafe attributes', () => {
+  const id = '01a237ac-4280-75af-a53b-3cb2d2db0d2c'
+  const valid = `<section data-zugoid-embed="database" data-resource-id="${id}" data-view-id="default:${id}"><a href="/databases" rel="noopener noreferrer">Open database view</a></section>`
+  expect(sanitizeDocumentHtml(valid.replace('<section ', '<section onclick="bad()" '))).toBe(valid)
+  expect(sanitizeDocumentHtml(valid.replace(`default:${id}`, 'https://example.com/view'))).not.toContain('data-zugoid-embed')
+  expect(sanitizeDocumentHtml(`<section data-zugoid-embed="app" data-resource-id="${id}" src="https://example.com"></section>`))
+    .toBe(`<section data-zugoid-embed="app" data-resource-id="${id}"></section>`)
+})
+
 it('does not clear a field when a concurrent restore wins before purge', async () => {
   await createRecord(env, auth, 'db', { title: 'Keep', values: { field: 'precious' } })
   await changeDataTrash(env, auth, 'field', 'field', 'trash')

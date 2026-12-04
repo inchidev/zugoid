@@ -30,6 +30,12 @@ const statusLabel = (value: string | null) => value ? `On: ${labels[value] ?? va
 const field = (key: IntegrationKey) => data.value?.fields[key]
 const managed = (key: IntegrationKey) => field(key)?.source === 'deployment'
 const saved = (key: IntegrationKey) => field(key)?.source === 'settings'
+const instagramKeys = ['INSTAGRAM_ACCOUNT_ID', 'INSTAGRAM_USER_ACCESS_TOKEN'] as const
+const tiktokKeys = ['TIKTOK_ADVERTISER_ID', 'TIKTOK_ADVERTISER_ACCESS_TOKEN'] as const
+const lizardKeys = ['FACTORY_LIZARD_PROJECT', 'FACTORY_LIZARD_KEY'] as const
+function canSaveCredentials(keys: readonly IntegrationKey[]) {
+  return !busy.value && keys.some(key => draft[key]?.trim()) && keys.every(key => draft[key]?.trim() || field(key)?.source)
+}
 
 function randomSecret() {
   return [...crypto.getRandomValues(new Uint8Array(32))].map(byte => byte.toString(16).padStart(2, '0')).join('')
@@ -38,7 +44,7 @@ function generate(key: IntegrationKey) {
   draft[key] = randomSecret()
 }
 
-async function save(id: string, keys: IntegrationKey[], values?: Partial<Record<IntegrationKey, string | null>>) {
+async function save(id: string, keys: readonly IntegrationKey[], values?: Partial<Record<IntegrationKey, string | null>>) {
   const body = values ?? Object.fromEntries(keys.filter(key => draft[key]?.trim()).map(key => [key, draft[key]!.trim()]))
   if (!Object.keys(body).length) return
   busy.value = id
@@ -77,10 +83,52 @@ async function copy(text: string) {
       <UAlert v-if="error" color="error" title="Not saved" :description="error" />
 
       <article class="space-y-3 rounded-lg border border-default p-4">
+        <div class="flex flex-wrap items-center gap-2">
+          <h3 class="flex-1 font-medium">Lizard</h3>
+          <UBadge :label="lizardKeys.every(key => field(key)?.source) ? 'Configured' : 'Off'" color="neutral" variant="subtle" />
+        </div>
+        <p class="text-sm text-muted">Zugoid uses Lizard for Cloud Browser and Factory builds. Enter the project ID and API key from Lizard. Builds also need a Cloudflare Artifacts repository, private files and a configured destination.</p>
+        <SettingsIntegrationField v-model="draft.FACTORY_LIZARD_PROJECT" label="Lizard project ID" plain :status="field('FACTORY_LIZARD_PROJECT')" :busy="busy === 'remove-FACTORY_LIZARD_PROJECT'" @remove="remove('FACTORY_LIZARD_PROJECT')" />
+        <SettingsIntegrationField v-model="draft.FACTORY_LIZARD_KEY" label="Lizard API key" :status="field('FACTORY_LIZARD_KEY')" :busy="busy === 'remove-FACTORY_LIZARD_KEY'" @remove="remove('FACTORY_LIZARD_KEY')" />
+        <UButton label="Save" :loading="busy === 'lizard'" :disabled="!canSaveCredentials(lizardKeys)" @click="save('lizard', lizardKeys)" />
+      </article>
+
+      <article class="space-y-3 rounded-lg border border-default p-4">
         <div class="flex flex-wrap items-center gap-2"><h3 class="flex-1 font-medium">Web search</h3><UBadge :label="statusLabel(data.status.search)" color="neutral" variant="subtle" /></div>
         <p class="text-sm text-muted">Lets Agents with Research the web search the internet. Use an Exa key, or an OpenRouter model under Models → AI functions, which costs extra.</p>
         <SettingsIntegrationField v-model="draft.EXA_API_KEY" label="Exa API key" :status="field('EXA_API_KEY')" :busy="busy === 'remove-EXA_API_KEY'" @remove="remove('EXA_API_KEY')" />
         <UButton label="Save" :loading="busy === 'search'" :disabled="!draft.EXA_API_KEY?.trim()" @click="save('search', ['EXA_API_KEY'])" />
+      </article>
+
+      <article class="space-y-3 rounded-lg border border-default p-4">
+        <div class="flex flex-wrap items-center gap-2"><h3 class="flex-1 font-medium">X Search</h3><UBadge :label="field('XAI_API_KEY')?.source ? 'On: xAI' : 'Off'" color="neutral" variant="subtle" /></div>
+        <p class="text-sm text-muted">Agents with Research the web can search public posts and threads on X. xAI bills the account that owns this API key.</p>
+        <SettingsIntegrationField v-model="draft.XAI_API_KEY" label="xAI API key" :status="field('XAI_API_KEY')" :busy="busy === 'remove-XAI_API_KEY'" @remove="remove('XAI_API_KEY')" />
+        <UButton label="Save" :loading="busy === 'x-search'" :disabled="Boolean(busy) || !draft.XAI_API_KEY?.trim()" @click="save('x-search', ['XAI_API_KEY'])" />
+      </article>
+
+      <SettingsThreadsIntegration :server-id="serverId" :connection="data.threads" @changed="query.refetch()" />
+
+      <article class="space-y-3 rounded-lg border border-default p-4">
+        <div class="flex flex-wrap items-center gap-2">
+          <h3 class="flex-1 font-medium">Instagram Search</h3>
+          <UBadge :label="data.status.instagram ? 'Configured' : 'Off'" color="neutral" variant="subtle" />
+        </div>
+        <p class="text-sm text-muted">Agents with Research the web can search public posts by hashtag. Use a professional Instagram account linked to a Facebook Page and a Meta app approved for Instagram Public Content Access.</p>
+        <SettingsIntegrationField v-model="draft.INSTAGRAM_ACCOUNT_ID" label="Instagram professional account ID" plain :status="field('INSTAGRAM_ACCOUNT_ID')" :busy="busy === 'remove-INSTAGRAM_ACCOUNT_ID'" @remove="remove('INSTAGRAM_ACCOUNT_ID')" />
+        <SettingsIntegrationField v-model="draft.INSTAGRAM_USER_ACCESS_TOKEN" label="Facebook User access token" :status="field('INSTAGRAM_USER_ACCESS_TOKEN')" :busy="busy === 'remove-INSTAGRAM_USER_ACCESS_TOKEN'" @remove="remove('INSTAGRAM_USER_ACCESS_TOKEN')" />
+        <UButton label="Save" :loading="busy === 'instagram-search'" :disabled="!canSaveCredentials(instagramKeys)" @click="save('instagram-search', instagramKeys)" />
+      </article>
+
+      <article class="space-y-3 rounded-lg border border-default p-4">
+        <div class="flex flex-wrap items-center gap-2">
+          <h3 class="flex-1 font-medium">TikTok Trends</h3>
+          <UBadge :label="data.status.tiktokTrends ? 'Configured' : 'Off'" color="neutral" variant="subtle" />
+        </div>
+        <p class="text-sm text-muted">Agents with Research the web can find trending public videos by hashtag, country and period. Use a TikTok for Business advertiser account authorized for Discovery.</p>
+        <SettingsIntegrationField v-model="draft.TIKTOK_ADVERTISER_ID" label="TikTok advertiser ID" plain :status="field('TIKTOK_ADVERTISER_ID')" :busy="busy === 'remove-TIKTOK_ADVERTISER_ID'" @remove="remove('TIKTOK_ADVERTISER_ID')" />
+        <SettingsIntegrationField v-model="draft.TIKTOK_ADVERTISER_ACCESS_TOKEN" label="Advertiser access token" :status="field('TIKTOK_ADVERTISER_ACCESS_TOKEN')" :busy="busy === 'remove-TIKTOK_ADVERTISER_ACCESS_TOKEN'" @remove="remove('TIKTOK_ADVERTISER_ACCESS_TOKEN')" />
+        <UButton label="Save" :loading="busy === 'tiktok-trends'" :disabled="!canSaveCredentials(tiktokKeys)" @click="save('tiktok-trends', tiktokKeys)" />
       </article>
 
       <article class="space-y-3 rounded-lg border border-default p-4">

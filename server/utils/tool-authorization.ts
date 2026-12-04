@@ -50,9 +50,12 @@ export const TOOL_RULES: Readonly<Record<string, ToolRule>> = {
   list_app_drafts: { actions: [A.manageGadgets] }, get_app_draft: { actions: [A.manageGadgets] },
   create_app_draft: { actions: [A.manageGadgets] }, update_app_draft: { actions: [A.manageGadgets] },
   // The web.
-  read_url: { actions: [A.browseWeb] }, search_web: { actions: [A.browseWeb] },
+  read_url: { actions: [A.browseWeb] }, search_web: { actions: [A.browseWeb] }, search_x: { actions: [A.browseWeb] },
+  search_threads: { actions: [A.browseWeb] }, search_instagram: { actions: [A.browseWeb] },
+  search_tiktok_trends: { actions: [A.browseWeb] }, watch_youtube: { actions: [A.browseWeb] },
   // Schedules.
   create_reminder: { actions: [A.manageSchedules] }, update_reminder: { actions: [A.manageSchedules] },
+  prepare_work_schedule: { principal: 'agent' },
   list_schedules: { actions: [A.manageSchedules] }, cancel_schedule: { actions: [A.manageSchedules] },
   // Repositories admitted to a chat Run: the service checks Read projects and Use a computer in the Project.
   list_public_project_repositories: {}, inspect_public_project_repository: {},

@@ -14,6 +14,11 @@ export type ZugoidEnv = {
   FACTORY_CODE?: Artifacts
   FACTORY_IMAGE?: string
   FACTORY_POLICY?: string
+  FACTORY_LIZARD_KEY?: string
+  FACTORY_LIZARD_PROJECT?: string
+  FACTORY_PIPELINE_PROJECTS?: string
+  FACTORY_UNOT_KEY?: string
+  APP_WORKER_LOADER?: WorkerLoader
   /** Dedicated repository integration, separate from GitHub sign-in. Never exposed to compute. */
   GITHUB_AGENT_APP_ID?: string
   GITHUB_AGENT_APP_PRIVATE_KEY?: string
@@ -37,6 +42,11 @@ export type ZugoidEnv = {
   AGENT_CALLBACK_ORIGIN?: string
   /** Optional search provider credential; never sent to compute. */
   EXA_API_KEY?: string
+  XAI_API_KEY?: string
+  INSTAGRAM_ACCOUNT_ID?: string
+  INSTAGRAM_USER_ACCESS_TOKEN?: string
+  TIKTOK_ADVERTISER_ID?: string
+  TIKTOK_ADVERTISER_ACCESS_TOKEN?: string
 
   DB: D1Database
   BACKUPS?: R2Bucket
@@ -140,6 +150,12 @@ export type ZugoidEnv = {
    * person in as one of the partner's people, and that remove one. Unset everywhere else.
    */
   PARTNER_SIGNIN_KEY?: string
+  /** Display name of this Server’s sign-in partner. */
+  PARTNER_DISPLAY_NAME?: string
+  /** HTTPS origin of the app that handles sign-in started from this Server. */
+  PARTNER_LOGIN_ORIGIN?: string
+  /** Per-studio Platform secret for installing and renewing the managed Unot MCP connection. */
+  UNOT_STUDIO_MCP_KEY?: string
   /** The Host a proxy rewrites this Server's requests to, for a runtime that picks the Worker by Host: served as PUBLIC_ORIGIN. */
   ZUGOID_INTERNAL_HOST?: string
   ADMIN_PASSWORD?: string

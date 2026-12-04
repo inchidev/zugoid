@@ -1,6 +1,11 @@
 import { channelPath, type ChannelRef } from './paths'
 
-export type ServerNavigationSection = 'chat' | 'inbox' | 'schedules' | 'tasks' | 'factory' | 'customers' | 'agents' | 'data' | 'media' | 'gadgets'
+export type ServerNavigationSection = 'chat' | 'inbox' | 'schedules' | 'tasks' | 'factory' | 'customers' | 'agents' | 'data' | 'media' | 'apps' | 'browser'
+
+export function isMobilePrimarySection(path: string): boolean {
+  const section = serverNavigationSection(path)
+  return section === 'inbox' || section === 'chat' || section === 'tasks' || section === 'data'
+}
 
 /** The Chat rail must not reopen an Agent DM remembered by an older Client. */
 export function chatNavigationTarget(conversations: readonly ChannelRef[], lastId?: string): string {
@@ -22,13 +27,14 @@ export function serverNavigationSection(path: string): ServerNavigationSection |
   if (['data', 'databases', 'items'].includes(segment || '')) return 'data'
   // Mailboxes are a view of Customers.
   if (segment === 'customers' || segment === 'mail') return 'customers'
-  if (segment === 'inbox' || segment === 'schedules' || segment === 'agents' || segment === 'media' || segment === 'gadgets') return segment
+  if (segment === 'apps' || segment === 'gadgets') return 'apps'
+  if (segment === 'inbox' || segment === 'schedules' || segment === 'agents' || segment === 'media' || segment === 'browser') return segment
   return null
 }
 
 export function hasServerNavigationMenu(path: string): boolean {
   const section = serverNavigationSection(path)
-  return section !== null && section !== 'schedules'
+  return section !== null && section !== 'schedules' && section !== 'browser'
 }
 
 /** The API paths of each section, for the Server's module switches: a section left out answers 404. */
@@ -42,7 +48,7 @@ const API_MODULE_SEGMENTS: Record<string, ServerNavigationSection> = {
   agents: 'agents', 'agent-runs': 'agents', 'agent-auth': 'agents',
   media: 'media',
   databases: 'data', 'database-fields': 'data', 'database-views': 'data', items: 'data',
-  gadgets: 'gadgets',
+  gadgets: 'apps', browser: 'browser',
 }
 
 /** The section an `/api/...` path belongs to, or null for the Server's own paths, which stay. */

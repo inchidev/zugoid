@@ -5,6 +5,8 @@ export type ChannelRef = {
   participants?: readonly { kind?: string }[]
 }
 
+export const scheduleConversationPath = (scheduleId: string) => `/schedules?schedule=${encodeURIComponent(scheduleId)}`
+
 export function channelPath(channel: string | ChannelRef, threadId?: string): string {
   const id = typeof channel === 'string' ? channel : channel.id
   const section = typeof channel !== 'string' && channel.type === 'dm' && channel.participants?.some(member => member.kind === 'agent')
@@ -13,11 +15,11 @@ export function channelPath(channel: string | ChannelRef, threadId?: string): st
   return threadId ? `${path}/threads/${threadId}` : path
 }
 
-/** A thread status, Sent: every conversation you have sent email in, or Drafts: your unsent email. */
-export type MailFolder = 'inbox' | 'drafts' | 'sent' | 'archive' | 'spam' | 'trash'
+/** A conversation view in one mailbox, or the member's own Drafts. */
+export type MailFolder = 'inbox' | 'drafts' | 'sent' | 'all' | 'archive' | 'spam' | 'trash'
 export type MailThreadFolder = Exclude<MailFolder, 'drafts'>
 
-export const MAIL_FOLDERS: MailFolder[] = ['inbox', 'drafts', 'sent', 'archive', 'spam', 'trash']
+export const MAIL_FOLDERS: MailFolder[] = ['inbox', 'drafts', 'sent', 'all', 'archive', 'spam', 'trash']
 
 export function isMailFolder(value: unknown): value is MailFolder {
   return typeof value === 'string' && (MAIL_FOLDERS as string[]).includes(value)
@@ -84,10 +86,10 @@ export function canvasPath(canvasId?: string | null): string {
   return canvasId ? `/items/${encodeURIComponent(canvasId)}` : '/data'
 }
 
-export function gadgetPath(gadgetId?: string | null, edit = false): string {
+export function appPath(appId?: string | null, edit = false): string {
   const query = new URLSearchParams()
-  if (gadgetId) query.set('gadget', gadgetId)
+  if (appId) query.set('app', appId)
   if (edit) query.set('edit', '1')
   const suffix = query.toString()
-  return suffix ? `/gadgets?${suffix}` : '/gadgets'
+  return suffix ? `/apps?${suffix}` : '/apps'
 }
