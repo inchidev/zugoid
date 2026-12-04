@@ -26,6 +26,18 @@ This permission only allows the connection. It adds no Task, message or mail per
 
 The client must be able to reach your Server's address. If you put an access gate in front of the Server, it must let the OAuth discovery and token requests and `/mcp` through without an interactive login; the MCP token is the authorization.
 
+## OpenCode Desktop beta
+
+Install the [Zugoid extension](https://github.com/inchidev/zugoid-opencode). The beta was tested with OpenCode Desktop 2.4.4 on macOS.
+
+```sh
+opencode plugin add 'github:inchidev/zugoid-opencode#v0.1.0-beta.1'
+```
+
+Open an OpenCode chat and click the Zugoid logo. Add your Server by pasting its address or a link to a page on it. Sign in inside the panel, choose **Connect MCP** and review the access request. The beta requests read access to tasks and Data, subject to your Member's Role.
+
+Select a Server in the panel to use its MCP tools in the current chat. Each chat keeps its own Server selection.
+
 ## Connect with OAuth
 
 Use OAuth when your client supports remote MCP servers with OAuth sign-in. This is the recommended way.
