@@ -135,7 +135,7 @@ async function save(remove = false) {
       </div>
       <LayoutEmptyState
         v-if="mode === 'local'" class="flex-1" icon="i-ph-app-window" title="Local browser"
-        description="Available with the native Zugoid app for macOS and Windows."
+        description="Local browsing will be available in the native Zugoid apps for macOS and Windows."
       />
     </div>
     <UModal v-model:open="editOpen" :title="editing ? 'Edit bookmark' : 'Add bookmark'">
