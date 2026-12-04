@@ -2,6 +2,10 @@
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import type { DataTrashEntry } from '~~/shared/data-trash'
 
+defineSlots<{
+  trigger?: (props: { open: () => void }) => unknown
+}>()
+
 const { api } = useApi()
 const qc = useQueryClient()
 const open = ref(false)
@@ -9,6 +13,10 @@ const busy = ref(false)
 const error = ref('')
 const purging = ref<DataTrashEntry | null>(null)
 const trash = useQuery({ queryKey: ['data-trash'], queryFn: () => api<{ entries: DataTrashEntry[] }>('/api/data-trash'), enabled: open })
+function openTrash() {
+  open.value = true
+}
+
 async function act(entry: DataTrashEntry, action: 'restore' | 'purge') {
   if (busy.value) return
   busy.value = true; error.value = ''
@@ -23,7 +31,9 @@ async function act(entry: DataTrashEntry, action: 'restore' | 'purge') {
 </script>
 
 <template>
-  <UButton label="Trash" icon="i-ph-trash" color="neutral" variant="ghost" @click="open = true" />
+  <slot name="trigger" :open="openTrash">
+    <UButton label="Trash" icon="i-ph-trash" color="neutral" variant="ghost" @click="openTrash" />
+  </slot>
   <UModal v-model:open="open" title="Trash" description="Restore an item, or delete it permanently. Restore a database before its individual records or fields.">
     <template #body>
       <LayoutLoadError v-if="trash.error.value" message="Trash did not load." :retry="trash.refetch" />

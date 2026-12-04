@@ -32,6 +32,7 @@ const managed = (key: IntegrationKey) => field(key)?.source === 'deployment'
 const saved = (key: IntegrationKey) => field(key)?.source === 'settings'
 const instagramKeys = ['INSTAGRAM_ACCOUNT_ID', 'INSTAGRAM_USER_ACCESS_TOKEN'] as const
 const tiktokKeys = ['TIKTOK_ADVERTISER_ID', 'TIKTOK_ADVERTISER_ACCESS_TOKEN'] as const
+const lizardKeys = ['FACTORY_LIZARD_PROJECT', 'FACTORY_LIZARD_KEY'] as const
 function canSaveCredentials(keys: readonly IntegrationKey[]) {
   return !busy.value && keys.some(key => draft[key]?.trim()) && keys.every(key => draft[key]?.trim() || field(key)?.source)
 }
@@ -80,6 +81,17 @@ async function copy(text: string) {
     <LayoutLoadError v-else-if="query.error.value" message="Integrations could not be loaded." :retry="query.refetch" />
     <template v-else-if="data">
       <UAlert v-if="error" color="error" title="Not saved" :description="error" />
+
+      <article class="space-y-3 rounded-lg border border-default p-4">
+        <div class="flex flex-wrap items-center gap-2">
+          <h3 class="flex-1 font-medium">Lizard</h3>
+          <UBadge :label="lizardKeys.every(key => field(key)?.source) ? 'Configured' : 'Off'" color="neutral" variant="subtle" />
+        </div>
+        <p class="text-sm text-muted">Zugoid uses Lizard for Cloud Browser and Factory builds. Enter the project ID and API key from Lizard. Builds also need a Cloudflare Artifacts repository, private files and a configured destination.</p>
+        <SettingsIntegrationField v-model="draft.FACTORY_LIZARD_PROJECT" label="Lizard project ID" plain :status="field('FACTORY_LIZARD_PROJECT')" :busy="busy === 'remove-FACTORY_LIZARD_PROJECT'" @remove="remove('FACTORY_LIZARD_PROJECT')" />
+        <SettingsIntegrationField v-model="draft.FACTORY_LIZARD_KEY" label="Lizard API key" :status="field('FACTORY_LIZARD_KEY')" :busy="busy === 'remove-FACTORY_LIZARD_KEY'" @remove="remove('FACTORY_LIZARD_KEY')" />
+        <UButton label="Save" :loading="busy === 'lizard'" :disabled="!canSaveCredentials(lizardKeys)" @click="save('lizard', lizardKeys)" />
+      </article>
 
       <article class="space-y-3 rounded-lg border border-default p-4">
         <div class="flex flex-wrap items-center gap-2"><h3 class="flex-1 font-medium">Web search</h3><UBadge :label="statusLabel(data.status.search)" color="neutral" variant="subtle" /></div>

@@ -91,7 +91,9 @@ const noMatches = computed(() => searching.value && !visibleGroups.value.length 
   <div class="flex h-full min-h-0 min-w-0 flex-col">
     <LayoutPageHeader :crumbs="[{ label: 'Data' }]" icon="i-ph-stack">
       <template #actions>
-        <DataTrashButton v-if="can(Permission.manageDatabases)" />
+        <div v-if="can(Permission.manageDatabases)" class="md:hidden">
+          <DataTrashButton />
+        </div>
         <UDropdownMenu v-if="newMenu.length" :items="newMenu" :content="{ align: 'end' }">
           <UButton label="New" icon="i-ph-plus" trailing-icon="i-ph-caret-down" :loading="nav.documentCreating.value" />
         </UDropdownMenu>

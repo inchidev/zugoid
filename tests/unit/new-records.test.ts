@@ -21,7 +21,7 @@ describe('new records', () => {
       const done = deferred<DatabaseItemDTO>()
       calls.push({ databaseId, title, values, done })
       return done.promise
-    }, { onCreated, onFailed: vi.fn(), onIdle })
+    }, { onCreated, onIdle })
 
     records.submit('db-1', 'A', { stage: 'glob' })
     records.submit('db-1', 'B')
@@ -48,20 +48,70 @@ describe('new records', () => {
     expect(onIdle).toHaveBeenCalledTimes(1)
   })
 
-  it('reports a failed record and still creates the ones typed after it', async () => {
-    const onFailed = vi.fn()
+  it('keeps a failed record editable and still creates the ones typed after it', async () => {
     const created: string[] = []
     const records = useNewRecords(async (_databaseId, title) => {
       if (title === 'Broken') throw new Error('Conflict')
       created.push(title)
       return item(title, title)
-    }, { onCreated: vi.fn(), onFailed })
+    }, { onCreated: vi.fn() })
 
     records.submit('db', 'Broken')
     await records.submit('db', 'Next')
 
-    expect(onFailed).toHaveBeenCalledWith('Broken', expect.any(Error))
     expect(created).toEqual(['Next'])
+    expect(records.pending.value).toMatchObject([{ title: 'Broken', saving: false, error: expect.any(Error) }])
+    expect(await records.flush()).toBe(false)
+    records.discard(records.pending.value[0]!)
+    expect(await records.flush()).toBe(true)
+  })
+
+  it('creates from a property and carries edits made during the POST onto the saved record', async () => {
+    const response = deferred<DatabaseItemDTO>()
+    const create = vi.fn(() => response.promise)
+    const onCreated = vi.fn()
+    const records = useNewRecords(create, { onCreated })
+    const key = records.nextKey.value
+    const saving = records.submit('db', 'Untitled', { amount: 0 })
+    const record = records.pending.value[0]!
+    expect(record.key).toEqual(key)
+    expect(records.nextKey.value).not.toEqual(key)
+    await vi.waitFor(() => expect(create).toHaveBeenCalledWith('db', 'Untitled', { amount: 0 }, expect.any(String)))
+    records.update(record, { title: 'Invoice', values: { amount: 12.5, services: ['voyage'], reimbursed: false } })
+    records.update(record, { values: { services: ['voyage', 'another'] } })
+    const saved = item('one', 'Untitled')
+    response.resolve(saved)
+    await saving
+
+    expect(onCreated).toHaveBeenCalledWith('db', saved, key, {
+      title: 'Invoice', values: { amount: 12.5, services: ['voyage', 'another'], reimbursed: false },
+    })
+    expect(create).toHaveBeenCalledTimes(1)
     expect(records.pending.value).toEqual([])
+  })
+
+  it('replays the original request after an uncertain failure before applying the saved edits', async () => {
+    const saved = item('one', 'Untitled')
+    const create = vi.fn().mockRejectedValueOnce(new Error('Lost the response')).mockResolvedValueOnce(saved)
+    const onCreated = vi.fn()
+    const records = useNewRecords(create, { onCreated })
+    await records.submit('db', 'Untitled', { amount: 10 })
+    const record = records.pending.value[0]!
+    records.update(record, { values: { amount: 15 } })
+    await records.retry(record)
+
+    expect(create.mock.calls[1]).toEqual(create.mock.calls[0])
+    expect(onCreated).toHaveBeenCalledWith('db', saved, record.key, { values: { amount: 15 } })
+  })
+
+  it('sends corrected values on retry when validation rejected the original payload', async () => {
+    const create = vi.fn().mockRejectedValueOnce({ statusCode: 400 }).mockResolvedValueOnce(item('one', 'Untitled'))
+    const records = useNewRecords(create, { onCreated: vi.fn() })
+    await records.submit('db', 'Untitled', { email: 'invalid' })
+    const record = records.pending.value[0]!
+    records.update(record, { values: { email: 'billing@example.test' } })
+    await records.retry(record)
+
+    expect(create.mock.calls[1]).toEqual(['db', 'Untitled', { email: 'billing@example.test' }, record.requestId])
   })
 })
