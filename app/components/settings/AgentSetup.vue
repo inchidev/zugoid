@@ -16,15 +16,15 @@ function create(dialog: Ref<boolean>) {
   dialog.value = true
 }
 
-function openWorkspacePage(path: string) {
-  // A direct settings route unmounts on navigation. Close the workspace overlay
+function openPage(path: string) {
+  // A direct settings route unmounts on navigation. Close the settings overlay
   // explicitly when the checklist was opened from the Server menu.
   nav.serverSettingsOpen.value = false
   return navigateTo(path)
 }
 
 function project() {
-  if (checklist.value?.projectId) return openWorkspacePage(`/projects/${checklist.value.projectId}`)
+  if (checklist.value?.projectId) return openPage(`/projects/${checklist.value.projectId}`)
 }
 
 const steps: { key: FactoryChecklistStep; title: string; description: string; action: string; go: () => unknown }[] = [
@@ -35,7 +35,7 @@ const steps: { key: FactoryChecklistStep; title: string; description: string; ac
   { key: 'project', title: 'Create a project', description: 'It gathers a repository, its tasks and who may work on them. The first one brings a task board.', action: 'Create project', go: () => create(nav.createProjectOpen) },
   { key: 'repository', title: 'Connect a repository', description: 'Pick the repository, base branch, required checks and preview domains in the project.', action: 'Open project', go: project },
   { key: 'access', title: 'Give the agent project access', description: 'The Developer policy lets it run tasks, use the computer and open pull requests in that project.', action: 'Open project', go: project },
-  { key: 'run', title: 'Run a first task', description: 'Describe the change, assign the agent and choose Create and run. It ends in a draft pull request.', action: 'New task', go: () => openWorkspacePage('/projects/board') },
+  { key: 'run', title: 'Run a first task', description: 'Describe the change, assign the agent and choose Create and run. It ends in a draft pull request.', action: 'New task', go: () => openPage('/projects/board') },
 ]
 const completed = computed(() => steps.filter(step => checklist.value?.steps[step.key]).length)
 const next = computed(() => steps.find(step => !checklist.value?.steps[step.key])?.key)
