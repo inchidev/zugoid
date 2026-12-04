@@ -9,7 +9,7 @@ const session = useSessionStore()
 const { api } = useApi()
 const consent = shallowRef<McpConsentDTO | null>(null)
 const error = ref('')
-const subjectId = ref(session.user?.id || '')
+const subjectId = ref('')
 const scopes = ref<McpScope[]>([])
 const busy = ref(false)
 const loading = ref(true)
@@ -26,7 +26,7 @@ watch(allowedScopes, value => { scopes.value = [...value] })
 onMounted(async () => {
   try {
     consent.value = await api<McpConsentDTO>('/api/mcp/consent', { query: { oauth_query: oauthQuery.value } })
-    subjectId.value = session.user?.id || ''
+    subjectId.value = consent.value.subjects.find(item => item.kind === 'human')?.id || ''
   }
   catch (cause) { error.value = errorMessage(cause) }
   finally { loading.value = false }
@@ -63,26 +63,39 @@ async function decide(accept: boolean) {
         <p class="mt-3 break-all font-mono text-xs text-muted">{{ consent.redirectUri }}</p>
       </div>
 
-      <UFormField label="Act as" description="Actions and authorship belong to this Member. Their current Role still applies.">
+      <UFormField v-if="subjectOptions.length > 1" label="Act as" description="Actions and authorship belong to this Member. Their current Role still applies.">
         <USelect v-model="subjectId" :items="subjectOptions" class="w-full" :disabled="busy" />
       </UFormField>
+      <div v-else-if="subject?.displayName || session.user?.displayName" class="space-y-1 text-sm">
+        <p class="font-medium text-highlighted">{{ subject ? 'Act as' : 'Signed in as' }}</p>
+        <p>{{ subject?.displayName || session.user?.displayName }}</p>
+      </div>
 
-      <fieldset>
-        <legend class="mb-3 text-sm font-medium text-highlighted">Allow this application to</legend>
-        <div class="space-y-3">
-          <UCheckbox
-            v-for="scope in consent.scopes" :key="scope" :label="MCP_SCOPE_LABELS[scope]"
-            :disabled="busy || !allowedScopes.includes(scope)" :model-value="scopes.includes(scope)"
-            @update:model-value="checked => { scopes = checked === true ? [...new Set([...scopes, scope])] : scopes.filter(value => value !== scope) }" />
-        </div>
-      </fieldset>
-      <p v-if="!allowedScopes.length" class="text-sm text-muted">This Member’s Role does not allow the requested actions.</p>
-      <p v-if="consent.offlineAccess" class="text-sm text-muted">The application may renew access until this connection is revoked or expires.</p>
-      <p class="text-sm text-muted">You can revoke access in My Settings → Connected apps on this Server.</p>
+      <UAlert
+        v-if="!consent.subjects.length"
+        color="warning"
+        variant="subtle"
+        title="Your Role needs Connect MCP clients"
+        description="Ask the Server Owner to add this permission to your Role, then start the connection again."
+      />
+      <template v-else>
+        <fieldset>
+          <legend class="mb-3 text-sm font-medium text-highlighted">Allow this application to</legend>
+          <div class="space-y-3">
+            <UCheckbox
+              v-for="scope in consent.scopes" :key="scope" :label="MCP_SCOPE_LABELS[scope]"
+              :disabled="busy || !allowedScopes.includes(scope)" :model-value="scopes.includes(scope)"
+              @update:model-value="checked => { scopes = checked === true ? [...new Set([...scopes, scope])] : scopes.filter(value => value !== scope) }" />
+          </div>
+        </fieldset>
+        <p v-if="!allowedScopes.length" class="text-sm text-muted">This Member’s Role does not allow the requested actions.</p>
+        <p v-if="consent.offlineAccess" class="text-sm text-muted">The application may renew access until this connection is revoked or expires.</p>
+        <p class="text-sm text-muted">You can revoke access in My Settings → Connected apps on this Server.</p>
+      </template>
 
       <div class="flex flex-wrap justify-end gap-3">
         <UButton label="Deny" color="neutral" variant="soft" :disabled="busy" @click="decide(false)" />
-        <UButton label="Allow access" :loading="busy" :disabled="!subjectId || !scopes.length" @click="decide(true)" />
+        <UButton v-if="consent.subjects.length" label="Allow access" :loading="busy" :disabled="!subject || !scopes.length" @click="decide(true)" />
       </div>
     </template>
   </div>
