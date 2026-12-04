@@ -37,3 +37,10 @@ export type BrowserProfile = {
 export const defaultBrowserProfile = { id: 'personal', name: 'Personal' } as const
 export const browserProfileName = z.string().trim().min(1).max(40)
 export const browserProfileId = z.union([z.literal(defaultBrowserProfile.id), z.uuid()])
+
+export type BrowserProfileId = z.infer<typeof browserProfileId>
+
+export type BrowserSession =
+  | { state: 'waiting' | 'paused' }
+  | { state: 'running'; viewer: string }
+  | { resized: boolean }

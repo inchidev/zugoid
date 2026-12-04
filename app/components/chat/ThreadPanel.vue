@@ -2,6 +2,7 @@
 import { useSwipeToClose } from '~/composables/useSwipeToClose'
 import { useWindowSize } from '@vueuse/core'
 import { useQuery } from '@tanstack/vue-query'
+import type { BrowserProfileId } from '~~/shared/browser'
 import type { ChannelDTO, ClientMsg, MemberDTO, MessageDTO } from '~~/shared/types'
 import { hasPermission, Permission } from '~~/shared/permissions'
 import { channelPath } from '~~/shared/paths'
@@ -15,6 +16,7 @@ const props = defineProps<{
   canModerate?: boolean
   canCreateTasks?: boolean
   agentId?: string
+  browserProfileId?: BrowserProfileId
 }>()
 const ui = useUiStore()
 // A thread can take most of the window; the conversation beside it keeps room to read.
@@ -132,6 +134,7 @@ defineShortcuts({
       :can-attach="canAttachFiles"
       :agent-busy="agentBusy"
       :agent-id="agentId"
+      :browser-profile-id="browserProfileId"
       placeholder="Reply in thread"
     >
       <template #activity><ChatAgentActivity :channel-id="threadId" :members="members" :send="send as (msg: ClientMsg) => void" :can-approve="canApproveAgent" /></template>

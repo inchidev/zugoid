@@ -50,6 +50,7 @@ export const TOOL_RULES: Readonly<Record<string, ToolRule>> = {
   list_app_drafts: { actions: [A.manageGadgets] }, get_app_draft: { actions: [A.manageGadgets] },
   create_app_draft: { actions: [A.manageGadgets] }, update_app_draft: { actions: [A.manageGadgets] },
   // The web.
+  open_browser_page: { actions: [A.browseWeb] },
   read_url: { actions: [A.browseWeb] }, search_web: { actions: [A.browseWeb] }, search_x: { actions: [A.browseWeb] },
   search_threads: { actions: [A.browseWeb] }, search_instagram: { actions: [A.browseWeb] },
   search_tiktok_trends: { actions: [A.browseWeb] }, watch_youtube: { actions: [A.browseWeb] },

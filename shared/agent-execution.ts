@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { browserProfileId, type BrowserProfileId } from './browser'
 import type { ResourceAccess } from './resource-access'
 import type { ProjectPolicyGrant } from './project-access'
 import type { AgentExecutionPolicy } from './agent-execution-policy'
@@ -9,6 +10,7 @@ export function intersectResources(current: ResourceAccess | undefined, cap: Res
 }
 
 export const runRequestSchema = z.object({
+  browserProfileId: browserProfileId.optional(),
   toolConnectionIds: z.array(z.string().uuid()).max(4).optional(),
   agentId: z.string().min(8), channelId: z.string().min(8), prompt: z.string().trim().min(1).max(48000),
   environmentId: z.string().min(8).optional(),
@@ -21,6 +23,7 @@ export const RUN_QUEUE_WAIT_MS = 24 * 60 * 60_000
 export type RunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
 export type ScheduledRunOrigin = { scheduleId: string; channelId: string; messageId: string }
 export type RunMandate = {
+  browserProfileId?: BrowserProfileId
   execution?: AgentExecutionPolicy
   scheduledOrigin?: ScheduledRunOrigin
   rootRunId?: string

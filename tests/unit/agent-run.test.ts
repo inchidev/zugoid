@@ -9,7 +9,8 @@ import { agentTools, executeRunTool } from '../../server/utils/agent-tools'
 import { saveAgentProvider } from '../../server/utils/agent-providers'
 import { updateIntegrations } from '../../server/utils/integrations'
 import { beginThreadsConnection, completeThreadsConnection, disconnectThreads } from '../../server/utils/threads-connection'
-import { writeServerSetting } from '../../shared/server-settings'
+import { sha256Hex, writeServerSetting } from '../../shared/server-settings'
+import { browserSession } from '../../server/utils/browser-session'
 import { ALL_PERMISSIONS, Permission } from '../../shared/permissions'
 import type { ZugoidEnv } from '../../workers/env'
 import { requestTiming } from '../../server/utils/request-timing'
@@ -642,6 +643,61 @@ it('returns cited studio and game asset sources in an Agent Run and rejects unsu
 it('rejects direct Run admission into a pair DM so replies cannot bypass the message thread', async () => {
   db.exec(`INSERT INTO channels(id,name,type,visibility) VALUES('pair-dm-channel','dm','dm','private'); INSERT INTO channel_members(channel_id,user_id,joined_at) VALUES('pair-dm-channel','owner-user','2026-10-23'),('pair-dm-channel','${agentId}','2026-10-23');`)
   await expect(createAgentRun(env, (await start())!, { ...input(), channelId: 'pair-dm-channel' })).rejects.toMatchObject({ statusCode: 400, data: { error: { code: 'thread_required' } } })
+})
+
+it('opens the selected Account profile from its private Agent Run and lets the Account watch it', async () => {
+  const destination = 'https://team.cgburn.com/'
+  const viewingUrl = 'https://test.sandbox.us-east-1.onlizard.com/view'
+  const namedProfile = '00000000-0000-4000-8000-000000000020'
+  const sourceMessageId = 'browser-prompt'
+  db.exec(`UPDATE roles SET permissions_bitmask=permissions_bitmask | ${Permission.browseWeb} WHERE id='agent-role';
+    INSERT INTO channels(id,name,type,visibility) VALUES('browser-dm','dm','dm','private');
+    INSERT INTO channel_members(channel_id,user_id,joined_at) VALUES
+      ('browser-dm','owner-user','2026-10-23'),('browser-dm','${agentId}','2026-10-23');
+    INSERT INTO messages(id,channel_id,author_id,content,created_at)
+      VALUES('${sourceMessageId}','browser-dm','owner-user','Open CGBurn in Browser','2026-10-23');
+    INSERT INTO channels(id,name,type,visibility,parent_id,parent_message_id)
+      VALUES('browser-thread','Browser','thread','private','browser-dm','${sourceMessageId}');`)
+  await writeServerSetting(env.DB, 'agents.executionPolicy', JSON.stringify({ mode: 'role' }))
+  await writeServerSetting(env.DB, `browser.named-profile.owner-user.${namedProfile}`, 'Studio')
+  Object.assign(env, {
+    CHANNEL_DO: { getByName: () => ({ fanout: async () => {} }) },
+    FACTORY_LIZARD_PROJECT: 'test-project',
+    FACTORY_LIZARD_KEY: 'test-key',
+  })
+  const actor = (await start())!
+  const request = { ...input(), channelId: 'browser-thread', sourceMessageId, browserProfileId: namedProfile }
+  const run = await createAgentRun(env, actor, request)
+  expect(JSON.parse(run.mandateJson)).toMatchObject({ browserProfileId: namedProfile })
+  expect(run.instructions).toContain('open_browser_page')
+  await expect(createAgentRun(env, actor, { ...request, browserProfileId: 'personal' })).rejects.toMatchObject({ statusCode: 409 })
+  await expect(createAgentRun(env, actor, { ...request, channelId: 'public-chat', sourceMessageId: undefined })).rejects.toMatchObject({ statusCode: 403 })
+  db.prepare("UPDATE agent_runs SET status='running',deadline=? WHERE id=?").run(new Date(Date.now() + 60_000).toISOString(), run.id)
+  const key = 'browser.profile.' + (await sha256Hex(`${serverId}/test-project/owner-user/${namedProfile}`)).slice(0, 28)
+  await writeServerSetting(env.DB, key, 'sandbox-test')
+  const network = vi.fn(async (target: string, init?: RequestInit) => {
+    const { hostname, pathname } = new URL(target)
+    if (hostname === 'cloudflare-dns.com') return Response.json({ Answer: [{ type: 1, data: '1.1.1.1' }] })
+    if (hostname !== 'lizard.build') throw new Error('Unexpected network request')
+    if (pathname.endsWith('/desktop')) return Response.json({ url: viewingUrl })
+    if (pathname.endsWith('/exec')) return Response.json({ exitCode: 0 })
+    if (pathname.endsWith('/sandbox-test') && init?.method === 'GET') return Response.json({ status: 'running' })
+    throw new Error('Unexpected sandbox operation')
+  })
+  vi.stubGlobal('fetch', network)
+  try {
+    const call = (callId: string, arguments_: { url: string }) =>
+      executeRunTool(env, run.id, { callId, name: 'open_browser_page', arguments: arguments_ }, () => {})
+    await expect(browserSession(env, serverId, 'owner-user', { action: 'view', profileId: namedProfile })).resolves.toEqual({ state: 'waiting' })
+    await expect(call('browser-private-address', { url: 'http://localhost/' })).rejects.toThrow('not a public website')
+    expect(network).not.toHaveBeenCalled()
+    await expect(call('browser-open-cgburn', { url: destination })).resolves.toEqual({ opened: true, url: destination })
+    expect(network.mock.calls.filter(([target]) => new URL(target).pathname.endsWith('/exec'))[0]?.[1]?.body).toContain(destination)
+    await expect(browserSession(env, serverId, 'owner-user', { action: 'view', profileId: namedProfile })).resolves.toEqual({ state: 'running', viewer: viewingUrl + '?vnc=true' })
+    await expect(browserSession(env, serverId, 'another-user', { action: 'view', profileId: namedProfile })).rejects.toMatchObject({ statusCode: 404 })
+    const unshared = await createAgentRun(env, actor, { ...input(), idempotencyKey: 'unshared-browser' })
+    expect(agentTools(env, await runAuthorization(env, unshared), () => {}, unshared).descriptors.some(tool => tool.name === 'open_browser_page')).toBe(false)
+  } finally { vi.unstubAllGlobals() }
 })
 
 it('uses the profile selection before the Server default and fails when that selection is disabled', async () => {
