@@ -61,6 +61,7 @@ it.each([
   [{ AUTH_SECRET: secret32 }], [{ PUBLIC_ORIGIN: 'https://evil.example' }],
   [{ INSTAGRAM_ACCOUNT_ID: '@example' }], [{ INSTAGRAM_USER_ACCESS_TOKEN: 'synthetic\ninjected' }],
   [{ TIKTOK_ADVERTISER_ID: '@example' }], [{ TIKTOK_ADVERTISER_ACCESS_TOKEN: 'synthetic\ninjected' }],
+  [{ FACTORY_LIZARD_PROJECT: 'x'.repeat(201) }], [{ FACTORY_LIZARD_KEY: 'synthetic\ninjected' }],
 ])('refuses %j', async values => {
   await expect(updateIntegrations(env, { values })).rejects.toMatchObject({ statusCode: 400 })
   expect(stored()).toBeUndefined()
@@ -92,7 +93,7 @@ it('offers search integrations on Cloudflare and keeps their tokens encrypted', 
   await updateIntegrations(env, { values: { INSTAGRAM_USER_ACCESS_TOKEN: 'synthetic-instagram-token', TIKTOK_ADVERTISER_ACCESS_TOKEN: 'synthetic-tiktok-token' } })
   const status = await readStatus()
   expect(status.cloudflareNetwork).toBe(true)
-  expect(Object.keys(status.fields)).toEqual(['EXA_API_KEY', 'XAI_API_KEY', 'INSTAGRAM_ACCOUNT_ID', 'INSTAGRAM_USER_ACCESS_TOKEN', 'TIKTOK_ADVERTISER_ID', 'TIKTOK_ADVERTISER_ACCESS_TOKEN'])
+  expect(Object.keys(status.fields)).toEqual(['EXA_API_KEY', 'XAI_API_KEY', 'INSTAGRAM_ACCOUNT_ID', 'INSTAGRAM_USER_ACCESS_TOKEN', 'TIKTOK_ADVERTISER_ID', 'TIKTOK_ADVERTISER_ACCESS_TOKEN', 'FACTORY_LIZARD_PROJECT', 'FACTORY_LIZARD_KEY'])
   expect(status.fields).toMatchObject({
     XAI_API_KEY: { source: 'settings', value: null },
     INSTAGRAM_ACCOUNT_ID: { source: 'settings', value: '17841405309211844' },
@@ -107,6 +108,22 @@ it('offers search integrations on Cloudflare and keeps their tokens encrypted', 
   expect(stored()).not.toContain('synthetic-instagram-token')
   expect(JSON.stringify(status)).not.toContain('synthetic-instagram-token')
   expect((await withIntegrations(env)).XAI_API_KEY).toBe('xai-synthetic-key')
+})
+
+it('shows the Lizard project but never exposes the stored or deployed key', async () => {
+  const worker = { ...env, ZUGOID_RUNTIME: 'workers' } as ZugoidEnv
+  await updateIntegrations(worker, { values: { FACTORY_LIZARD_PROJECT: 'fixture-project', FACTORY_LIZARD_KEY: 'fixture-settings-key' } })
+  const status = await integrationsStatus(worker, ids.owner, 'https://zugoid.example')
+  expect(status.fields.FACTORY_LIZARD_PROJECT).toEqual({ source: 'settings', value: 'fixture-project' })
+  expect(status.fields.FACTORY_LIZARD_KEY).toEqual({ source: 'settings', value: null })
+  expect(stored()).not.toContain('fixture-settings-key')
+  expect(JSON.stringify(status)).not.toContain('fixture-settings-key')
+
+  const deployed = { ...worker, FACTORY_LIZARD_KEY: 'fixture-deployment-key' }
+  expect((await withIntegrations(deployed)).FACTORY_LIZARD_KEY).toBe('fixture-deployment-key')
+  const deployedStatus = await integrationsStatus(deployed, ids.owner, 'https://zugoid.example')
+  expect(deployedStatus.fields.FACTORY_LIZARD_KEY).toEqual({ source: 'deployment', value: null })
+  expect(JSON.stringify(deployedStatus)).not.toContain('fixture-deployment-key')
 })
 
 it.each([

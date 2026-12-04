@@ -6,7 +6,9 @@ A Server knows one kind of Node, the Compute Node, and two ways to get one: the 
 
 ## Builds from Artifacts
 
-A Server operator binds its private `FILES` bucket, `FACTORY_CODE` Artifacts namespace, `FACTORY_LIZARD_KEY` secret and `FACTORY_LIZARD_PROJECT`. Set `FACTORY_PIPELINE_PROJECTS` to a JSON map keyed by Zugoid Project ID. An App entry has `{"kind":"app","app":"APP_ID"}` for an existing draft or published App in the Project's Space. An Unot entry has `{"kind":"unot","game":"farm"}` and uses the pilot studio's `FACTORY_UNOT_KEY` secret.
+In **Server settings → Integrations → Lizard**, the Owner enters a Lizard project ID and API key. Zugoid encrypts the key on the Server. The deployment settings `FACTORY_LIZARD_KEY` and `FACTORY_LIZARD_PROJECT` still take precedence when set.
+
+The Server needs its private `FILES` bucket and a `FACTORY_CODE` Artifacts namespace. Set `FACTORY_PIPELINE_PROJECTS` to a JSON map keyed by Zugoid Project ID. An App entry has `{"kind":"app","app":"APP_ID"}` for an existing draft or published App in the Project's Space. An Unot entry has `{"kind":"unot","game":"farm"}` and uses the pilot studio's `FACTORY_UNOT_KEY` secret.
 
 Put `factory.sh` at the root of the Artifacts repository. The runner checks out the recorded SHA, runs the script in Lizard and expects `factory-build.json` in the same directory. For an App the output has a `spec` object and optional `name` and `description`; the App renderer reads Data using the editor's access in Preview. The Unot destination accepts a bundle containing `game.json`, a Rooms server and the built client files. The sandbox receives a short-lived, read-only source token during checkout. The Server uses the destination credential after the build, outside Lizard.
 
