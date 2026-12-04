@@ -1,3 +1,4 @@
+import { cloudBrowserViewerDomain } from '../../shared/browser'
 import { RECORDING_UPLOAD_PATH } from '../../shared/task-recordings'
 /**
  * The Server's document policy. `script-src` deliberately has no
@@ -29,7 +30,7 @@ export function serverContentSecurityPolicy(frameAncestors: string): string {
     `script-src 'self' https://challenges.cloudflare.com ${NUXT_ERROR_404_SCRIPT_HASH}`,
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self' data:",
-    "frame-src 'self' https://challenges.cloudflare.com",
+    `frame-src 'self' https://challenges.cloudflare.com https://*.${cloudBrowserViewerDomain}`,
     "object-src 'none'",
     `frame-ancestors ${frameAncestors}`,
     "base-uri 'self'",

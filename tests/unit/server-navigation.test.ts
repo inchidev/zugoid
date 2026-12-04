@@ -57,6 +57,13 @@ describe('Server rail destinations', () => {
     expect(apiModuleSection('/api/agents')).toBe('agents')
   })
 
+  it('opens Browser as a workspace and applies its module switch to bookmarks and sessions', () => {
+    expect(serverNavigationSection('/browser')).toBe('browser')
+    expect(hasServerNavigationMenu('/browser')).toBe(false)
+    expect(apiModuleSection('/api/browser/bookmarks')).toBe('browser')
+    expect(apiModuleSection('/api/browser/session')).toBe('browser')
+  })
+
   it('keeps the mobile primary tabs active on their nested routes', () => {
     for (const path of ['/inbox', '/channels/c/threads/t', '/projects/board', '/items/id']) {
       expect(isMobilePrimarySection(path)).toBe(true)
