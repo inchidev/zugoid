@@ -4,7 +4,7 @@ import { agentAttachmentTypes, agentAudioMaxBytes, agentImageMaxBytes, agentImag
 import { parseAgentModelRef } from '../../shared/agent-providers'
 import { fileStorage } from '../../shared/file-storage'
 import type { AgentRun } from '../../shared/agent-execution'
-import type { ZugoidEnv } from '../../workers/env'
+import { aiProvider, type ZugoidEnv } from '../../workers/env'
 import { readLimitedStream } from '../../workers/inbound-email-signature'
 import { loadAgentProvider } from './agent-providers'
 import { mediaAsText } from './ai-functions'
@@ -13,7 +13,13 @@ const openRouterVision = new Map<string, boolean>()
 /** Unknown capability is attempted; only a model known to be text-only gets a text notice instead. */
 export async function modelAcceptsImages(env: ZugoidEnv, reference: string, transport: typeof fetch = fetch): Promise<boolean> {
   const parsed = parseAgentModelRef(reference)
-  if (!parsed) return !reference.startsWith('@cf/')
+  if (!parsed) {
+    if (!reference.startsWith('@cf/')) return true
+    if (aiProvider(env) !== 'workers-ai') return false
+    const { CLOUDFLARE_WORKERS_AI_MODELS } = await import('@earendil-works/pi-ai/providers/cloudflare-workers-ai.models')
+    const models: Readonly<Record<string, { input?: readonly string[] }>> = CLOUDFLARE_WORKERS_AI_MODELS
+    return models[reference]?.input?.includes('image') ?? false
+  }
   const provider = await loadAgentProvider(env, parsed.provider)
   const model = provider?.models.find(item => item.id === parsed.model)
   if (model?.inputs) return model.inputs.includes('image')

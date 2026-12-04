@@ -1,8 +1,10 @@
 import { z } from 'zod'
 import { buildInput, pipelineTargets, type ProjectBuild, type PipelineTarget } from '../../shared/factory-builds'
 import { appPath } from '../../shared/paths'
+import type { GadgetWebBuild } from '../../shared/gadgets'
 import { newId, nowIso } from '../../shared/ids'
 import type { ZugoidEnv } from '../../workers/env'
+import { withIntegrations } from '../../workers/integrations'
 import { artifactsGrant } from './factory-artifacts'
 import { advertisedRefs } from './git-pack'
 import { BUILD_LIFETIME, BUILD_LIMIT, buildLog, checkout, launchBuild, readSandboxFile, startSandbox, stopSandbox } from './factory-lizard'
@@ -16,7 +18,11 @@ import { listProjectRepositories, requireProject } from './project-service'
 type BuildRow = ProjectBuild & { sandbox: string | null; destination: string; startedAt: string | null }
 const columns = 'id, repository_id AS repositoryId, ref, sha, state, destination, sandbox, log, digest, preview_url AS previewUrl, app_revision AS appRevision, published_version AS publishedVersion, created_at AS createdAt, started_at AS startedAt'
 const gameOutput = z.object({ files: z.record(z.string(), z.base64()) }).strict()
-const appOutput = z.object({ spec: gadgetSpecSchema, name: z.string().trim().min(1).max(80).optional(), description: z.string().max(500).optional() }).strict()
+const webAppOutput = z.object({ format: z.literal('web-v1'), html: z.string().min(1).max(512_000), worker: z.string().min(1).max(512_000) }).strict()
+const appOutput = z.union([
+  z.object({ spec: gadgetSpecSchema, name: z.string().trim().min(1).max(80).optional(), description: z.string().max(500).optional() }).strict(),
+  webAppOutput,
+])
 const unotResult = z.object({ game: z.string(), digest: z.string(), previewUrl: z.url() })
 const objectKey = (project: string, build: string) => `factory-builds/${project}/${build}.json`
 const gameOrigin = 'https://dev.unot.app'
@@ -28,8 +34,18 @@ function destination(env: ZugoidEnv, project: string): PipelineTarget | undefine
 
 function present({ sandbox: _sandbox, destination: _destination, startedAt: _startedAt, ...row }: BuildRow): ProjectBuild { return row }
 
-function configured(env: ZugoidEnv, project: string) {
-  return !!env.FACTORY_LIZARD_KEY && !!env.FACTORY_LIZARD_PROJECT && !!env.FILES && !!destination(env, project)
+function lizardEnv(env: ZugoidEnv) {
+  return env.FACTORY_LIZARD_KEY && env.FACTORY_LIZARD_PROJECT ? env : withIntegrations(env)
+}
+
+async function runnerConfigured(env: ZugoidEnv) {
+  if (!env.FILES) return false
+  const runtime = await lizardEnv(env)
+  return Boolean(runtime.FACTORY_LIZARD_KEY && runtime.FACTORY_LIZARD_PROJECT)
+}
+
+async function configured(env: ZugoidEnv, project: string) {
+  return await runnerConfigured(env) && Boolean(destination(env, project))
 }
 
 async function find(env: ZugoidEnv, project: string, build: string) {
@@ -41,13 +57,13 @@ async function find(env: ZugoidEnv, project: string, build: string) {
 export async function listBuilds(env: ZugoidEnv, actor: Membership, project: string) {
   await requireProject(env, actor.authorization, project)
   const { results } = await env.DB.prepare(`SELECT ${columns} FROM project_builds WHERE project_id=? ORDER BY created_at DESC,id DESC LIMIT 50`).bind(project).all<BuildRow>()
-  return { configured: configured(env, project),
+  return { configured: await configured(env, project),
     builds: results.map(present) }
 }
 
 export async function createBuild(env: ZugoidEnv, actor: Membership, project: string, body: unknown) {
   if ((await requireProject(env, actor.authorization, project, true)).archivedAt) fail(409, 'project_archived', 'Restore the project first')
-  if (!configured(env, project)) fail(409, 'build_config_missing', 'Configure the project destination, Lizard and private file storage first')
+  if (!await configured(env, project)) fail(409, 'build_config_missing', 'Configure the project destination, Lizard and private file storage first')
   const input = buildInput.parse(body)
   const repo = (await listProjectRepositories(env, actor.authorization, project)).find(r => r.id === input.repoId && r.provider === 'artifacts')
   if (!repo) fail(404, 'build_repo_missing', 'Select an Artifacts repository attached to this project')
@@ -85,23 +101,23 @@ async function enqueueBuild(env: ZugoidEnv, project: string, repository: string,
 
 /** The Git operation is authoritative. Committed results survive a runner interruption. */
 export async function afterArtifactChange(env: ZugoidEnv, source: { repositoryId: string } | { environmentId: string }, ref: string, commit: string) {
-  if (!env.FACTORY_LIZARD_KEY || !env.FACTORY_LIZARD_PROJECT || !env.FILES) return
   try {
+    if (!await runnerConfigured(env)) return
     const by = 'repositoryId' in source ? 'id' : 'environment_id'
     const value = 'repositoryId' in source ? source.repositoryId : source.environmentId
     const row = await env.DB.prepare(`SELECT id, project_id AS project FROM project_repositories WHERE ${by}=? AND provider='artifacts'`)
       .bind(value).first<{ id: string; project: string }>()
-    if (!row || !configured(env, row.project)) return
+    if (!row || !destination(env, row.project)) return
     const input = buildInput.parse({ repoId: row.id, ref })
     if (await enqueueBuild(env, row.project, input.repoId, input.ref, commit, true)) await wakeBuilds(env, row.project)
   } catch { console.warn('Factory could not enqueue a build after an Artifacts change') }
 }
 
 export async function artifactBuildCheck(env: ZugoidEnv, environment: string, branch: string, sha: string) {
-  if (!env.FACTORY_LIZARD_KEY || !env.FACTORY_LIZARD_PROJECT || !env.FILES) return null
+  if (!await runnerConfigured(env)) return null
   const repo = await env.DB.prepare("SELECT id,project_id AS project FROM project_repositories WHERE environment_id=? AND provider='artifacts'")
     .bind(environment).first<{ id: string; project: string }>()
-  if (!repo || !configured(env, repo.project)) return null
+  if (!repo || !destination(env, repo.project)) return null
   const row = await env.DB.prepare(`SELECT state,log FROM project_builds WHERE repository_id=? AND ref=? AND sha=?
     AND destination=? ORDER BY created_at DESC,id DESC LIMIT 1`)
     .bind(repo.id, `refs/heads/${branch}`, sha, JSON.stringify(destination(env, repo.project)))
@@ -150,8 +166,9 @@ export async function advanceFactoryBuilds(env: ZugoidEnv, project: string) {
   const build = await env.DB.prepare(`SELECT ${columns} FROM project_builds WHERE project_id=? AND state IN ('queued','starting','running')
     ORDER BY (state='queued'), created_at, id LIMIT 1`).bind(project).first<BuildRow>()
   if (!build) return false
-  if (build.state === 'queued') await startBuild(env, project, build.id)
-  else await settleBuild(env, build, project)
+  const runtime = await lizardEnv(env)
+  if (build.state === 'queued') await startBuild(runtime, project, build.id)
+  else await settleBuild(runtime, build, project)
   return true
 }
 
@@ -227,7 +244,8 @@ export async function stageBuild(env: ZugoidEnv, actor: Membership, project: str
     url = preview.href
   } else {
     const payload = appOutput.parse(envelope.output)
-    const preview = await previewGadgetBuild(env, actor, target.app, payload)
+    if (await digest(JSON.stringify(payload)) !== build.digest) fail(409, 'build_changed', 'The checked build has changed')
+    const preview = await previewGadgetBuild(env, actor, target.app, await appBuildInput(env, actor, target.app, payload))
     revision = preview.gadget.version
     url = appPath(target.app) + '&' + new URLSearchParams({ preview: '1', factory: project, build: id })
   }
@@ -252,8 +270,10 @@ async function appArtifact(env: ZugoidEnv, actor: Membership, project: string, i
 }
 
 export async function previewAppBuild(env: ZugoidEnv, actor: Membership, project: string, id: string) {
-  const { target, payload } = await appArtifact(env, actor, project, id)
-  return previewGadgetBuild(env, actor, target.app, payload)
+  const { build, target, payload } = await appArtifact(env, actor, project, id)
+  const preview = await previewGadgetBuild(env, actor, target.app, await appBuildInput(env, actor, target.app, payload))
+  if (preview.web && preview.gadget.version !== build.appRevision) fail(409, 'stale_gadget', 'The App draft changed. Stage a new build to preview it.')
+  return preview
 }
 
 export async function publishAppBuild(env: ZugoidEnv, actor: Membership, project: string, id: string) {
@@ -261,5 +281,35 @@ export async function publishAppBuild(env: ZugoidEnv, actor: Membership, project
   const { build, target, payload } = await appArtifact(env, actor, project, id)
   if (!await isProjectRelease(env, project, build)) fail(409, 'build_not_release', 'Build a tag created in Project Versions before publishing')
   if (build.publishedVersion) return getGadgetDetail(env, actor, target.app)
-  return publishGadget(env, actor, target.app, build.appRevision!, { id, ...payload })
+  if ('spec' in payload) return publishGadget(env, actor, target.app, build.appRevision!, { id, ...payload })
+  const draft = await getGadgetDetail(env, actor, target.app)
+  return publishGadget(env, actor, target.app, build.appRevision!, {
+    id, spec: draft.draftSpec, web: { projectId: project, buildId: id, digest: build.digest! },
+  })
+}
+
+async function appBuildInput(env: ZugoidEnv, actor: Membership, app: string, payload: z.infer<typeof appOutput>) {
+  if ('spec' in payload) return payload
+  if (!env.APP_WORKER_LOADER) fail(409, 'app_loader_missing', 'Connect a Worker Loader to preview a Web App.')
+  const draft = await getGadgetDetail(env, actor, app)
+  return { spec: draft.draftSpec, web: true, revision: draft.draftRevision }
+}
+
+export async function previewWebAppArtifact(env: ZugoidEnv, actor: Membership, app: string, project: string, id: string, version: number) {
+  const { build, target, payload } = await appArtifact(env, actor, project, id)
+  if (target.app !== app || 'spec' in payload) fail(404, 'not_found', 'Web App build not found')
+  const draft = await getGadgetDetail(env, actor, app)
+  if (draft.draftRevision !== build.appRevision || version !== draft.draftRevision) fail(409, 'stale_gadget', 'The App draft changed. Stage a new build to preview it.')
+  return { payload, spec: draft.draftSpec, authorization: actor.authorization }
+}
+
+export async function readPublishedWebArtifact(env: ZugoidEnv, app: string, reference: GadgetWebBuild) {
+  const object = await env.FILES?.get(objectKey(reference.projectId, reference.buildId))
+  if (!object) fail(409, 'build_missing', 'The published App package is unavailable')
+  const envelope = await object.json<{ target: PipelineTarget; output: unknown }>()
+  const payload = webAppOutput.parse(envelope.output)
+  if (envelope.target?.kind !== 'app' || envelope.target.app !== app || await digest(JSON.stringify(payload)) !== reference.digest) {
+    fail(409, 'build_changed', 'The published App package has changed')
+  }
+  return payload
 }

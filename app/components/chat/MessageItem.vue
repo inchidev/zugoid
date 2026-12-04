@@ -288,7 +288,7 @@ function taskLinkState(link: TaskSourceLinkDTO) {
             <UIcon name="i-ph-smiley-sticker" class="size-4" />
           </button>
           <template #content>
-            <ChatEmojiPicker @select="react" />
+            <EmojiPicker show-message-tip @select="react" />
           </template>
         </UPopover>
       </div>
@@ -357,7 +357,7 @@ function taskLinkState(link: TaskSourceLinkDTO) {
           <UButton size="sm" variant="ghost" color="neutral" square icon="i-ph-smiley-sticker" aria-label="Add reaction" />
         </UTooltip>
         <template #content>
-          <ChatEmojiPicker @select="react" />
+          <EmojiPicker show-message-tip @select="react" />
         </template>
       </UPopover>
       <UTooltip v-if="mine && !readOnly" text="Edit" :content="{ side: 'top' }">

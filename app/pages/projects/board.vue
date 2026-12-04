@@ -2,6 +2,7 @@
 import { useSafeLocalStorage } from '~/composables/useSafeLocalStorage'
 import { useSwipeToClose } from '~/composables/useSwipeToClose'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
+import type { DropdownMenuItem } from '@nuxt/ui'
 import { changedTaskFields, refreshedTaskEdit, taskEditFields } from '~/utils/task-edit'
 import type { CodeEnvironment } from '~~/shared/code-environments'
 import { hasPermission, Permission } from '~~/shared/permissions'
@@ -240,6 +241,24 @@ const boardViews = [
 ] as const
 const boardView = useSafeLocalStorage<typeof boardViews[number]['value']>('zugoid:task-board-view', 'board', { initOnMounted: true, writeDefaults: false })
 const isListView = computed(() => boardView.value === 'list')
+const listProperties = [
+  { key: 'assigneeName', label: 'Assignee name', icon: 'i-ph-user' },
+  { key: 'dueDate', label: 'Due date', icon: 'i-ph-calendar' },
+  { key: 'priority', label: 'Priority', icon: 'i-ph-flag' },
+  { key: 'labels', label: 'Labels', icon: 'i-ph-tag' },
+  { key: 'parentTask', label: 'Parent task', icon: 'i-ph-tree-structure' },
+] as const
+type ListProperty = typeof listProperties[number]['key']
+const shownListProperties = useSafeLocalStorage<ListProperty[]>('zugoid:task-list-properties', [], { initOnMounted: true, writeDefaults: false })
+const shownListPropertySet = computed(() => new Set(shownListProperties.value))
+
+function setListProperty(key: ListProperty, show: boolean) {
+  const next = new Set(shownListProperties.value)
+  if (show) next.add(key)
+  else next.delete(key)
+  shownListProperties.value = [...next]
+}
+
 const activeStatus = ref<TaskStatus>('backlog')
 const statusGroups = computed(() => columns.map(column => ({
   ...column,
@@ -377,6 +396,18 @@ function assignee(id: string | null) {
 
 function priorityColor(priority: TaskPriority) {
   return priority === 'urgent' ? 'error' : priority === 'high' ? 'warning' : priority === 'low' ? 'neutral' : 'primary'
+}
+
+function listStatusItems(task: TaskDTO): DropdownMenuItem[] {
+  return [
+    { type: 'label', label: 'Move to status' },
+    ...manualStatusOptions.map(({ label, value }) => ({
+      label,
+      icon: value === task.status ? 'i-ph-check' : undefined,
+      disabled: value === task.status,
+      onSelect: () => void setStatus(task.id, value),
+    })),
+  ]
 }
 
 function toIso(value: string) {
@@ -734,6 +765,21 @@ const taskSwipe = useSwipeToClose(() => { selectedTaskId.value = null })
 
       <LayoutViewToolbar v-if="activeBoard" v-model="boardView" :items="boardViews" label="Task view">
         <template #actions>
+          <UPopover v-if="isListView" :content="{ align: 'end' }">
+            <UButton color="neutral" variant="ghost" size="sm" icon="i-ph-sliders-horizontal" :label="isMobile ? undefined : 'Properties'" aria-label="Properties" />
+            <template #content>
+              <div class="w-64 p-2">
+                <p class="px-2 pb-1 text-xs font-medium text-muted">Shown in this view</p>
+                <ul>
+                  <li v-for="property in listProperties" :key="property.key" class="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-elevated">
+                    <UIcon :name="property.icon" class="size-4 shrink-0 text-dimmed" />
+                    <span class="min-w-0 flex-1 truncate text-sm">{{ property.label }}</span>
+                    <USwitch size="xs" :model-value="shownListPropertySet.has(property.key)" :aria-label="`Show ${property.label.toLowerCase()}`" @update:model-value="setListProperty(property.key, Boolean($event))" />
+                  </li>
+                </ul>
+              </div>
+            </template>
+          </UPopover>
           <UInput v-model="taskSearch" size="sm" icon="i-ph-magnifying-glass" placeholder="Search" aria-label="Search tasks" class="w-28 sm:w-44" />
         </template>
       </LayoutViewToolbar>
@@ -782,7 +828,7 @@ const taskSwipe = useSwipeToClose(() => { selectedTaskId.value = null })
                 v-for="task in column.tasks"
                 :key="task.id"
                 class="cursor-pointer"
-                :class="isListView ? 'flex items-start gap-3 px-4 py-3 hover:bg-elevated/60 focus-within:bg-elevated/60' : 'df-panel rounded-lg p-3 space-y-2'"
+                :class="isListView ? 'flex min-h-11 items-center gap-2 px-4 py-1.5 hover:bg-elevated/60 focus-within:bg-elevated/60 sm:gap-3' : 'df-panel rounded-lg p-3 space-y-2'"
                 :draggable="!showArchived && can(Permission.writeTasks, task.projectId)"
                 @dragstart="draggedTaskId = task.id"
                 @dragend="draggedTaskId = null"
@@ -790,9 +836,46 @@ const taskSwipe = useSwipeToClose(() => { selectedTaskId.value = null })
                 @drop.stop="dropTask(column.status, task.id)"
                 @click="openTask(task)"
               >
-                <img v-if="task.coverAttachmentId" :src="serverUrl(`/api/task-files/${task.coverAttachmentId}`)" alt="" loading="lazy" draggable="false" class="object-cover object-top" :class="isListView ? 'size-11 shrink-0 rounded-md sm:size-14' : '-mx-3 -mt-3 mb-2 max-h-40 w-[calc(100%+1.5rem)] max-w-none rounded-t-lg'">
-                <div :class="isListView ? 'grid min-w-0 flex-1 gap-2 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-4' : 'space-y-2'">
-                  <div :class="isListView ? 'min-w-0 space-y-1' : 'space-y-2'">
+                <template v-if="isListView">
+                  <div class="flex min-w-0 flex-1 flex-col gap-y-1 sm:flex-row sm:items-center sm:gap-x-4">
+                    <button type="button" class="min-w-0 flex-1 cursor-pointer truncate rounded-sm py-1 text-start text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2" :aria-label="taskLabel(task)" :title="task.title">
+                      <span class="mr-1 text-muted tabular-nums">#{{ task.number }}</span>{{ task.title }}
+                    </button>
+                    <div
+                      v-if="(shownListPropertySet.has('dueDate') && task.dueAt)
+                        || (shownListPropertySet.has('priority') && task.priority !== 'normal')
+                        || (shownListPropertySet.has('labels') && task.labels.length)
+                        || (shownListPropertySet.has('parentTask') && task.parentTaskId)"
+                      class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted sm:max-w-[55%] sm:flex-nowrap sm:gap-x-3"
+                    >
+                      <UBadge v-if="shownListPropertySet.has('priority') && task.priority !== 'normal'" :color="priorityColor(task.priority)" variant="subtle" size="xs" class="shrink-0">{{ task.priority }}</UBadge>
+                      <time v-if="shownListPropertySet.has('dueDate') && task.dueAt" :datetime="task.dueAt" :title="formatDate(task.dueAt)" class="truncate">
+                        {{ formatDate(task.dueAt) }}
+                      </time>
+                      <span v-if="shownListPropertySet.has('labels') && task.labels.length" class="truncate" :title="task.labels.map(label => label.name).join(', ')">
+                        {{ task.labels.map(label => label.name).join(', ') }}
+                      </span>
+                      <span v-if="shownListPropertySet.has('parentTask') && task.parentTaskId" class="truncate" :title="tasksById.get(task.parentTaskId)?.title || 'Archived task'">
+                        {{ tasksById.get(task.parentTaskId)?.title || 'Archived task' }}
+                      </span>
+                    </div>
+                  </div>
+                  <UTooltip v-if="assignee(task.assigneeId)" :text="assignee(task.assigneeId)?.name">
+                    <span class="flex min-w-0 max-w-36 shrink-0 items-center gap-1.5 text-xs text-muted">
+                      <span class="flex shrink-0 items-center" aria-hidden="true">
+                        <UserAvatar v-if="assignee(task.assigneeId)?.user" :user="assignee(task.assigneeId)!.user!" size="2xs" />
+                        <UIcon v-else name="i-ph-robot" class="size-4" />
+                      </span>
+                      <span :class="shownListPropertySet.has('assigneeName') ? 'max-w-16 truncate sm:max-w-28' : 'sr-only'">{{ assignee(task.assigneeId)?.name }}</span>
+                    </span>
+                  </UTooltip>
+                  <UDropdownMenu v-if="!showArchived && can(Permission.writeTasks, task.projectId)" :items="listStatusItems(task)" :content="{ align: 'end' }">
+                    <UButton color="neutral" variant="ghost" size="xs" icon="i-ph-dots-three" class="size-8 shrink-0 justify-center" :aria-label="`Change status of task #${task.number}`" @click.stop />
+                  </UDropdownMenu>
+                </template>
+                <img v-if="!isListView && task.coverAttachmentId" :src="serverUrl(`/api/task-files/${task.coverAttachmentId}`)" alt="" loading="lazy" draggable="false" class="-mx-3 -mt-3 mb-2 max-h-40 w-[calc(100%+1.5rem)] max-w-none rounded-t-lg object-cover object-top">
+                <div v-if="!isListView" class="space-y-2">
+                  <div class="space-y-2">
                     <div class="flex items-start gap-2">
                       <button type="button" class="min-w-0 flex-1 cursor-pointer rounded-sm text-start text-sm font-medium wrap-anywhere focus-visible:outline-2 focus-visible:outline-offset-2">
                         <span class="mr-1 text-muted">#{{ task.number }}</span>{{ task.title }}
@@ -801,13 +884,13 @@ const taskSwipe = useSwipeToClose(() => { selectedTaskId.value = null })
                     </div>
                     <p v-if="task.parentTaskId" class="text-xs text-muted">Subtask of {{ tasksById.get(task.parentTaskId)?.title || 'archived task' }}</p>
                     <p v-if="task.subtaskTotal" class="text-xs text-muted">Subtasks {{ task.subtaskCompleted }}/{{ task.subtaskTotal }} done</p>
-                    <p v-if="task.description" class="text-xs text-muted" :class="isListView ? 'line-clamp-2 lg:line-clamp-1' : 'line-clamp-3'">{{ task.description }}</p>
+                    <p v-if="task.description" class="line-clamp-3 text-xs text-muted">{{ task.description }}</p>
                     <div v-if="task.labels.length" class="flex flex-wrap gap-1">
                       <UBadge v-for="label in task.labels" :key="label.id" :color="label.color as 'neutral'" variant="subtle" size="xs">{{ label.name }}</UBadge>
                     </div>
                   </div>
-                  <div :class="isListView ? 'flex min-w-0 items-center justify-between gap-2 lg:gap-4' : 'space-y-2'">
-                    <div class="min-w-0 space-y-1" :class="isListView && 'lg:w-32'">
+                  <div class="space-y-2">
+                    <div class="min-w-0 space-y-1">
                       <div class="flex items-center gap-2 text-[11px] text-muted">
                         <span v-if="assignee(task.assigneeId)" class="flex min-w-0 items-center gap-1.5">
                           <UserAvatar v-if="assignee(task.assigneeId)?.user" :user="assignee(task.assigneeId)!.user!" size="3xs" />
@@ -820,7 +903,7 @@ const taskSwipe = useSwipeToClose(() => { selectedTaskId.value = null })
                       </div>
                       <div v-if="task.dueAt" class="text-[11px] text-muted">{{ formatDate(task.dueAt) }}</div>
                     </div>
-                    <div v-if="!showArchived && can(Permission.writeTasks, task.projectId)" class="flex shrink-0" :class="isListView ? 'items-center' : 'justify-end pt-1'" @click.stop>
+                    <div v-if="!showArchived && can(Permission.writeTasks, task.projectId)" class="flex shrink-0 justify-end pt-1" @click.stop>
                       <USelect
                         :model-value="task.status"
                         :items="manualStatusOptions"
@@ -831,7 +914,7 @@ const taskSwipe = useSwipeToClose(() => { selectedTaskId.value = null })
                       />
                     </div>
                   </div>
-                  <div v-if="task.lastError || task.factoryState || task.resultSummary" class="min-w-0 space-y-2" :class="isListView && 'lg:col-span-2'">
+                  <div v-if="task.lastError || task.factoryState || task.resultSummary" class="min-w-0 space-y-2">
                     <UAlert v-if="task.lastError" color="error" :description="task.lastError" />
                     <p v-if="task.factoryState" class="text-xs text-muted">Code: {{ factoryStateLabel(task.factoryState) }}</p>
                     <div v-if="task.resultSummary" class="text-xs border-t border-default pt-2 line-clamp-3">{{ task.resultSummary }}</div>
@@ -898,6 +981,7 @@ const taskSwipe = useSwipeToClose(() => { selectedTaskId.value = null })
         <LayoutLoadError v-else-if="taskQ.error.value" message="This task did not load." :retry="taskQ.refetch" />
         <TasksHierarchy v-if="selectedTask" v-show="onPhoneTab('task')" :key="selectedTask.id" :task="selectedTask" :tasks="allTasks" :dirty="taskDirty" @create="createSubtask" />
         <fieldset v-if="selectedTask && !taskQ.isPending.value && !taskQ.error.value" v-show="!isMobile || phoneTab !== 'discussion' || taskDirty" :disabled="!can(Permission.writeTasks, selectedTask.projectId)" class="space-y-8 min-w-0">
+          <UAlert v-if="selectedTask.lastError && onPhoneTab('task')" color="error" title="Task error" :description="selectedTask.lastError" />
           <section v-if="selectedTask.source" v-show="onPhoneTab('task')" class="rounded-lg border border-default p-3 text-sm" aria-label="Task source">
             <template v-if="selectedTask.source.state === 'available'">
               <p class="text-muted">Created from a message{{ selectedTask.source.authorName ? ` by ${selectedTask.source.authorName}` : '' }} in <ULink :to="selectedTask.source.path" class="text-primary">{{ selectedTask.source.channelName }}</ULink></p>

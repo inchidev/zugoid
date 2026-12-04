@@ -15,6 +15,7 @@ import { loadAuthorizationContext } from './authorization'
 import { fail } from './cf'
 import { writeAudit } from './messages'
 import { discoverMcpTools, mcpAuthSecrets, mcpValidator, readMcpTools, withMcpClient, type McpAuth } from './outbound-mcp-transport'
+import { beginMcpOAuth, finishMcpOAuth, mcpOAuthAccessToken, oauthFailureCode, outboundMcpOAuthInput } from './outbound-mcp-oauth'
 import { boundedMcpOutput, mcpSecretForms } from './outbound-mcp-output'
 import { spaceOfResource } from './space-access'
 
@@ -24,7 +25,7 @@ type Connection = {
 }
 const fields = 'id,server_id AS serverId,space_id AS spaceId,owner_id AS ownerId,created_by AS createdBy,name,provider_id AS providerId,endpoint,description,auth_kind AS authKind,enabled,revision,tool_names_json AS toolNamesJson,tools_json AS toolsJson,credential_json IS NOT NULL AS hasCredential,credential_expires_at AS credentialExpiresAt,checked_at AS checkedAt,last_error AS lastError'
 const scope = (serverId: string, id: string) => `outbound-mcp:${serverId}:${id}`
-const expired = (row: Connection) => Boolean(row.credentialExpiresAt && Date.parse(row.credentialExpiresAt) <= Date.now())
+const expired = (row: Connection) => Boolean(row.authKind !== 'oauth' && row.credentialExpiresAt && Date.parse(row.credentialExpiresAt) <= Date.now())
 const unotDraftsEnabled = (env: ZugoidEnv) => (env.PARTNER_SIGNIN_KEY?.trim().length ?? 0) >= 32 && unotDraftOrigin(env.PUBLIC_ORIGIN)
 const isManaged = (env: ZugoidEnv, row: Pick<Connection, 'name' | 'providerId'>) =>
   (env.UNOT_STUDIO_MCP_KEY?.length ?? 0) >= 32 && unotDraftsEnabled(env)
@@ -148,21 +149,26 @@ export async function saveMcpConnection(env: ZugoidEnv, actor: AuthorizationCont
   const connectionId = id ?? newId(), now = nowIso()
   const secret: string | null | undefined = input.credentialHeaders ? JSON.stringify(Object.fromEntries(input.credentialHeaders.map(header => [header.name, header.value]))) : input.credential
   if (secret && (!env.AUTH_SECRET || env.AUTH_SECRET.length < 32)) fail(503, 'mcp_encryption', 'Server credential encryption is unavailable')
-  const old = current ? await env.DB.prepare('SELECT credential_json AS credential FROM mcp_outbound_connections WHERE id=? AND server_id=?').bind(connectionId, actor.serverId).first<{ credential: string | null }>() : null
-  const credential = secret === undefined ? old?.credential ?? null
-    : secret === null ? null : JSON.stringify(await encryptSecret(env.AUTH_SECRET!, scope(actor.serverId, connectionId), secret))
+  const replaceCredential = secret !== undefined
+  const credential = secret ? JSON.stringify(await encryptSecret(env.AUTH_SECRET!, scope(actor.serverId, connectionId), secret)) : null
   const authKind: McpAuthKind = secret === undefined ? current?.authKind ?? 'none' : secret === null ? 'none' : input.credentialHeaders ? 'headers' : 'bearer'
-  if (current && secret === undefined && input.credentialExpiresAt !== current.credentialExpiresAt) fail(400, 'mcp_expiry', 'Changing credential expiry requires a new credential')
+  if (current && authKind !== 'oauth' && !replaceCredential && input.credentialExpiresAt !== current.credentialExpiresAt) fail(400, 'mcp_expiry', 'Changing credential expiry requires a new credential')
   const changedTools = !current || current.toolNamesJson !== JSON.stringify(input.toolNames)
   // A custom connection keeps what it discovered: the chosen names narrow that list, and a new
   // credential can see different tools, so it needs a new refresh.
   const tools = !current ? '[]' : custom ? (secret === undefined ? current.toolsJson : '[]') : changedTools ? '[]' : current.toolsJson
   const usable = JSON.parse(tools) as McpToolSnapshot[]
   if (custom && usable.length && input.toolNames.some(name => !usable.some(tool => tool.remoteName === name))) fail(400, 'mcp_write_disabled', 'Choose only tools this connection listed as readable')
-  if (input.enabled && ((custom ? !input.toolNames.length : false) || !usable.length || (input.credentialExpiresAt && Date.parse(input.credentialExpiresAt) <= Date.now()))) fail(409, 'mcp_not_ready', 'Refresh reviewed tools and renew expired credentials before enabling the connection')
+  const needsCredential = authKind === 'oauth'
+    ? current?.lastError === 'credentials_rejected'
+    : input.credentialExpiresAt && Date.parse(input.credentialExpiresAt) <= Date.now()
+  if (input.enabled && ((custom && !input.toolNames.length) || !usable.length || needsCredential)) {
+    fail(409, 'mcp_not_ready', 'Refresh reviewed tools and renew expired credentials before enabling the connection')
+  }
   if (current) {
-    const result = await env.DB.prepare(`UPDATE mcp_outbound_connections SET name=?,description=?,auth_kind=?,enabled=?,revision=revision+1,tool_names_json=?,tools_json=?,credential_json=?,credential_expires_at=?,last_error=NULL,updated_at=? WHERE id=? AND server_id=? AND revision=? RETURNING id`)
-      .bind(input.name, input.description ?? '', authKind, Number(input.enabled), JSON.stringify(input.toolNames), tools, credential, input.credentialExpiresAt, now, connectionId, actor.serverId, current.revision).first()
+    const result = await env.DB.prepare(`UPDATE mcp_outbound_connections SET name=?,description=?,auth_kind=?,enabled=?,revision=revision+1,tool_names_json=?,tools_json=?,credential_json=CASE WHEN ? THEN ? ELSE credential_json END,credential_expires_at=CASE WHEN ? THEN ? ELSE credential_expires_at END,
+      last_error=CASE WHEN auth_kind='oauth' AND NOT ? AND last_error='credentials_rejected' THEN last_error ELSE NULL END,updated_at=? WHERE id=? AND server_id=? AND revision=? RETURNING id`)
+      .bind(input.name, input.description ?? '', authKind, Number(input.enabled), JSON.stringify(input.toolNames), tools, Number(replaceCredential), credential, Number(replaceCredential), input.credentialExpiresAt, Number(replaceCredential), now, connectionId, actor.serverId, current.revision).first()
     if (!result) fail(409, 'mcp_changed', 'Connection changed; reload before saving')
     await replaceConnectionGrants(env, connectionId, input.grants, actor.principal.id)
   } else {
@@ -209,16 +215,45 @@ export async function updateManagedMcp(env: ZugoidEnv, actor: AuthorizationConte
   }
   return connectionDto(env, id)
 }
-async function credential(env: ZugoidEnv, row: Connection): Promise<McpAuth> {
+async function credential(env: ZugoidEnv, row: Connection, signal?: AbortSignal): Promise<McpAuth> {
   if (expired(row)) fail(409, 'mcp_credentials', 'MCP credentials expired; reconnect before using tools')
   const stored = await env.DB.prepare('SELECT credential_json AS credential FROM mcp_outbound_connections WHERE id=? AND server_id=? AND revision=?')
     .bind(row.id, row.serverId, row.revision).first<{ credential: string | null }>()
   if (!stored) fail(409, 'mcp_changed', 'MCP connection changed')
   if (!stored.credential) return null
+  if (row.authKind === 'oauth') return mcpOAuthAccessToken(env, row, stored.credential, signal)
   if (!env.AUTH_SECRET) fail(503, 'mcp_encryption', 'MCP credentials are unavailable')
   const secret = await decryptSecret(env.AUTH_SECRET, scope(row.serverId, row.id), JSON.parse(stored.credential) as EncryptedSecret)
   return row.authKind === 'headers' ? JSON.parse(secret) as Record<string, string> : secret
 }
+export async function startMcpConnectionOAuth(env: ZugoidEnv, actor: AuthorizationContext, id: string, browserNonce: string, redirectUri: string, value: unknown) {
+  const row = await connection(env, id, actor)
+  canManage(actor, row)
+  if (row.providerId !== CUSTOM_MCP_PROVIDER || row.ownerId) fail(400, 'mcp_oauth_provider', 'Only custom Server connections can use OAuth')
+  const input = parseBody(outboundMcpOAuthInput, value)
+  const previous = row.authKind === 'oauth'
+    ? await env.DB.prepare('SELECT credential_json AS value FROM mcp_outbound_connections WHERE id=? AND revision=?').bind(id, row.revision).first<{ value: string | null }>()
+    : null
+  return beginMcpOAuth(env, row, actor.principal.id + ':' + browserNonce, redirectUri, input, previous?.value ?? null)
+}
+
+export async function completeMcpConnectionOAuth(env: ZugoidEnv, actor: AuthorizationContext, id: string, browserNonce: string, callback: URL) {
+  const row = await connection(env, id, actor)
+  canManage(actor, row)
+  if (row.providerId !== CUSTOM_MCP_PROVIDER || row.ownerId) fail(400, 'mcp_oauth_provider', 'Only custom Server connections can use OAuth')
+  const status = await finishMcpOAuth(env, row, actor.principal.id + ':' + browserNonce, callback)
+  if (status === 'connected') {
+    await writeAudit(env, { serverId: actor.serverId, actorId: actor.principal.id, action: 'tool.connection.configure',
+      targetType: 'tool_connection', targetId: id, meta: { providerId: row.providerId, ownership: 'server', enabled: false, authKind: 'oauth' }, authorization: actor })
+  }
+  return status
+}
+
+async function flagRejectedCredentials(env: ZugoidEnv, row: Connection) {
+  await env.DB.prepare("UPDATE mcp_outbound_connections SET enabled=0,revision=revision+1,last_error='credentials_rejected' WHERE id=? AND server_id=? AND revision=?")
+    .bind(row.id, row.serverId, row.revision).run()
+}
+
 export async function refreshMcpConnection(env: ZugoidEnv, actor: AuthorizationContext, id: string, serverOrigin?: string, deploymentKey?: string) {
   const row = await connection(env, id, actor); canManage(actor, row)
   if (isManaged(env, row)) requireDeployment(env, actor, deploymentKey)
@@ -238,7 +273,13 @@ export async function refreshMcpConnection(env: ZugoidEnv, actor: AuthorizationC
     if (!updated) fail(409, 'mcp_changed', 'MCP connection changed during refresh')
     await writeAudit(env, { serverId: actor.serverId, actorId: actor.principal.id, action: 'tool.connection.refresh', targetType: 'tool_connection', targetId: id, meta: { tools: tools.length, ownerId: row.ownerId }, authorization: actor })
     return { connection: await connectionDto(env, id), hiddenWriteTools }
-  } catch {
+  } catch (error) {
+    const code = oauthFailureCode(error)
+    if (row.authKind === 'oauth' && (code === 'mcp_oauth_busy' || code === 'mcp_oauth_unavailable')) throw error
+    if (row.authKind === 'oauth' && code === 'mcp_credentials') {
+      await flagRejectedCredentials(env, row)
+      fail(409, 'mcp_credentials', 'MCP OAuth credentials no longer grant access. Reconnect this source.')
+    }
     await env.DB.prepare("UPDATE mcp_outbound_connections SET last_error='refresh_failed',enabled=0,revision=revision+1 WHERE id=? AND server_id=? AND revision=?").bind(id, actor.serverId, row.revision).run()
     fail(502, 'mcp_refresh_failed', 'MCP refresh failed. Check the connection, credentials and reviewed tool schemas.')
   }
@@ -334,7 +375,7 @@ async function invokeMcpTool(env: ZugoidEnv, run: AgentRun, id: string, name: st
   if (!valid.valid) fail(400, 'mcp_arguments', 'MCP arguments do not match the reviewed schema')
   let status = 'failed'
   try {
-    const auth = await credential(env, row)
+    const auth = await credential(env, row, signal)
     const result = await withMcpClient(row, auth, signal, async client => {
       const fresh = (await readMcpTools(client, id, row.providerId, JSON.parse(row.toolNamesJson))).find(tool => tool.name === name)
       if (!fresh || fresh.hash !== snapshot.hash) fail(409, 'mcp_schema_changed', 'MCP schema changed; refresh and renew the Run mandate')
@@ -356,9 +397,7 @@ async function invokeMcpTool(env: ZugoidEnv, run: AgentRun, id: string, name: st
     return output
   } catch (error) {
     // Never forward SDK exceptions, headers, challenges or remote errors to a model.
-    if (error && typeof error === 'object' && 'data' in error && (error.data as { error?: { code?: string } })?.error?.code === 'mcp_credentials') {
-      await env.DB.prepare("UPDATE mcp_outbound_connections SET enabled=0,revision=revision+1,last_error='credentials_rejected' WHERE id=? AND server_id=? AND revision=?").bind(id, row.serverId, row.revision).run()
-    }
+    if (oauthFailureCode(error) === 'mcp_credentials') await flagRejectedCredentials(env, row)
     if (status === 'payment_required') throw error
     const code = error && typeof error === 'object' && 'statusCode' in error ? Number(error.statusCode) : 502
     fail([400, 403, 409, 413].includes(code) ? code : 502, 'mcp_unavailable', 'MCP tool unavailable. Check current connection access, credentials or schemas; do not retry uncertain outcomes automatically.')

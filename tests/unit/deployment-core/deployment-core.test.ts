@@ -181,6 +181,19 @@ it('retires Think after its historical creation step and does not inherit its bi
   expect(updateWorkerBindings([{ name: 'AGENT_THINK', type: 'durable_object_namespace' }], manifest).some(binding => binding.name === 'AGENT_THINK')).toBe(false)
 })
 
+it('discards a cached release throttle and retries the original URL without using the cache', async () => {
+  const { releaseFetch } = await import('../../../packages/deployment-core/src/release')
+  const download = 'https://github.com/inchidev/zugoid/releases/download/v1.0.0/zugoid-assets.json'
+  const fetcher = vi.fn(async (_url: string | URL, options?: RequestInit) => options?.cache === 'no-store'
+    ? new Response('asset')
+    : new Response('cached throttle', { status: 429, headers: { 'CF-Cache-Status': 'HIT', 'Retry-After': '3600' } }))
+  expect(await (await releaseFetch(download, fetcher as typeof fetch)).text()).toBe('asset')
+  expect(fetcher.mock.calls).toEqual([
+    [download, { redirect: 'follow', cf: { cacheEverything: true, cacheTtlByStatus: { '200-299': 86_400, '300-599': -1 } } }],
+    [download, { redirect: 'follow', cache: 'no-store' }],
+  ])
+})
+
 it('retries a rate-limited release download and gives up on a long throttle', async () => {
   const { releaseFetch } = await import('../../../packages/deployment-core/src/release')
   let calls = 0

@@ -12,18 +12,22 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 /**
  * GitHub rate-limits release downloads from shared Cloudflare egress, so reads
  * retry with backoff. A tagged release is immutable and every asset is checked
- * against its SHA-256, so its responses may also be cached at the edge; the
- * moving `latest` manifest is never cached.
+ * against its SHA-256, so successful responses can be cached at the edge.
+ * Redirects can point to expiring URLs; failures and retries bypass the cache.
  */
 export async function releaseFetch(url: string | URL, fetcher: typeof fetch = fetch, attempts = 4): Promise<Response> {
   const tagged = !String(url).includes('/releases/latest/')
-  const init = { redirect: 'follow', ...(tagged ? { cf: { cacheEverything: true, cacheTtl: 86400 } } : {}) } as RequestInit
   for (let attempt = 1; ; attempt++) {
+    const init: RequestInit = { redirect: 'follow' }
+    if (tagged && attempt === 1) Object.assign(init, { cf: { cacheEverything: true, cacheTtlByStatus: { '200-299': 86_400, '300-599': -1 } } })
+    if (tagged && attempt > 1) init.cache = 'no-store'
     const response = await fetcher(url, init)
     if (response.ok || !transient.includes(response.status) || attempt >= attempts) return response
+    await response.body?.cancel()
+    // A cached error can carry an expired Retry-After from an older attempt.
+    if (tagged && attempt === 1 && response.headers.get('cf-cache-status') === 'HIT') continue
     const header = Number(response.headers.get('retry-after'))
     const wait = Number.isFinite(header) && header > 0 ? header * 1000 : 1000 * 2 ** (attempt - 1)
-    await response.body?.cancel()
     // Never hold an installer step longer than GitHub's short throttling windows.
     if (wait > 30_000) return new Response(null, { status: response.status })
     await sleep(Math.round(wait * (1 + Math.random() * 0.25)))
@@ -34,7 +38,7 @@ async function fetchVerifiedAsset(asset: ReleaseAsset, manifestUrl: string, fetc
   const url = new URL(asset.url, manifestUrl)
   if (url.protocol !== 'https:') installerError(502, 'Release asset URL must use HTTPS')
   const response = await releaseFetch(url, fetcher)
-  if (!response.ok) installerError(502, `Zugoid release asset is unavailable (${response.status})`)
+  if (!response.ok) installerError(502, `Zugoid release asset ${url.pathname.split('/').at(-1) || '(unknown)'} is unavailable (${response.status})`)
   const body = await response.arrayBuffer()
   if (body.byteLength !== asset.size || await sha256(body) !== asset.sha256) installerError(502, 'Release asset integrity check failed')
   return body

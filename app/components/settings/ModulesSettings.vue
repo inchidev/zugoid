@@ -28,6 +28,7 @@ const MODULES: Array<{ id: HideableSection; label: string; description: string }
   { id: 'agents', label: 'Agents', description: 'Agents, their conversations and Runs.' },
   { id: 'data', label: 'Data', description: 'Databases, items and Data sources.' },
   { id: 'media', label: 'Media', description: 'The photo and video library.' },
+  { id: 'browser', label: 'Browser', description: 'Cloud browsing and shared bookmarks.' },
 ]
 
 function enabled(id: HideableSection) {

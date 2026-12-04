@@ -8,8 +8,7 @@ const escape = (value: string) => value.replace(/[&<>"']/gu, char => ({ '&': '&a
 
 /**
  * The page shell names Zugoid before the Client starts (title, home-screen name, link previews). When Appearance says
- * to show this Server instead of Zugoid, those name the Server, and Zugoid's tagline is gone. The icon stays Zugoid's
- * until the Owner sets one: the manifest already uses theirs.
+ * to show this Server instead of Zugoid, those name the Server, and Zugoid's tagline is gone.
  */
 export function brandedShell(body: string, name: string): string {
   const safe = escape(name)

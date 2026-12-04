@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { serverFaviconPath } from '~~/shared/server-favicon'
+
 const url = useRequestURL()
 const image = `${url.origin}/og-image.png`
 const { native } = useClientServers()
@@ -8,6 +10,10 @@ const showZugoid = useShowZugoid()
 const siteName = computed(() => showZugoid.value ? 'Zugoid' : session.health?.appName || 'Server')
 const description = computed(() => showZugoid.value ? 'One workspace for humans and agents.' : siteName.value)
 applyServerTheme()
+
+useHead(() => ({
+  link: [{ key: 'server-favicon', rel: 'icon', type: 'image/png', sizes: '32x32', href: serverFaviconPath(native ? null : session.health?.faviconVersion) }],
+}))
 
 useSeoMeta({
   // Pages and layouts that name themselves (sign-in, MCP consent) override this.

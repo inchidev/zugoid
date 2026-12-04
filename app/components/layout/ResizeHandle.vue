@@ -16,8 +16,9 @@ function clamp(value: number) {
 }
 
 function startDragging(event: PointerEvent) {
-  if (event.button !== 0) return
+  if (event.button !== 0 || !event.isPrimary) return
   event.preventDefault()
+  if (event.currentTarget instanceof HTMLElement) event.currentTarget.setPointerCapture(event.pointerId)
   const startX = event.clientX
   const startWidth = width.value
   const direction = props.side === 'end' ? 1 : -1
@@ -62,7 +63,7 @@ onUnmounted(() => stopDragging?.())
     :aria-valuemin="min"
     :aria-valuemax="max"
     :aria-valuenow="Math.round(width)"
-    class="absolute inset-y-0 z-30 w-1.5 cursor-col-resize bg-transparent hover:bg-primary/50 focus-visible:bg-primary/60 focus-visible:outline-none"
+    class="absolute inset-y-0 z-30 w-1.5 touch-none cursor-col-resize bg-transparent hover:bg-primary/50 focus-visible:bg-primary/60 focus-visible:outline-none"
     :class="side === 'end' ? '-end-0.5' : '-start-0.5'"
     @pointerdown="startDragging"
     @keydown="resizeWithKeyboard"
