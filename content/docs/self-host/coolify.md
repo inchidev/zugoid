@@ -97,7 +97,7 @@ services:
       start_period: 20s
 
   bucket-init:
-    image: amazon/aws-cli:2.39.3
+    image: amazon/aws-cli:2.43.0
     restart: "no"
     depends_on:
       rustfs:
