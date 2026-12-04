@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ids, mcpFixture, remoteMcp, grant } from '../helpers/outbound-mcp'
-import { mcpConnections, saveMcpConnection, refreshMcpConnection, deleteMcpConnection, updateManagedMcp, admitMcpConnections, mcpRunTools } from '../../server/utils/outbound-mcp'
+import { mcpConnections, saveMcpConnection, refreshMcpConnection, deleteMcpConnection, updateManagedMcp, startMcpConnectionOAuth, admitMcpConnections, mcpRunTools } from '../../server/utils/outbound-mcp'
 import { toolsForRun, executeRunTool } from '../../server/utils/agent-tools'
 import { runAuthorization } from '../../server/utils/agent-run-service'
 import { Permission, rolePermissions } from '../../shared/permissions'
@@ -17,6 +17,21 @@ const toolCall = async (connection?: string) => {
   const tool = tools.descriptors[0]!
   return { ...context, tools, tool }
 }
+
+it('rejects OAuth resource discovery on an origin the Owner did not configure', async () => {
+  const endpoint = 'https://tools.example/mcp'
+  const local = 'https://broker.example'
+  const owner = await f.actor()
+  const connection = await saveMcpConnection(f.env, owner, f.input({ providerId: 'custom', endpoint, toolNames: [] }))
+  const network = vi.fn(async () => new Response(null, {
+    status: 401,
+    headers: { 'WWW-Authenticate': 'Bearer resource_metadata="https://other.example/metadata"' },
+  }))
+  vi.stubGlobal('fetch', network)
+  await expect(startMcpConnectionOAuth(f.env, owner, connection.id, 'browser', local + '/callback', {}))
+    .rejects.toMatchObject({ data: { error: { code: 'mcp_oauth_destination' } } })
+  expect(network).toHaveBeenCalledExactlyOnceWith(endpoint, expect.objectContaining({ credentials: 'omit', redirect: 'manual' }))
+})
 
 it('does not auto-grant external tools to the built-in Admin', () => {
   expect(rolePermissions('admin') & Permission.useExternalTools).toBe(0)

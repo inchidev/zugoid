@@ -79,7 +79,8 @@ export const managedMcpUpdate = z.union([
 ])
 export type McpConnectionGrant = McpConnectionInput['grants']
 export type McpToolSnapshot = { name: string; remoteName: string; description: string; parameters: Record<string, unknown>; hash: string; declaredReadOnly?: boolean }
-export type McpAuthKind = 'none' | 'bearer' | 'headers'
+export type McpAuthKind = 'none' | 'bearer' | 'headers' | 'oauth'
+export const MCP_OAUTH_RETURN_QUERY = 'mcpOAuth'
 export type McpConnectionDTO = {
   id: string; name: string; providerId: string; endpoint: string | null; description: string; authKind: McpAuthKind; ownership: 'server' | 'member'; enabled: boolean; revision: number
   grants: McpConnectionGrant; toolNames: string[]; tools: McpToolSnapshot[]; hasCredential: boolean

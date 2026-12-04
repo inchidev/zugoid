@@ -3,6 +3,8 @@ const props = defineProps<{
   label: string
   /** Persists the open/closed state across navigation and reloads. */
   collapseKey: string
+  /** Initial state before the member has toggled the section. */
+  defaultCollapsed?: boolean
   /** Shown on the `+` button; omit the button entirely when absent. */
   createLabel?: string
   /** Draws the indent guide rail around the section body. */
@@ -13,7 +15,7 @@ defineEmits<{ create: [] }>()
 
 const ui = useUiStore()
 const collapsed = computed({
-  get: () => ui.isCollapsed(props.collapseKey),
+  get: () => ui.isCollapsed(props.collapseKey, props.defaultCollapsed),
   set: value => ui.setCollapsed(props.collapseKey, value),
 })
 </script>

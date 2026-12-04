@@ -18,7 +18,7 @@ A Database gives its records a shared set of properties. Create one with **New d
 | **Person** | Members of this Server |
 | **Relation** | Records of a Database, this one included; a link opens the record |
 
-- Type in the last row to add a record, or use **Record**.
+- Fill any cell in the last row to add a record. If you start with a property, the record is called **Untitled** until you edit its title. **Record** takes you to the last row in the table.
 - Click a cell to edit it. **Open** on a row, or a card in any other view, opens its property panel. Choose **Open page** to edit the same Item's content and child pages.
 - **Filter**, **Sort** and **Properties** above the table change the current view as you set them. Saved views keep their own filters, sort and shown fields; **View settings** has them all in one place.
 - Views come as a **Table**, **Board** grouped by a Select field, **Calendar** on a Date field, **List** or **Gallery** of cards.
@@ -28,6 +28,8 @@ A Database gives its records a shared set of properties. Create one with **New d
 ## Pages
 
 Create a page with **New page**; its title and formatted text save as you type. **Icon & cover** changes its appearance, **Page history** shows previous text versions, and **Add page** creates a page inside it. The sidebar shows nested pages. Navigation saves your draft first; an unsaved draft is protected when you close or reload the browser tab.
+
+Use **Embed** in the page editor to insert a saved table view or a published App. An embedded table uses the original view's fields, filters, and sort. A person who can edit its records can change fields from the page. Embedded Apps use their published version and check the reader's existing access to the App and its data.
 
 Use **Move** to choose a parent page or a Database. These are independent: an Item can be nested without belonging to a Database, and can belong to at most one Database. Its address, content, child pages, history, bookmarks and ordinary links stay with it when it moves.
 
