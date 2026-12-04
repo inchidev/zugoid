@@ -1,3 +1,4 @@
+import type { BrowserProfileId } from '../shared/browser'
 import { isDmType } from '../shared/dm'
 import { hasPermission, Permission } from '../shared/permissions'
 import { asRpc, type ZugoidEnv } from './env'
@@ -11,6 +12,7 @@ type AgentIngressMessage = {
   content: string
   mentionIds: string[]
   mode?: 'queue' | 'steer'
+  browserProfileId?: BrowserProfileId
   /** An edit addresses only newly mentioned Agents; a DM's Agent already received the send. */
   edit?: boolean
 }
@@ -87,6 +89,13 @@ export async function signalAgentsForMessage(env: ZugoidEnv, message: AgentIngre
   // A granted-access Agent stays silent for people without access to it, as if not addressed.
   const addressed = (rows.results ?? []).filter(row => isOwner || granted.has(row.id) || (row.access === 'open' && usesAgents))
 
+  const browserRecipient = message.browserProfileId && isDmType(accessChannel.type) && addressed.length === 1
+    ? await env.DB.prepare(`SELECT 1 FROM channels WHERE id=?
+        AND (SELECT count(*) FROM channel_members WHERE channel_id=channels.id)=2
+        AND EXISTS (SELECT 1 FROM channel_members WHERE channel_id=channels.id AND user_id=?)
+        AND EXISTS (SELECT 1 FROM channel_members WHERE channel_id=channels.id AND user_id=?)`)
+      .bind(accessChannelId, message.authorId, addressed[0]!.id).first()
+    : null
   await Promise.allSettled(addressed.map(async ({ id }) => {
     const stub = asRpc<{
       receiveMessage: (input: AgentReceiveMessage) => Promise<string>
@@ -99,6 +108,7 @@ export async function signalAgentsForMessage(env: ZugoidEnv, message: AgentIngre
       content: message.content,
       hasImages,
       mode: message.mode,
+      browserProfileId: browserRecipient ? message.browserProfileId : undefined,
     }) } catch {
       // Only a coarse notice is shared: admission errors may include private scope details.
       if (env.CHANNEL_DO) await asRpc<{ fanout: (event: unknown) => Promise<void> }>(env.CHANNEL_DO.getByName(`channel:${message.channelId}`)).fanout({

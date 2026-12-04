@@ -1,3 +1,4 @@
+import type { BrowserProfileId } from '../shared/browser'
 import { DurableObject } from 'cloudflare:workers'
 import { createAgentRun } from '../server/utils/agent-run-service'
 import { loadAuthorizationContext } from '../server/utils/authorization'
@@ -14,6 +15,7 @@ export type AgentMessageInput = {
   content: string
   hasImages?: boolean
   mode?: 'queue' | 'steer'
+  browserProfileId?: BrowserProfileId
 }
 
 
@@ -26,7 +28,7 @@ export class ZugoidAgent extends DurableObject<ZugoidEnv> {
   async receiveMessage(input: AgentMessageInput): Promise<string> {
     const actor = await loadAuthorizationContext(this.env, { principalId: input.authorId, credential: { kind: 'session' } })
     if (!actor) throw new Error('Invoking member unavailable')
-    if (input.mode === 'steer' && this.env.AGENT_RUN_DO) {
+    if (input.mode === 'steer' && !input.browserProfileId && this.env.AGENT_RUN_DO) {
       const active = await this.env.DB.prepare("SELECT id FROM agent_runs WHERE agent_id=? AND initiated_by=? AND (channel_id=? OR channel_id IN (SELECT id FROM channels WHERE parent_id=?)) AND status='running' ORDER BY created_at DESC LIMIT 1")
         .bind(this.agentId, input.authorId, input.channelId, input.channelId).first<{ id: string }>()
       if (active) {
@@ -40,7 +42,7 @@ export class ZugoidAgent extends DurableObject<ZugoidEnv> {
       await parent.fanout({ t: 'thread.created', messageId: target.parentMessageId, threadId: target.channelId })
     }
     const run = await createAgentRun(this.env, actor, { agentId: this.agentId, channelId: target.channelId, prompt: await this.prompt(input),
-      sourceMessageId: input.messageId, idempotencyKey: input.messageId })
+      sourceMessageId: input.messageId, idempotencyKey: input.messageId, browserProfileId: input.browserProfileId })
     return run.id
   }
 

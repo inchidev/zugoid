@@ -14,14 +14,14 @@ const controls = new Set(['get_current_time', 'search_tools', 'get_tool_details'
  */
 const reads = new Set(['generate_image', 'search_data', 'list_data_trash', 'list_item_revisions', 'get_delegated_run', 'list_project_agents', 'list_public_project_repositories', 'inspect_public_project_repository', 'list_private_project_repositories', 'inspect_private_project_repository', 'read_private_project_file', 'factory_status', 'factory_publish', 'factory_plan', 'request_network_window', 'factory_merge', 'factory_feedback', 'list_tasks', 'get_task', 'list_tables', 'list_items', 'list_data', 'get_item', 'read_records', 'list_schedules', 'read_code_tree', 'read_github_repository', 'check_code_proposal', 'list_app_drafts', 'get_app_draft'])
 const writes = new Set(['start_build', 'bulk_create_records', 'trash_data', 'restore_data', 'restore_item_revision', 'delegate_task', 'create_task', 'update_task', 'execute_task', 'create_table', 'create_record', 'update_record', 'move_item', 'create_item', 'update_item', 'create_reminder', 'update_reminder', 'cancel_schedule', 'publish_code_changes', 'create_app_draft', 'update_app_draft'])
-const external = new Set(['read_url', 'search_web', 'search_x', 'search_threads', 'search_instagram', 'search_tiktok_trends', 'watch_youtube', 'read_code_file', 'read_github_issue', 'read_github_pull_request'])
+const external = new Set(['control_browser', 'open_browser_page', 'read_url', 'search_web', 'search_x', 'search_threads', 'search_instagram', 'search_tiktok_trends', 'watch_youtube', 'read_code_file', 'read_github_issue', 'read_github_pull_request'])
 // A picture is drawn from the Agent's own prompt by the Server's provider: it reads no Server data.
 const publicReads = new Set(['generate_image', 'list_public_project_repositories', 'inspect_public_project_repository', 'list_project_agents'])
 /** Reads of Server data that not every Member or outside party may see. */
 export const privateSourceTools = [...reads].filter(name => !publicReads.has(name))
 /** Tools whose free-form arguments reach third parties, so they can carry data out. */
 export function arbitraryEgress(name: string): boolean {
-  return name === 'read_url' || name === 'search_web' || name === 'search_x' || name === 'search_threads' || name === 'search_instagram' || name === 'search_tiktok_trends' || name === 'watch_youtube' || name.startsWith('mcp_')
+  return name === 'control_browser' || name === 'open_browser_page' || name === 'read_url' || name === 'search_web' || name === 'search_x' || name === 'search_threads' || name === 'search_instagram' || name === 'search_tiktok_trends' || name === 'watch_youtube' || name.startsWith('mcp_')
 }
 /** Server-owned classification. Remote hints/descriptions and tool-name prefixes never grant authority. */
 export function toolEffect(name: string): ToolEffect {
@@ -64,10 +64,14 @@ async function readPrivateSource(env: ZugoidEnv, run: AgentRun): Promise<boolean
   return !row || Boolean(row.private)
 }
 /** Also counts the Owner's private external sources, whose data must stay away from the open internet. */
-export async function privateContext(env: ZugoidEnv, run: AgentRun): Promise<boolean> {
+export async function privateContext(env: ZugoidEnv, run: AgentRun, includeBrowser = true): Promise<boolean> {
   if (await readPrivateSource(env, run)) return true
   const { where, value } = await runLineage(env, run)
-  return Boolean(await env.DB.prepare(`SELECT 1 AS found FROM agent_runs r WHERE ${where} AND r.private_at IS NOT NULL LIMIT 1`).bind(value).first())
+  return Boolean(await env.DB.prepare(`SELECT 1 AS found FROM agent_runs r WHERE ${where} AND (
+    r.private_at IS NOT NULL OR (?=1 AND EXISTS (
+      SELECT 1 FROM agent_run_tools t WHERE t.run_id=r.id AND t.name='control_browser'
+        AND t.status='completed' AND json_extract(t.result_json,'$.frame.id') IS NOT NULL
+    ))) LIMIT 1`).bind(value, includeBrowser ? 1 : 0).first())
 }
 async function connectionProvider(env: ZugoidEnv, name: string): Promise<string | null> {
   if (!name.startsWith('mcp_')) return null
@@ -97,7 +101,8 @@ export async function guardRunTool(env: ZugoidEnv, run: AgentRun, name: string, 
   const unot = provider === UNOT_DRAFT_PROVIDER
   const unotRestricted = unot && ((mandate.toolConnections?.length ?? 0) !== 1 || await readPrivateSource(env, run))
   const reason = toolSecurityReason(name, untrusted, mandate.execution?.mode, role && arbitraryEgress(name)
-    && (unot ? unotRestricted : !custom && await privateContext(env, run)))
+    // A Run can keep using its assigned browser after it observes it. Other private sources still fence browser input.
+    && (unot ? unotRestricted : !custom && await privateContext(env, run, name !== 'control_browser')))
   // Mark before starting any read: concurrent calls, failed reads and process death cannot clear taint.
   if (!reason && (effect === 'read' || effect === 'external')) await markUntrustedContext(env, run)
   if (!reason && (custom || unot)) await env.DB.prepare('UPDATE agent_runs SET private_at=COALESCE(private_at,?) WHERE id=?').bind(new Date().toISOString(), run.id).run()

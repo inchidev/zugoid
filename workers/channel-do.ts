@@ -51,6 +51,8 @@ import { createSerialQueue } from './serial-queue'
 import { authorizedSockets } from './socket-access'
 import { inheritsParentChannel } from '../shared/channel-kinds'
 
+import { browserProfileId } from '../shared/browser'
+
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60_000
 
 type Sock = { userId: string; user: PublicUser; sessionId?: string }
@@ -65,6 +67,7 @@ const createSchema = z.object({
   clientId: z.string().min(1).max(80),
   attachmentIds: z.array(z.string().min(8)).max(8).optional(),
   agentMode: z.enum(['queue', 'steer']).optional(),
+  browserProfileId: browserProfileId.optional(),
   deliver: z.boolean().optional(),
 })
 
@@ -792,6 +795,7 @@ export class ChannelDurableObject extends DurableObject<ZugoidEnv> {
       content,
       mentionIds: mentions,
       mode: body.agentMode,
+      browserProfileId: sock.user.kind === 'human' ? body.browserProfileId : undefined,
     }))
   }
 

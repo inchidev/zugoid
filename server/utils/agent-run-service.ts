@@ -17,6 +17,7 @@ import { requireChannelAccessForMember, requireMemberForUser } from './channel-a
 import { getTask } from './task-service'
 import { withTaskFrames } from './task-data'
 import { fail } from './cf'
+import { requireBrowserProfile } from './browser-session'
 import { admitRunEnvironment, findCodeEnvironment, requireRunEnvironment } from './code-environment-service'
 import { repositoryResourceId, type RunEnvironment } from '../../shared/code-environments'
 import { fanoutAgentTurns } from '../../workers/agent-turns'
@@ -140,6 +141,7 @@ export async function createAgentRun(env: ZugoidEnv, actor: AuthorizationContext
   if (pairDm) fail(400, 'thread_required', 'Send a message to the agent to start a reply thread')
   const sameRequest = (run: AgentRun) => {
     if (JSON.stringify((JSON.parse(run.mandateJson) as RunMandate).scheduledOrigin ?? null) !== JSON.stringify(scheduledOrigin ?? null)) fail(409, 'run_conflict', 'Request key was already used for different work')
+    if ((JSON.parse(run.mandateJson) as RunMandate).browserProfileId !== input.browserProfileId) fail(409, 'run_conflict', 'The Browser profile changed')
     if (input.toolConnectionIds && JSON.stringify([...input.toolConnectionIds].sort()) !== JSON.stringify(((JSON.parse(run.mandateJson) as RunMandate).toolConnections ?? []).map(cap => cap.id).sort())) fail(409, 'call_conflict', 'Run connection selection changed')
     if (run.channelId !== input.channelId || run.prompt !== input.prompt || run.taskId !== (input.taskId ?? null)
       || run.sourceMessageId !== (input.sourceMessageId ?? null)
@@ -149,6 +151,19 @@ export async function createAgentRun(env: ZugoidEnv, actor: AuthorizationContext
     const source = await env.DB.prepare('SELECT m.id FROM messages m JOIN channels c ON c.id=? WHERE m.id=? AND (m.channel_id=c.id OR c.parent_message_id=m.id)')
       .bind(input.channelId, input.sourceMessageId).first()
     if (!source) fail(404, 'not_found', 'Source message not found in this conversation')
+  }
+  if (input.browserProfileId) {
+    if (!input.sourceMessageId || input.taskId || ceiling || scheduledOrigin) fail(403, 'browser_scope', 'Choose a Browser profile in a direct message with this Agent')
+    const direct = await env.DB.prepare(`SELECT 1 FROM channels c JOIN channels dm ON dm.id=c.parent_id
+      JOIN messages m ON m.id=?
+      WHERE c.id=? AND c.type='thread' AND dm.type='dm' AND m.author_id=?
+        AND (c.parent_message_id=m.id OR m.channel_id=c.id)
+        AND (SELECT count(*) FROM channel_members WHERE channel_id=dm.id)=2
+        AND EXISTS (SELECT 1 FROM channel_members WHERE channel_id=dm.id AND user_id=?)
+        AND EXISTS (SELECT 1 FROM channel_members WHERE channel_id=dm.id AND user_id=?)`)
+      .bind(input.sourceMessageId, input.channelId, actor.principal.id, actor.principal.id, input.agentId).first()
+    if (!direct) fail(403, 'browser_scope', 'Choose a Browser profile in a direct message with this Agent')
+    await requireBrowserProfile(env, actor.principal.id, input.browserProfileId)
   }
   if (agent?.delegation && !agentInvocationAllowed(await agentAccessMode(env, input.agentId), agent.delegation, requestedProjectId)) fail(403, 'forbidden', 'Cannot invoke agents')
   let admissionError: string | null = null
@@ -234,6 +249,7 @@ export async function createAgentRun(env: ZugoidEnv, actor: AuthorizationContext
     computer, execution: ceiling ? ceiling.execution : executionPolicy, rootRunId: ceiling?.rootRunId ?? id, parentRunId: ceiling?.parentRunId, rootDeadline: ceiling?.rootDeadline,
     maxSteps: executionPolicy.maxSteps, maxModelCalls: executionPolicy.maxModelCalls,
     maxToolCalls: executionPolicy.maxToolCalls, maxTokens: executionPolicy.maxTokens }
+  if (input.browserProfileId) mandate.browserProfileId = input.browserProfileId
   if (scheduledOrigin) {
     mandate.scheduledOrigin = scheduledOrigin
     const modes = ['role', 'plan', 'review'] as const
@@ -275,7 +291,10 @@ export async function createAgentRun(env: ZugoidEnv, actor: AuthorizationContext
     mandate.environmentVersion = environment.version
   }
   // The model never sees the chat UI, so the Run's instructions carry the Agent's name.
-  const instructions = `You are ${profile.displayName}, an AI agent on this Server. ${profile.instructions}`.trim()
+  const browserInstructions = mandate.browserProfileId
+    ? '\nA Browser profile is available for this Run. When asked to open a website in Browser, use open_browser_page. Pick the destination from the task. Use control_browser to observe the page, scroll, click, enter text, and reload. Use only the latest screenshot and frameId. The person can see and use the same browser beside the chat.'
+    : ''
+  const instructions = `You are ${profile.displayName}, an AI agent on this Server. ${profile.instructions}${browserInstructions}`.trim()
     + (scheduledOrigin ? '\nFor this scheduled run, finish with a concise summary of what happened, within 2000 characters.' : '')
   // Counted after every refusal above, so only a Run that will start uses the Space's month.
   const runSpaceId = await spaceOfResource(env, 'channel', input.channelId)

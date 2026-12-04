@@ -6,6 +6,7 @@ import type { LiveJoinOptions } from '../../composables/useLiveSession'
 import type { RealtimeConnection } from '../../composables/useChannelSocket'
 import { serverConnectionKey } from '../../composables/useServerSocket'
 import { dmTitle, isDmType } from '~~/shared/dm'
+import { browserProfileId, type BrowserProfileId } from '~~/shared/browser'
 import { channelPath } from '~~/shared/paths'
 import { hasPermission, Permission } from '~~/shared/permissions'
 import { isConversationSearchShortcut } from '~~/shared/shortcuts'
@@ -72,6 +73,15 @@ const type = computed(() => channel.value?.type || 'text')
 const isDm = computed(() => isDmType(type.value))
 const others = computed(() => (channel.value?.participants ?? []).filter((p) => p.id !== session.user?.id))
 const directAgentId = computed(() => isDm.value && others.value[0]?.kind === 'agent' ? others.value[0].id : undefined)
+const browserAvailable = computed(() => Boolean(directAgentId.value && others.value.length === 1))
+const browserPanelOpen = ref(false)
+const threadPanelOpen = computed(() => Boolean(ui.rightPanelOpen && ui.rightPanelTab === 'threads' && ui.threadId))
+const threadBesideBrowser = computed(() => browserAvailable.value && browserPanelOpen.value && threadPanelOpen.value && !detailsOverlay.value)
+const selectedBrowserProfile = useSafeLocalStorage<BrowserProfileId | ''>(
+  computed(() => `zugoid:agent-browser-profile:${serverId.value}/${session.user?.id ?? ''}/${channelId.value}`), '',
+)
+const browserProfile = computed(() => browserAvailable.value ? browserProfileId.safeParse(selectedBrowserProfile.value).data : undefined)
+watch(channelId, () => { browserPanelOpen.value = false })
 const headerName = computed(() => {
   if (!isDm.value) return channel.value?.name || ''
   return channel.value?.title || dmTitle(channel.value?.name, channel.value?.participants ?? [], session.user?.id || '')
@@ -367,6 +377,7 @@ defineShortcuts({
   <LivePortalModal v-if="canOpenPortal" v-model:open="portalOpen" :channel-id="channelId" />
   <div class="relative flex-1 min-h-0 h-full flex bg-default">
     <div
+      v-show="!threadBesideBrowser"
       class="relative flex-1 min-w-0 flex flex-col min-h-0"
       @dragenter="onDragEnter"
       @dragover="onDragOver"
@@ -448,6 +459,12 @@ defineShortcuts({
           </UTooltip>
           <UTooltip v-if="!isDm && type === 'text' && channel?.visibility === 'private' && channel.createdBy === session.user?.id && channelsQ.data.value?.channels.some(item => item.id === channelId)" text="Manage channel members">
             <UButton color="neutral" variant="ghost" size="sm" square icon="i-ph-users" aria-label="Manage channel members" @click="privateMembersOpen = true" />
+          </UTooltip>
+          <UTooltip v-if="browserAvailable" text="Browser">
+            <UButton
+              color="neutral" :variant="browserPanelOpen ? 'soft' : 'ghost'" icon="i-ph-globe"
+              aria-label="Browser" :aria-pressed="browserPanelOpen" @click="browserPanelOpen = !browserPanelOpen"
+            />
           </UTooltip>
           <UTooltip :text="ui.rightPanelOpen ? 'Close right panel' : 'Open right panel'">
             <UButton
@@ -531,9 +548,10 @@ defineShortcuts({
           :can-attach="canAttachFiles"
           :agent-busy="agentBusy"
           :agent-id="directAgentId"
+          :browser-profile-id="browserProfile"
           :placeholder="composerPlaceholder"
           :group-mentions="!isDm"
-          primary
+          :primary="!threadBesideBrowser"
         >
           <template #activity><ChatAgentActivity :channel-id="channelId" :members="members" :send="send" :can-approve="canApproveAgent" /></template>
         </ChatComposer>
@@ -556,9 +574,11 @@ defineShortcuts({
     </div>
     <Transition name="right-panel" :css="isMobile">
       <ChatThreadPanel
-        v-if="ui.rightPanelOpen && ui.rightPanelTab === 'threads' && ui.threadId"
+        v-if="threadPanelOpen"
         key="thread"
+        :beside-browser="threadBesideBrowser"
         :agent-id="directAgentId"
+        :browser-profile-id="browserProfile"
         :server-id="serverId"
         :members="members"
         :can-pin="canPin"
@@ -566,7 +586,7 @@ defineShortcuts({
         :can-create-tasks="canCreateTasks"
       />
       <LayoutMemberRail
-        v-else-if="(!detailsOverlay && ui.rightPanelOpen) || (detailsOverlay && ui.mobilePane === 'members')"
+        v-else-if="!browserPanelOpen && ((!detailsOverlay && ui.rightPanelOpen) || (detailsOverlay && ui.mobilePane === 'members'))"
         key="details"
         :overlay="detailsOverlay"
         :server-id="serverId"
@@ -576,6 +596,10 @@ defineShortcuts({
         :can-pin="canPin"
       />
     </Transition>
+    <ChatBrowserPanel
+      v-if="browserAvailable && browserPanelOpen" :key="channelId" v-model="selectedBrowserProfile"
+      :server-id="serverId" :overlay="detailsOverlay" @close="browserPanelOpen = false"
+    />
     <LivePrejoinModal
       v-model:open="prejoinOpen"
       :title="headerName"

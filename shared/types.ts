@@ -1020,7 +1020,7 @@ export type SetupHealth = {
 export type ClientMsg =
   | { t: 'auth'; token: string }
   /** `deliver`: in a Customer Conversation, a reply that leaves through its Source; otherwise a note. */
-  | { t: 'message.create'; content: string; replyToId?: string; clientId: string; attachmentIds?: string[]; agentMode?: 'queue' | 'steer'; deliver?: boolean }
+  | { t: 'message.create'; content: string; replyToId?: string; clientId: string; attachmentIds?: string[]; browserProfileId?: import('./browser').BrowserProfileId; agentMode?: 'queue' | 'steer'; deliver?: boolean }
   | { t: 'message.update'; id: string; content: string }
   | { t: 'message.delete'; id: string }
   | { t: 'typing'; active: boolean }

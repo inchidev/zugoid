@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
-import { useElementSize, useIntervalFn, watchDebounced } from '@vueuse/core'
-import { defaultBrowserProfile, fitBrowserViewport, type BrowserBookmark, type BrowserProfile } from '~~/shared/browser'
+import { defaultBrowserProfile, type BrowserBookmark, type BrowserProfile } from '~~/shared/browser'
 
 definePageMeta({ layout: 'server', middleware: ['auth'] })
 
@@ -18,13 +17,10 @@ const modes = [
   { value: 'local', label: 'Local', icon: 'i-ph-app-window' },
 ] as const
 const mode = ref<(typeof modes)[number]['value']>('cloud')
-const cloudPane = useTemplateRef('cloudPane')
-const { width: paneWidth, height: paneHeight } = useElementSize(cloudPane)
-const viewport = computed(() => fitBrowserViewport(paneWidth.value, paneHeight.value))
+const cloudViewport = useTemplateRef('cloudViewport')
 const viewId = import.meta.client ? crypto.randomUUID() : undefined
 const runningAction = ref<'open' | 'pause' | null>(null)
 const browserError = ref('')
-let viewportUpdate: Promise<unknown> | undefined
 const accountScope = computed(() => `${serverId.value}/${session.user?.id ?? ''}`)
 const profilesKey = computed(() => ['browser-profiles', accountScope.value])
 const storedProfile = useSafeLocalStorage(
@@ -62,10 +58,8 @@ async function control(action: 'open' | 'pause', url?: string) {
   runningAction.value = action
   browserError.value = ''
   try {
-    await viewportUpdate?.catch(() => {})
-    const size = action === 'open' && cloudPane.value
-      ? fitBrowserViewport(cloudPane.value.clientWidth, cloudPane.value.clientHeight)
-      : undefined
+    await cloudViewport.value?.settle()
+    const size = action === 'open' ? cloudViewport.value?.measure() : undefined
     const result = await api<{ state: 'running' | 'paused', viewer?: string }>('/api/browser/session', {
       method: 'POST',
       body: { action, profileId, ...(url ? { url } : {}), ...(size ? { viewport: size } : {}), ...(action === 'open' ? { viewId } : {}) },
@@ -77,23 +71,6 @@ async function control(action: 'open' | 'pause', url?: string) {
     runningAction.value = null
   }
 }
-
-async function syncViewport() {
-  const size = viewport.value
-  if (!size || !viewId || !viewer.value || mode.value !== 'cloud' || document.hidden || viewportUpdate || runningAction.value) return
-  viewportUpdate = api('/api/browser/session', { method: 'POST', body: { action: 'resize', profileId: activeProfile.value.id, viewId, viewport: size } })
-  try {
-    await viewportUpdate
-  } catch {
-    // The viewer stays connected during a temporary failure. The next sync retries.
-  } finally {
-    viewportUpdate = undefined
-    if (viewport.value && (viewport.value.width !== size.width || viewport.value.height !== size.height)) void syncViewport()
-  }
-}
-
-watchDebounced([paneWidth, paneHeight, viewer], syncViewport, { debounce: 300 })
-useIntervalFn(syncViewport, 20_000)
 
 const profileOpen = ref(false)
 const profileName = ref('')
@@ -249,17 +226,16 @@ async function save(remove = false) {
         </footer>
         <LayoutResizeHandle v-model="sidebarWidth" class="hidden md:block" :min="200" :max="360" label="Resize browser sidebar" />
       </aside>
-      <div v-show="mode === 'cloud'" ref="cloudPane" class="flex min-h-0 min-w-0 flex-1 flex-col">
-        <UAlert v-if="browserError" class="m-3" color="error" :description="browserError" />
-        <iframe
-          v-if="viewer" :key="browserSessionKey" :src="viewer" title="Cloud browser" class="min-h-0 w-full flex-1 border-0"
-          sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer"
-        />
+      <BrowserCloudViewport
+        v-show="mode === 'cloud'" ref="cloudViewport"
+        :profile-id="activeProfile.id" :view-id="viewId" :viewer="viewer"
+        :error="browserError" :busy="!!runningAction" :visible="mode === 'cloud'"
+      >
         <LayoutEmptyState
-          v-else-if="!browserError" class="flex-1" icon="i-ph-globe" title="Cloud browser"
+          class="flex-1" icon="i-ph-globe" title="Cloud browser"
           description="Open your browser or a shared bookmark. Your sign-ins stay in your own profile."
         />
-      </div>
+      </BrowserCloudViewport>
       <LayoutEmptyState
         v-if="mode === 'local'" class="flex-1" icon="i-ph-app-window" title="Local browser"
         description="Local browsing will be available in the native Zugoid apps for macOS and Windows."
