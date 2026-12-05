@@ -1,165 +1,142 @@
 import { z } from 'zod'
 import type { BrowserControl } from '../../shared/browser-control'
-import { readServerSetting, writeServerSetting } from '../../shared/server-settings'
 import type { ZugoidEnv } from '../../workers/env'
 import { fail } from './cf'
 
-const frameLifetimeMs = 60_000
-const geometry = z.object({
-  window: z.string().regex(/^\d+$/u),
-  title: z.string().max(1024),
-  left: z.number().int(),
-  top: z.number().int(),
+const capture = z.object({
   width: z.number().int().positive(),
   height: z.number().int().positive(),
-})
-const savedFrame = z.object({
-  runId: z.string(), frameId: z.uuid(), capturedAt: z.number(), geometry,
-})
-const capture = z.object({
-  geometry,
   jpeg: z.string().max(210_000).regex(/^[a-zA-Z0-9+/]+={0,2}$/u),
 })
 const frameResult = z.object({
-  frame: z.object({ id: z.uuid(), width: z.number().int(), height: z.number().int() }),
+  frame: z.object({ id: z.uuid(), width: capture.shape.width, height: capture.shape.height }),
   jpeg: capture.shape.jpeg,
 })
-const staleFrame = { status: 'observe', message: 'The Browser changed or the screenshot expired. Observe it again before acting.' } as const
 const waiting = { status: 'waiting', message: 'Open a website in the selected Browser profile first.' } as const
+const stale = { status: 'observe', message: 'Playwright could not finish that action. Observe the page before trying again.' } as const
 
-export type BrowserControlResult = typeof staleFrame | typeof waiting | z.infer<typeof frameResult>
+// The endpoint belongs to the Chromium instance inside this Lizard sandbox.
+// Playwright owns the browser session and element references.
+export const chromiumEndpoint = `chromium_endpoint() {
+  port=$(head -n 1 /workspace/chromium-profile/DevToolsActivePort 2>/dev/null) || return 1
+  case "$port" in ''|*[!0-9]*) return 1 ;; esac
+  endpoint="http://127.0.0.1:$port"
+  curl -fsS --max-time 2 "$endpoint/json/version" >/dev/null
+}`
 
-// Capture and act in the foreground Chromium window on the sandbox's private X11 display.
-// The program is fixed. Every variable argument is data passed after -c, never source code.
-const controlScript = String.raw`
-import base64
-import io
-import json
-import os
-import re
-import subprocess
-import sys
-import time
-from PIL import ImageGrab
-
-os.environ["DISPLAY"] = ":1"
-operation = json.loads(sys.argv[1])
-expected = json.loads(sys.argv[2])
-
-def output(*args):
-    return subprocess.check_output(args, text=True, timeout=3).strip()
-
-def input_event(*args):
-    subprocess.run(("xdotool",) + args, check=True, timeout=3)
-
-def browser_geometry():
-    window = output("xdotool", "getactivewindow")
-    browsers = output("xdotool", "search", "--onlyvisible", "--class", "ZugoidBrowser").splitlines()
-    if window not in browsers:
-        raise ValueError("Chromium is not in the foreground")
-    info = output("xwininfo", "-id", window)
-    dimensions = []
-    for label in ("Absolute upper-left X", "Absolute upper-left Y", "Width", "Height"):
-        dimensions.append(int(re.search(r"^\s*" + label + r":\s*(-?\d+)", info, re.M)[1]))
-    title = output("xdotool", "getwindowname", window)[:512]
-    return dict(zip(("window", "title", "left", "top", "width", "height"), [window, title] + dimensions))
-
-def snapshot():
-    geometry = browser_geometry()
-    root = ImageGrab.grab(xdisplay=":1")
-    left, top = max(0, geometry["left"]), max(0, geometry["top"])
-    right = min(root.width, geometry["left"] + geometry["width"])
-    bottom = min(root.height, geometry["top"] + geometry["height"])
-    if left >= right or top >= bottom:
-        raise ValueError("Chromium is not visible")
-    geometry.update(left=left, top=top, width=right-left, height=bottom-top)
-    if output("xdotool", "getactivewindow") != geometry["window"]:
-        raise ValueError("The foreground window changed")
-    return geometry, root.crop((left, top, right, bottom))
-
-def perform(geometry, operation):
-    action = operation["action"]
-    if action in ("click", "scroll"):
-        x, y = operation["x"], operation["y"]
-        if not 0 <= x < geometry["width"] or not 0 <= y < geometry["height"]:
-            sys.exit(21)
-        input_event("mousemove", str(geometry["left"] + x), str(geometry["top"] + y))
-    if output("xdotool", "getactivewindow") != geometry["window"]:
-        sys.exit(22)
-    if action == "click":
-        input_event("click", "--clearmodifiers", "1")
-    elif action == "scroll":
-        button = {"up":"4", "down":"5", "left":"6", "right":"7"}[operation["direction"]]
-        input_event("click", "--clearmodifiers", "--repeat", str(operation["steps"]), button)
-    elif action == "type":
-        clipboard = subprocess.Popen(("xclip", "-selection", "clipboard", "-in", "-quiet"),
-                                     stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL)
-        try:
-            clipboard.stdin.write(operation["text"].encode())
-            clipboard.stdin.close()
-            time.sleep(0.15)
-            if output("xdotool", "getactivewindow") != geometry["window"]:
-                sys.exit(22)
-            if operation.get("replace"):
-                input_event("key", "--clearmodifiers", "Control_L+a")
-            input_event("key", "--clearmodifiers", "Control_L+v")
-            time.sleep(0.30)
-        finally:
-            if clipboard.poll() is None:
-                clipboard.terminate()
-            clipboard.wait(timeout=3)
-    elif action == "reload":
-        input_event("key", "--clearmodifiers", "Control_L+r")
-    time.sleep(0.30)
-
-try:
-    geometry, picture = snapshot()
-    if operation["action"] != "observe":
-        if geometry != expected:
-            sys.exit(22)
-        perform(geometry, operation)
-        geometry, picture = snapshot()
-except (subprocess.SubprocessError, ValueError):
-    sys.exit(22)
-
-for quality in (68, 45, 25):
-    encoded = io.BytesIO()
-    picture.convert("RGB").save(encoded, "JPEG", quality=quality, optimize=True)
-    if encoded.tell() <= 155000:
-        break
-else:
-    sys.exit(23)
-
-print(json.dumps({"geometry": geometry, "jpeg": base64.b64encode(encoded.getvalue()).decode()}))
+const playwright = `set -eu
+${chromiumEndpoint}
+chromium_endpoint || exit 20
+session="zugoid-$1"
+shift
+umask 077
+mkdir -p /tmp/zugoid-playwright
+cd /tmp/zugoid-playwright
+trap 'rm -f .playwright-cli/page-*.yml scene.jpg' EXIT
+pw() { playwright-cli -s="$session" "$@"; }
+if ! playwright-cli list --json | node -e '
+  const input = JSON.parse(require("node:fs").readFileSync(0, "utf8"))
+  process.exit(input.browsers.some(browser => browser.name === process.argv[1] && browser.status === "open" && browser.attached) ? 0 : 1)
+' "$session"; then
+  pw attach --cdp="$endpoint" --idle-timeout=180000 --json >/dev/null
+fi
+case "$1" in
+  tab-new) pw tab-new -- "$2" >/dev/null; printf '{"opened":true}'; exit ;;
+esac
+protocol=$(pw --raw eval 'window.location.protocol') || exit 21
+case "$protocol" in '"http:"'|'"https:"'|http:|https:) ;; *) exit 22 ;; esac
+case "$1" in
+  snapshot) ;;
+  click|fill|mousewheel|reload) pw "$@" >/dev/null || exit 21 ;;
+  screenshot)
+    pw screenshot --type=jpeg --filename=scene.jpg >/dev/null || exit 21
+    python3 -c 'import base64, io, json; from PIL import Image; image=Image.open("scene.jpg"); image.thumbnail((1440,1440)); buffer=io.BytesIO(); image.save(buffer,"JPEG",quality=45); print(json.dumps(dict(width=image.width,height=image.height,jpeg=base64.b64encode(buffer.getvalue()).decode())))'
+    exit ;;
+esac
+pw snapshot --depth=16 --json
 `
 
-export async function controlBrowserWindow(
-  env: Pick<ZugoidEnv, 'DB'>,
-  key: string,
-  runId: string,
-  operation: BrowserControl,
-  exec: (cmd: string[]) => Promise<unknown>,
-): Promise<BrowserControlResult> {
-  let expected: z.output<typeof geometry> | null = null
-  if (operation.action !== 'observe') {
-    const raw = await readServerSetting(env.DB, key)
-    const frame = savedFrame.safeParse(raw ? JSON.parse(raw) : null).data
-    if (!frame || frame.runId !== runId || frame.frameId !== operation.frameId || frame.capturedAt + frameLifetimeMs < Date.now()) return staleFrame
-    expected = frame.geometry
-    // A failed or interrupted input may already have reached the page.
-    await env.DB.prepare('DELETE FROM server_settings WHERE key=?').bind(key).run()
+type SnapshotNode = {
+  role?: string
+  ref?: string
+  name?: string
+  text?: string
+  disabled?: boolean
+  checked?: boolean | 'mixed'
+  children?: SnapshotNode[]
+}
+const actionable = new Set(['button', 'link', 'textbox', 'searchbox', 'combobox', 'spinbutton', 'checkbox', 'radio',
+  'switch', 'tab', 'option', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'treeitem', 'slider'])
+
+function pageSnapshot(result: unknown) {
+  const { snapshot } = z.object({ snapshot: z.array(z.looseObject({})) }).parse(result)
+  const headings: string[] = []
+  const text: string[] = []
+  const elements: Omit<SnapshotNode, 'text' | 'children'>[] = []
+  function visit(nodes: SnapshotNode[]) {
+    for (const node of nodes) {
+      const name = typeof node.name === 'string' ? node.name.slice(0, 200) : undefined
+      if (node.role === 'heading' && name && headings.length < 30) headings.push(name)
+      if (node.role === 'paragraph' && typeof node.text === 'string' && text.length < 20) text.push(node.text.slice(0, 300))
+      if (node.role && actionable.has(node.role) && node.ref && /^e\d{1,12}$/u.test(node.ref) && elements.length < 120) {
+        elements.push({ role: node.role, ref: node.ref, name,
+          ...(node.disabled ? { disabled: true } : {}),
+          ...(node.checked !== undefined ? { checked: node.checked } : {}) })
+      }
+      if (Array.isArray(node.children)) visit(node.children)
+    }
   }
-  if (operation.action === 'type' && operation.text.includes('\0')) fail(400, 'browser_text', 'Text cannot contain null characters')
-  const result = z.object({ exitCode: z.number(), stdout: z.string().optional() }).parse(await exec([
-    'python3', '-c', controlScript, JSON.stringify(operation), JSON.stringify(expected),
-  ]))
-  if (result.exitCode === 21 || result.exitCode === 22) return staleFrame
-  if (result.exitCode !== 0 || !result.stdout || result.stdout.length > 215_000) fail(502, 'browser_control', 'Could not capture Chromium')
-  const image = capture.parse(JSON.parse(result.stdout))
-  const frameId = crypto.randomUUID()
-  await writeServerSetting(env.DB, key, JSON.stringify({ runId, frameId, capturedAt: Date.now(), geometry: image.geometry }))
-  return { frame: { id: frameId, width: image.geometry.width, height: image.geometry.height }, jpeg: image.jpeg }
+  visit(snapshot)
+  return { page: { headings, text, elements } }
+}
+
+export type BrowserControlResult = typeof waiting | typeof stale | ReturnType<typeof pageSnapshot> | z.infer<typeof frameResult>
+
+function browserCommand(operation: BrowserControl) {
+  switch (operation.action) {
+    case 'observe': return ['snapshot']
+    case 'click': return ['click', operation.element!]
+    case 'fill': return ['fill', '--', operation.element!, operation.text!]
+    case 'scroll': {
+      const delta = (operation.steps ?? 3) * 100
+      const x = operation.direction === 'right' ? delta : operation.direction === 'left' ? -delta : 0
+      const y = operation.direction === 'down' ? delta : operation.direction === 'up' ? -delta : 0
+      return ['mousewheel', '--', String(x), String(y)]
+    }
+    default: return [operation.action]
+  }
+}
+
+type Exec = (cmd: string[]) => Promise<unknown>
+async function runPlaywright(runId: string, args: string[], exec: Exec, startChromium: () => Promise<void>) {
+  const command = ['npm', 'exec', '--yes', '--package=@playwright/cli@0.1.25', '--',
+    'sh', '-ec', playwright, 'zugoid-playwright', runId, ...args]
+  const schema = z.object({ exitCode: z.number(), stdout: z.string().optional() })
+  let result = schema.parse(await exec(command))
+  if (result.exitCode === 20) {
+    // Profiles still running from the previous release gain CDP on their next browser action.
+    await startChromium()
+    result = schema.parse(await exec(command))
+  }
+  return result
+}
+
+export async function controlBrowserPage(runId: string, operation: BrowserControl, exec: Exec, startChromium: () => Promise<void>): Promise<BrowserControlResult> {
+  const result = await runPlaywright(runId, browserCommand(operation), exec, startChromium)
+  if (result.exitCode === 22) return waiting
+  if (result.exitCode === 21) return stale
+  if (result.exitCode !== 0 || !result.stdout) fail(502, 'browser_control', 'Playwright could not read the selected Browser profile')
+  const decoded: unknown = JSON.parse(result.stdout)
+  if (operation.action !== 'screenshot') return pageSnapshot(decoded)
+  const { width, height, jpeg } = capture.parse(decoded)
+  return { frame: { id: crypto.randomUUID(), width, height }, jpeg }
+}
+
+export async function openPlaywrightPage(runId: string, url: string, exec: Exec, startChromium: () => Promise<void>) {
+  const result = await runPlaywright(runId, ['tab-new', url], exec, startChromium)
+  if (result.exitCode !== 0 || !z.object({ opened: z.literal(true) }).safeParse(JSON.parse(result.stdout ?? 'null')).success) {
+    fail(502, 'browser_open', 'Playwright could not open the website')
+  }
 }
 
 export const browserControlWaiting = waiting

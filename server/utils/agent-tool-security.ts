@@ -70,7 +70,7 @@ export async function privateContext(env: ZugoidEnv, run: AgentRun, includeBrows
   return Boolean(await env.DB.prepare(`SELECT 1 AS found FROM agent_runs r WHERE ${where} AND (
     r.private_at IS NOT NULL OR (?=1 AND EXISTS (
       SELECT 1 FROM agent_run_tools t WHERE t.run_id=r.id AND t.name='control_browser'
-        AND t.status='completed' AND json_extract(t.result_json,'$.frame.id') IS NOT NULL
+        AND t.status='completed' AND (json_extract(t.result_json,'$.frame.id') IS NOT NULL OR json_type(t.result_json,'$.page')='object')
     ))) LIMIT 1`).bind(value, includeBrowser ? 1 : 0).first())
 }
 async function connectionProvider(env: ZugoidEnv, name: string): Promise<string | null> {
