@@ -66,10 +66,7 @@ if [ "$1" = tab-new ]; then
 fi
 export NO_UPDATE_NOTIFIER=1
 pw() { playwright-cli -s="$session" "$@"; }
-if ! playwright-cli list --json | node -e '
-  const input = JSON.parse(require("node:fs").readFileSync(0, "utf8"))
-  process.exit(input.browsers.some(browser => browser.name === process.argv[1] && browser.status === "open" && browser.attached) ? 0 : 1)
-' "$session"; then
+if ! timeout 5 playwright-cli -s="$session" --raw eval 'true' >/dev/null 2>&1; then
   pw attach --cdp="$endpoint" --idle-timeout=180000 --json >/dev/null
 fi
 # An attached CLI session can start on the first tab even while Chromium shows another.
