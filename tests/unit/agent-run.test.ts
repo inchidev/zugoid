@@ -654,6 +654,7 @@ it('opens and controls the selected Account profile from its private Agent Run',
   const jpeg = '/9j/2Q=='
   let sentImage: unknown
   const actions: string[] = []
+  const openedUrls: string[] = []
   db.exec(`UPDATE roles SET permissions_bitmask=permissions_bitmask | ${Permission.browseWeb} WHERE id='agent-role';
     INSERT INTO channels(id,name,type,visibility) VALUES('browser-dm','dm','dm','private');
     INSERT INTO channel_members(channel_id,user_id,joined_at) VALUES
@@ -700,7 +701,10 @@ it('opens and controls the selected Account profile from its private Agent Run',
       const { cmd } = JSON.parse(String(init?.body)) as { cmd: string[] }
       if (cmd[0] !== 'npm') return Response.json({ exitCode: 0 })
       actions.push(cmd[10]!)
-      if (cmd[10] === 'tab-new') return Response.json({ exitCode: 0, stdout: '{"opened":true}' })
+      if (cmd[10] === 'tab-new') {
+        openedUrls.push(cmd[11]!)
+        return Response.json({ exitCode: 0, stdout: '{"opened":true}' })
+      }
       if (cmd[10] === 'screenshot') return Response.json({ exitCode: 0, stdout: JSON.stringify({ width: screen.width, height: screen.height, jpeg }) })
       return Response.json({ exitCode: 0, stdout: JSON.stringify({ snapshot: [{ role: 'heading', name: 'Sign in' },
         { ref: 'e23', role: 'textbox', name: 'Username or email', text: 'must not appear in the tool result' }] }) })
@@ -716,7 +720,7 @@ it('opens and controls the selected Account profile from its private Agent Run',
     await expect(call('browser-private-address', { url: 'http://localhost/' })).rejects.toThrow('not a public website')
     expect(network).not.toHaveBeenCalled()
     await expect(call('browser-open-cgburn', { url: destination })).resolves.toEqual({ opened: true, url: destination })
-    expect(network.mock.calls.some(([target, request]) => new URL(target).pathname.endsWith('/exec') && String(request?.body).includes(destination))).toBe(true)
+    expect(openedUrls).toEqual([destination])
     await expect(browserSession(env, serverId, 'owner-user', { action: 'view', profileId: namedProfile })).resolves.toEqual({ state: 'running', viewer: viewingUrl + '?vnc=true' })
     await expect(browserSession(env, serverId, 'another-user', { action: 'view', profileId: namedProfile })).rejects.toMatchObject({ statusCode: 404 })
     const capability = await runCapability(env, run.id)
