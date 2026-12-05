@@ -23,7 +23,9 @@ export function usesRetiredProductTerms(path, text) {
     productText = productText.replace(/\b(?:factory_workspaces|ZUGOID_WORKSPACE_(?:IMAGE|DISK_BYTES)|Dockerfile\.workspace|[Ww]orkspaces?(?:Actions|RuntimeMs|Publications)?|workspace_id)\b/g, 'CodingCheckout')
   }
   // Lizard mounts the Chromium volume at this exact path.
-  if (path === 'server/utils/browser-session.ts') productText = productText.replaceAll('/workspace/chromium-profile', 'LizardProfileDirectory')
+  if (path === 'server/utils/browser-session.ts' || path === 'server/utils/browser-control.ts') {
+    productText = productText.replaceAll('/workspace/chromium-profile', 'LizardProfileDirectory')
+  }
   if (productDescriptionSources.has(path)) productText = productText.replace(/\bworkspaces?\b/gi, 'SharedWork')
   return /workspace|installation|apps\/instance/i.test(productText) || /\bInstance\b/.test(productText)
 }

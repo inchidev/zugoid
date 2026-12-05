@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { browserProfileId, browserUrl, browserViewport, cloudBrowserRegion, cloudBrowserSurface, cloudBrowserViewerDomain, defaultBrowserProfile, type BrowserSession } from '../../shared/browser'
 import type { BrowserControl } from '../../shared/browser-control'
-import { browserControlWaiting, controlBrowserWindow, type BrowserControlResult } from './browser-control'
+import { browserControlWaiting, chromiumEndpoint, controlBrowserPage, openPlaywrightPage, type BrowserControlResult } from './browser-control'
 import { readServerSetting, sha256Hex, writeServerSetting } from '../../shared/server-settings'
 import type { ZugoidEnv } from '../../workers/env'
 import { browserProfilePrefix } from './browser-account'
@@ -20,21 +20,35 @@ const resizeLease = z.object({ viewId: z.uuid(), seenAt: z.number(), viewport: b
 const leaseMs = 60_000
 const sandboxId = z.string().regex(/^[a-z\d_-]+$/iu)
 const sandboxState = z.object({ status: z.string() })
-const browserSetup = [
-  'export DISPLAY=:1',
-  'pkill -x tint2 || true',
-  'window=$(xdotool search --onlyvisible --class ZugoidBrowser | tail -1)',
-  'if [ -z "$window" ] || [ -n "$1" ]; then',
-  '  nohup chromium --no-sandbox --no-first-run --password-store=basic --class=ZugoidBrowser --user-data-dir=/workspace/chromium-profile --start-maximized "${1:-about:blank}" </dev/null >/tmp/zugoid-browser.log 2>&1 &',
-  '  for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do',
-  '    window=$(xdotool search --onlyvisible --class ZugoidBrowser | tail -1)',
-  '    [ -z "$window" ] || break',
-  '    sleep 0.2',
-  '  done',
-  'fi',
-  'test -n "$window"',
-  'xdotool windowactivate --sync "$window"',
-].join('\n')
+const browserSetup = `export DISPLAY=:1
+pkill -x tint2 || true
+${chromiumEndpoint}
+if ! chromium_endpoint; then
+  # Close a Chromium from an older Zugoid release cleanly so it restores its tabs.
+  for window in $(xdotool search --onlyvisible --class ZugoidBrowser); do
+    wmctrl -ic "$(printf '0x%x' "$window")" || true
+  done
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    xdotool search --onlyvisible --class ZugoidBrowser >/dev/null || break
+    sleep 0.25
+  done
+  rm -f /workspace/chromium-profile/DevToolsActivePort
+  nohup chromium --no-sandbox --no-first-run --password-store=basic --class=ZugoidBrowser \\
+    --user-data-dir=/workspace/chromium-profile --start-maximized --restore-last-session \\
+    --remote-debugging-address=127.0.0.1 --remote-debugging-port=0 "\${1:-about:blank}" \\
+    </dev/null >/tmp/zugoid-browser.log 2>&1 &
+  for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
+    chromium_endpoint && break
+    sleep 0.25
+  done
+  chromium_endpoint
+elif [ -n "$1" ]; then
+  nohup chromium --no-sandbox --class=ZugoidBrowser --user-data-dir=/workspace/chromium-profile "$1" \\
+    </dev/null >/tmp/zugoid-browser-open.log 2>&1 &
+fi
+window=$(xdotool search --sync --onlyvisible --class ZugoidBrowser | tail -1)
+xdotool windowactivate --sync "$window"
+`
 
 // Lizard starts a fixed Xvfb screen. Change the browser window and the VNC
 // framebuffer together, without stopping either Chromium or its display server.
@@ -65,7 +79,7 @@ export async function requireBrowserProfile(env: Pick<ZugoidEnv, 'DB'>, userId: 
   }
 }
 
-type SessionAction = z.output<typeof browserSessionInput>
+type SessionAction = z.output<typeof browserSessionInput> | { action: 'open'; profileId: string; url: string; runId: string; viewport?: never; viewId?: never }
 type ControlAction = { action: 'control'; profileId: string; runId: string; operation: BrowserControl }
 
 export function browserSession(env: ZugoidEnv, serverId: string, userId: string, body: SessionAction, signal?: AbortSignal): Promise<BrowserSession>
@@ -103,6 +117,13 @@ export async function browserSession(
   if (body.action === 'view' && !await readServerSetting(env.DB, readyKey)) return { state: 'waiting' }
   const now = new Date()
 
+  async function startBrowser(path: string, url?: string) {
+    const setup = z.object({ exitCode: z.number() }).parse(await lizard('POST', path + '/exec', {
+      cmd: ['sh', '-ec', browserSetup, 'zugoid-browser', url ?? ''], timeoutMs: 15_000,
+    }))
+    if (setup.exitCode !== 0) fail(502, 'lizard_chromium', 'Chromium did not open')
+  }
+
   async function applyViewport(path: string, viewport: z.infer<typeof browserViewport>) {
     const result = z.object({ exitCode: z.number() }).parse(await lizard('POST', path + '/exec', {
       cmd: ['sh', '-ec', resizeBrowser, 'zugoid-browser', String(viewport.width), String(viewport.height)],
@@ -138,8 +159,8 @@ export async function browserSession(
     if (body.action === 'control') {
       if (!id || sandbox?.status !== 'running' || await readServerSetting(env.DB, readyKey) !== id) return browserControlWaiting
       const path = '/sandboxes/' + encodeURIComponent(id)
-      return await controlBrowserWindow(env, frameKey, body.runId, body.operation,
-        cmd => lizard('POST', path + '/exec', { cmd, timeoutMs: 12_000 }))
+      return await controlBrowserPage(body.runId, body.operation,
+        cmd => lizard('POST', path + '/exec', { cmd, timeoutMs: 30_000 }), () => startBrowser(path))
     }
     if (body.action === 'pause') {
       if (id && sandbox?.status === 'running') await lizard('POST', '/sandboxes/' + encodeURIComponent(id) + '/pause', {})
@@ -173,10 +194,11 @@ export async function browserSession(
     }
     if (body.action === 'open') {
       await env.DB.prepare('DELETE FROM server_settings WHERE key = ?').bind(frameKey).run()
-      const setup = z.object({ exitCode: z.number() }).parse(await lizard('POST', path + '/exec', {
-        cmd: ['sh', '-ec', browserSetup, 'zugoid-browser', body.url ?? ''], timeoutMs: 15_000,
-      }))
-      if (setup.exitCode !== 0) fail(502, 'lizard_chromium', 'Chromium did not open')
+      if ('runId' in body) {
+        await startBrowser(path)
+        await openPlaywrightPage(body.runId, body.url,
+          cmd => lizard('POST', path + '/exec', { cmd, timeoutMs: 30_000 }), () => startBrowser(path))
+      } else await startBrowser(path, body.url)
     }
     const leaseAvailable = !lease || lease.viewId === body.viewId || lease.seenAt + leaseMs < now.getTime()
     if ((body.action === 'open' || body.viewId) && (sandbox?.status !== 'running' || leaseAvailable)) {

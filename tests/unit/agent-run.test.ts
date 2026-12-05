@@ -654,6 +654,7 @@ it('opens and controls the selected Account profile from its private Agent Run',
   const jpeg = '/9j/2Q=='
   let sentImage: unknown
   const actions: string[] = []
+  const openedUrls: string[] = []
   db.exec(`UPDATE roles SET permissions_bitmask=permissions_bitmask | ${Permission.browseWeb} WHERE id='agent-role';
     INSERT INTO channels(id,name,type,visibility) VALUES('browser-dm','dm','dm','private');
     INSERT INTO channel_members(channel_id,user_id,joined_at) VALUES
@@ -698,9 +699,15 @@ it('opens and controls the selected Account profile from its private Agent Run',
     if (pathname.endsWith('/desktop')) return Response.json({ url: viewingUrl })
     if (pathname.endsWith('/exec')) {
       const { cmd } = JSON.parse(String(init?.body)) as { cmd: string[] }
-      if (cmd[0] !== 'python3') return Response.json({ exitCode: 0 })
-      actions.push(JSON.parse(cmd[3]!).action)
-      return Response.json({ exitCode: 0, stdout: JSON.stringify({ geometry: screen, jpeg }) })
+      if (cmd[0] !== 'npm') return Response.json({ exitCode: 0 })
+      actions.push(cmd[10]!)
+      if (cmd[10] === 'tab-new') {
+        openedUrls.push(cmd[11]!)
+        return Response.json({ exitCode: 0, stdout: '{"opened":true}' })
+      }
+      if (cmd[10] === 'screenshot') return Response.json({ exitCode: 0, stdout: JSON.stringify({ width: screen.width, height: screen.height, jpeg }) })
+      return Response.json({ exitCode: 0, stdout: JSON.stringify({ snapshot: [{ role: 'heading', name: 'Sign in' },
+        { ref: 'e23', role: 'textbox', name: 'Username or email', text: 'must not appear in the tool result' }] }) })
     }
     if (pathname.endsWith('/sandbox-test') && init?.method === 'GET') return Response.json({ status: 'running' })
     throw new Error('Unexpected sandbox operation')
@@ -713,7 +720,7 @@ it('opens and controls the selected Account profile from its private Agent Run',
     await expect(call('browser-private-address', { url: 'http://localhost/' })).rejects.toThrow('not a public website')
     expect(network).not.toHaveBeenCalled()
     await expect(call('browser-open-cgburn', { url: destination })).resolves.toEqual({ opened: true, url: destination })
-    expect(network.mock.calls.filter(([target]) => new URL(target).pathname.endsWith('/exec'))[0]?.[1]?.body).toContain(destination)
+    expect(openedUrls).toEqual([destination])
     await expect(browserSession(env, serverId, 'owner-user', { action: 'view', profileId: namedProfile })).resolves.toEqual({ state: 'running', viewer: viewingUrl + '?vnc=true' })
     await expect(browserSession(env, serverId, 'another-user', { action: 'view', profileId: namedProfile })).rejects.toMatchObject({ statusCode: 404 })
     const capability = await runCapability(env, run.id)
@@ -723,27 +730,25 @@ it('opens and controls the selected Account profile from its private Agent Run',
     const control = (callId: string, arguments_: unknown) => gateway('tools', { callId, name: 'control_browser', arguments: arguments_ })
     const observed = await control('observe-browser', { action: 'observe' })
     expect(observed.status).toBe(200)
-    const receipt = await observed.json()
+    expect(await observed.json()).toEqual({ page: { headings: ['Sign in'], text: [], elements: [{ ref: 'e23', role: 'textbox', name: 'Username or email' }] } })
+    await expect(call('browser-open-after-private-page', { url: destination })).rejects.toMatchObject({ statusCode: 403 })
+    const screenshot = await control('screenshot-browser', { action: 'screenshot' })
+    const receipt = await screenshot.json()
     expect(receipt).toEqual({ frame: { id: expect.any(String), width: 640, height: 480 } })
     const model = await gateway('v1/chat/completions', {
       messages: [
         { role: 'user', content: 'Look at the browser' },
-        { role: 'assistant', tool_calls: [{ id: 'observe-browser', function: { name: 'control_browser', arguments: '{"action":"observe"}' } }] },
-        { role: 'tool', tool_call_id: 'observe-browser', content: JSON.stringify(receipt) },
+        { role: 'assistant', tool_calls: [{ id: 'screenshot-browser', function: { name: 'control_browser', arguments: '{"action":"screenshot"}' } }] },
+        { role: 'tool', tool_call_id: 'screenshot-browser', content: JSON.stringify(receipt) },
       ],
     })
     expect(model.status).toBe(200)
     expect(sentImage).toBe('data:image/jpeg;base64,' + jpeg)
-    await expect(call('browser-open-after-private-frame', { url: destination })).rejects.toMatchObject({ statusCode: 403 })
-    const next = await control('click-browser', { action: 'click', frameId: receipt.frame.id, x: 20, y: 30 })
-    expect(next.status).toBe(200)
-    const clicked = await next.json()
-    expect(clicked.frame.id).not.toBe(receipt.frame.id)
-    expect(await (await control('stale-browser', { action: 'reload', frameId: receipt.frame.id })).json()).toMatchObject({ status: 'observe' })
-    const typed = await (await control('type-browser', { action: 'type', frameId: clicked.frame.id, text: 'Fixture' })).json()
-    const scrolled = await (await control('scroll-browser', { action: 'scroll', frameId: typed.frame.id, x: 20, y: 30, direction: 'down', steps: 3 })).json()
-    expect(await (await control('reload-browser', { action: 'reload', frameId: scrolled.frame.id })).json()).toHaveProperty('frame')
-    expect(actions).toEqual(['observe', 'click', 'type', 'scroll', 'reload'])
+    expect(await (await control('click-browser', { action: 'click', element: 'e23' })).json()).toHaveProperty('page')
+    expect(await (await control('fill-browser', { action: 'fill', element: 'e23', text: 'Fixture' })).json()).toHaveProperty('page')
+    expect(await (await control('scroll-browser', { action: 'scroll', direction: 'down', steps: 3 })).json()).toHaveProperty('page')
+    expect(await (await control('reload-browser', { action: 'reload' })).json()).toHaveProperty('page')
+    expect(actions).toEqual(['tab-new', 'snapshot', 'screenshot', 'click', 'fill', 'mousewheel', 'reload'])
     const unshared = await createAgentRun(env, actor, { ...input(), idempotencyKey: 'unshared-browser' })
     expect(agentTools(env, await runAuthorization(env, unshared), () => {}, unshared).descriptors.some(tool => ['open_browser_page', 'control_browser'].includes(tool.name))).toBe(false)
   } finally { vi.unstubAllGlobals() }
