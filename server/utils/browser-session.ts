@@ -38,17 +38,18 @@ if ! chromium_endpoint; then
     --user-data-dir=/workspace/chromium-profile --start-maximized --restore-last-session \\
     --remote-debugging-address=127.0.0.1 --remote-debugging-port=0 "\${1:-about:blank}" \\
     </dev/null >/tmp/zugoid-browser.log 2>&1 &
-  for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
-    chromium_endpoint && break
+  deadline=$(($(date +%s) + 12))
+  until chromium_endpoint; do
+    test "$(date +%s)" -lt "$deadline" || exit 1
     sleep 0.25
   done
-  chromium_endpoint
 elif [ -n "$1" ]; then
   nohup chromium --no-sandbox --class=ZugoidBrowser --user-data-dir=/workspace/chromium-profile "$1" \\
     </dev/null >/tmp/zugoid-browser-open.log 2>&1 &
 fi
-window=$(xdotool search --sync --onlyvisible --class ZugoidBrowser | tail -1)
-xdotool windowactivate --sync "$window"
+window=$(timeout 5 xdotool search --sync --onlyvisible --class ZugoidBrowser | tail -1)
+test -n "$window"
+xdotool windowactivate "$window"
 `
 
 // Lizard starts a fixed Xvfb screen. Change the browser window and the VNC
@@ -137,7 +138,7 @@ export async function browserSession(
 
   async function startBrowser(path: string, url?: string) {
     const setup = z.object({ exitCode: z.number() }).parse(await lizard('POST', path + '/exec', {
-      cmd: ['sh', '-ec', browserSetup, 'zugoid-browser', url ?? ''], timeoutMs: 15_000,
+      cmd: ['sh', '-ec', browserSetup, 'zugoid-browser', url ?? ''], timeoutMs: 22_000,
     }))
     if (setup.exitCode !== 0) fail(502, 'lizard_chromium', 'Chromium did not open')
   }
