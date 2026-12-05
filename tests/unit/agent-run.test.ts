@@ -655,6 +655,9 @@ it('opens and controls the selected Account profile from its private Agent Run',
   let sentImage: unknown
   const actions: string[] = []
   const openedUrls: string[] = []
+  let sandboxStatus = 'pausing'
+  let confirmedRunning = false
+  let holdViewerStatus: (() => Promise<void>) | undefined
   db.exec(`UPDATE roles SET permissions_bitmask=permissions_bitmask | ${Permission.browseWeb} WHERE id='agent-role';
     INSERT INTO channels(id,name,type,visibility) VALUES('browser-dm','dm','dm','private');
     INSERT INTO channel_members(channel_id,user_id,joined_at) VALUES
@@ -696,6 +699,24 @@ it('opens and controls the selected Account profile from its private Agent Run',
       return new Response(frame({ content: 'The browser is visible' }, null) + frame({}, 'stop') + 'data: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
     }
     if (hostname !== 'lizard.build') throw new Error('Unexpected network request')
+    if (pathname.endsWith('/resume')) {
+      expect(sandboxStatus).toBe('paused')
+      sandboxStatus = 'resuming'
+      return Response.json({ status: sandboxStatus })
+    }
+    if (pathname.endsWith('/sandbox-test') && init?.method === 'GET') {
+      if (holdViewerStatus) {
+        const hold = holdViewerStatus
+        holdViewerStatus = undefined
+        await hold()
+      }
+      const status = sandboxStatus
+      if (status === 'pausing') sandboxStatus = 'paused'
+      if (status === 'resuming') sandboxStatus = 'running'
+      confirmedRunning = status === 'running'
+      return Response.json({ status })
+    }
+    expect(confirmedRunning).toBe(true)
     if (pathname.endsWith('/desktop')) return Response.json({ url: viewingUrl })
     if (pathname.endsWith('/exec')) {
       const { cmd } = JSON.parse(String(init?.body)) as { cmd: string[] }
@@ -709,7 +730,6 @@ it('opens and controls the selected Account profile from its private Agent Run',
       return Response.json({ exitCode: 0, stdout: JSON.stringify({ snapshot: [{ role: 'heading', name: 'Sign in' },
         { ref: 'e23', role: 'textbox', name: 'Username or email', text: 'must not appear in the tool result' }] }) })
     }
-    if (pathname.endsWith('/sandbox-test') && init?.method === 'GET') return Response.json({ status: 'running' })
     throw new Error('Unexpected sandbox operation')
   })
   vi.stubGlobal('fetch', network)
@@ -747,7 +767,20 @@ it('opens and controls the selected Account profile from its private Agent Run',
     expect(await (await control('click-browser', { action: 'click', element: 'e23' })).json()).toHaveProperty('page')
     expect(await (await control('fill-browser', { action: 'fill', element: 'e23', text: 'Fixture' })).json()).toHaveProperty('page')
     expect(await (await control('scroll-browser', { action: 'scroll', direction: 'down', steps: 3 })).json()).toHaveProperty('page')
-    expect(await (await control('reload-browser', { action: 'reload' })).json()).toHaveProperty('page')
+    const viewerRequestedStatus = Promise.withResolvers<undefined>()
+    const releaseViewerStatus = Promise.withResolvers<undefined>()
+    holdViewerStatus = async () => {
+      viewerRequestedStatus.resolve(undefined)
+      await releaseViewerStatus.promise
+    }
+    const viewer = browserSession(env, serverId, 'owner-user', { action: 'view', profileId: namedProfile })
+    await viewerRequestedStatus.promise
+    const reload = control('reload-browser', { action: 'reload' })
+    try {
+      expect(await Promise.race([reload, new Promise(resolve => setTimeout(resolve, 100, 'queued'))])).toBe('queued')
+    } finally { releaseViewerStatus.resolve(undefined) }
+    await viewer
+    expect(await (await reload).json()).toHaveProperty('page')
     expect(actions).toEqual(['tab-new', 'snapshot', 'screenshot', 'click', 'fill', 'mousewheel', 'reload'])
     const unshared = await createAgentRun(env, actor, { ...input(), idempotencyKey: 'unshared-browser' })
     expect(agentTools(env, await runAuthorization(env, unshared), () => {}, unshared).descriptors.some(tool => ['open_browser_page', 'control_browser'].includes(tool.name))).toBe(false)

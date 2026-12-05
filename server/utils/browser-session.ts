@@ -20,6 +20,7 @@ const resizeLease = z.object({ viewId: z.uuid(), seenAt: z.number(), viewport: b
 const leaseMs = 60_000
 const sandboxId = z.string().regex(/^[a-z\d_-]+$/iu)
 const sandboxState = z.object({ status: z.string() })
+const unavailableSandboxStates = ['stopped', 'deleted', 'expired', 'failed']
 const browserSetup = `export DISPLAY=:1
 pkill -x tint2 || true
 ${chromiumEndpoint}
@@ -92,13 +93,14 @@ export async function browserSession(
   const project = env.FACTORY_LIZARD_PROJECT, apiKey = env.FACTORY_LIZARD_KEY
   if (!project || !apiKey) fail(409, 'lizard_missing', 'Ask the Server Owner to connect Lizard in Server settings → Integrations')
 
-  async function lizard(method: 'GET' | 'POST', path: string, body?: object) {
+  async function lizard(method: 'GET' | 'POST', path: string, body?: object, timeoutMs = 35_000) {
+    const timeout = AbortSignal.timeout(timeoutMs)
     const response = await fetch('https://lizard.build/api' + path, {
       method,
       redirect: 'manual',
       headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined,
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(35_000)]) : AbortSignal.timeout(35_000),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     })
     if (response.status === 404 && method === 'GET' && path.startsWith('/sandboxes/')) return null
     if (!response.ok) fail(502, 'lizard_error', 'Lizard refused the browser operation (' + response.status + ')')
@@ -115,7 +117,23 @@ export async function browserSession(
   const readyKey = storageKey + '.ready'
   const frameKey = storageKey + '.frame'
   if (body.action === 'view' && !await readServerSetting(env.DB, readyKey)) return { state: 'waiting' }
-  const now = new Date()
+  async function startSandbox(path: string, status?: string) {
+    const deadline = Date.now() + 12_000
+    let requestedResume = false
+    while (Date.now() < deadline) {
+      if (status === 'running') return
+      if (status && unavailableSandboxStates.includes(status)) break
+      if (status === 'paused' && !requestedResume) {
+        await lizard('POST', path + '/resume', {}, Math.max(1, deadline - Date.now()))
+        requestedResume = true
+      } else if (status) {
+        await new Promise(resolve => setTimeout(resolve, 400))
+      }
+      status = sandboxState.safeParse(await lizard('GET', path, undefined, Math.max(1, deadline - Date.now()))).data?.status
+      if (!status) break
+    }
+    fail(502, 'lizard_start', 'The cloud browser did not finish starting')
+  }
 
   async function startBrowser(path: string, url?: string) {
     const setup = z.object({ exitCode: z.number() }).parse(await lizard('POST', path + '/exec', {
@@ -132,11 +150,21 @@ export async function browserSession(
     if (result.exitCode !== 0) fail(502, 'lizard_viewport', 'Chromium could not fit the browser panel')
   }
 
-  const reservation = await env.DB.prepare(
+  const reserve = env.DB.prepare(
     'INSERT INTO server_settings (key, value, updated_at) VALUES (?, ?, ?) '
     + 'ON CONFLICT(key) DO UPDATE SET updated_at = excluded.updated_at WHERE server_settings.updated_at < ?',
-  ).bind(lockKey, '', now.toISOString(), new Date(now.getTime() - 180_000).toISOString()).run()
-  if (!reservation.meta.changes) fail(409, 'browser_busy', 'A browser operation is already running')
+  )
+  // The side panel can be checking the same browser just as the Agent needs it.
+  const reserveBy = Date.now() + ('runId' in body ? 8_000 : 0)
+  let now: Date
+  for (;;) {
+    signal?.throwIfAborted()
+    now = new Date()
+    const reservation = await reserve.bind(lockKey, '', now.toISOString(), new Date(now.getTime() - 180_000).toISOString()).run()
+    if (reservation.meta.changes) break
+    if (Date.now() >= reserveBy) fail(409, 'browser_busy', 'A browser operation is already running')
+    await new Promise(resolve => setTimeout(resolve, 400))
+  }
   try {
     let id = sandboxId.safeParse(await readServerSetting(env.DB, storageKey)).data
     const lease = resizeLease.safeParse(JSON.parse(await readServerSetting(env.DB, leaseKey) ?? 'null')).data
@@ -170,7 +198,8 @@ export async function browserSession(
 
     if (body.action === 'view' && (!id || sandbox?.status !== 'running' || await readServerSetting(env.DB, readyKey) !== id)) return { state: 'waiting' }
 
-    if (!id || !sandbox || ['stopped', 'deleted', 'expired', 'failed'].includes(sandbox.status)) {
+    let sandboxStatus = sandbox?.status
+    if (!id || !sandboxStatus || unavailableSandboxStates.includes(sandboxStatus)) {
       const path = '/projects/' + encodeURIComponent(project)
       const volumes = z.array(z.object({ name: z.string() })).parse(await lizard('GET', path + '/volumes'))
       if (!volumes.some(volume => volume.name === volumeName)) {
@@ -183,10 +212,10 @@ export async function browserSession(
       }))
       id = created.sandboxId
       await writeServerSetting(env.DB, storageKey, id)
-    } else if (sandbox.status === 'paused') {
-      await lizard('POST', '/sandboxes/' + encodeURIComponent(id) + '/resume', {})
+      sandboxStatus = undefined
     }
     const path = '/sandboxes/' + encodeURIComponent(id)
+    await startSandbox(path, sandboxStatus)
     const desktop = z.object({ url: z.url() }).parse(await lizard('POST', path + '/desktop', cloudBrowserSurface))
     const viewer = new URL(desktop.url)
     if (viewer.protocol !== 'https:' || !viewer.hostname.endsWith('.' + cloudBrowserViewerDomain) || viewer.username || viewer.password || viewer.port) {
