@@ -68,6 +68,7 @@ export NO_UPDATE_NOTIFIER=1
 pw() { playwright-cli -s="$session" "$@"; }
 if ! timeout 5 playwright-cli -s="$session" --raw eval 'true' >/dev/null 2>&1; then
   pw attach --cdp="$endpoint" --idle-timeout=180000 --json >/dev/null
+  case "$1" in click|fill) exit 21 ;; esac
 fi
 # An attached CLI session can start on the first tab even while Chromium shows another.
 # Never run a click or fill with a reference from a different tab.
