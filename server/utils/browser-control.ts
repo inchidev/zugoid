@@ -33,6 +33,38 @@ umask 077
 mkdir -p /tmp/zugoid-playwright
 cd /tmp/zugoid-playwright
 trap 'rm -f .playwright-cli/page-*.yml scene.jpg' EXIT
+# Opening a tab needs only its own CDP connection and the main document response.
+if [ "$1" = tab-new ]; then
+  timeout 24 node -e '
+    const { realpathSync } = require("node:fs");
+    const { createRequire } = require("node:module");
+    const [cli, endpoint, url] = process.argv.slice(1);
+    const { chromium } = createRequire(realpathSync(cli))("playwright");
+
+    async function open() {
+      const browser = await chromium.connectOverCDP(endpoint, { timeout: 8000, noDefaults: true });
+      let tab;
+      try {
+        tab = await browser.contexts()[0].newPage();
+        await tab.goto(url, { waitUntil: "commit", timeout: 12000 });
+        await tab.bringToFront();
+      } catch (error) {
+        await tab?.close().catch(() => {});
+        throw error;
+      } finally {
+        await browser.close();
+      }
+      process.stdout.write(JSON.stringify({ opened: true }));
+    }
+
+    open().catch(error => {
+      console.error(error.name);
+      process.exitCode = 1;
+    });
+  ' "$(command -v playwright-cli)" "$endpoint" "$2"
+  exit
+fi
+export NO_UPDATE_NOTIFIER=1
 pw() { playwright-cli -s="$session" "$@"; }
 if ! playwright-cli list --json | node -e '
   const input = JSON.parse(require("node:fs").readFileSync(0, "utf8"))
@@ -40,9 +72,6 @@ if ! playwright-cli list --json | node -e '
 ' "$session"; then
   pw attach --cdp="$endpoint" --idle-timeout=180000 --json >/dev/null
 fi
-case "$1" in
-  tab-new) pw tab-new -- "$2" >/dev/null; printf '{"opened":true}'; exit ;;
-esac
 # An attached CLI session can start on the first tab even while Chromium shows another.
 # Never run a click or fill with a reference from a different tab.
 tab=$(pw --raw run-code 'async page => {
