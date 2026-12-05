@@ -43,6 +43,26 @@ fi
 case "$1" in
   tab-new) pw tab-new -- "$2" >/dev/null; printf '{"opened":true}'; exit ;;
 esac
+# An attached CLI session can start on the first tab even while Chromium shows another.
+# Never run a click or fill with a reference from a different tab.
+tab=$(pw --raw run-code 'async page => {
+  const tabs = page.context().pages();
+  const states = await Promise.all(tabs.map(tab => tab.evaluate(() => ({
+    visible: document.visibilityState === "visible", focused: document.hasFocus(),
+  })).catch(() => ({ visible: false, focused: false }))));
+  const visible = states.flatMap((state, index) => state.visible ? [index] : []);
+  const focused = visible.filter(index => states[index].focused);
+  const active = focused.length === 1 ? focused[0] : visible.length === 1 ? visible[0] : -2;
+  return tabs[active] === page ? -1 : active;
+}') || exit 21
+case "$tab" in
+  -1) ;;
+  ''|*[!0-9]*) exit 22 ;;
+  *)
+    pw tab-select "$tab" >/dev/null || exit 21
+    case "$1" in click|fill) exit 21 ;; esac
+    ;;
+esac
 protocol=$(pw --raw eval 'window.location.protocol') || exit 21
 case "$protocol" in '"http:"'|'"https:"'|http:|https:) ;; *) exit 22 ;; esac
 case "$1" in
