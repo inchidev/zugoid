@@ -6,7 +6,7 @@ import type { LiveJoinOptions } from '../../composables/useLiveSession'
 import type { RealtimeConnection } from '../../composables/useChannelSocket'
 import { serverConnectionKey } from '../../composables/useServerSocket'
 import { dmTitle, isDmType } from '~~/shared/dm'
-import type { BrowserProfileId } from '~~/shared/browser'
+import { defaultBrowserProfile, type BrowserProfileId } from '~~/shared/browser'
 import { channelPath } from '~~/shared/paths'
 import { hasPermission, Permission } from '~~/shared/permissions'
 import { isConversationSearchShortcut } from '~~/shared/shortcuts'
@@ -74,15 +74,13 @@ const isDm = computed(() => isDmType(type.value))
 const others = computed(() => (channel.value?.participants ?? []).filter((p) => p.id !== session.user?.id))
 const directAgentId = computed(() => isDm.value && others.value[0]?.kind === 'agent' ? others.value[0].id : undefined)
 const browserAvailable = computed(() => Boolean(directAgentId.value && others.value.length === 1))
-const browserPanelOpen = ref(false)
-const threadPanelOpen = computed(() => Boolean(ui.rightPanelOpen && ui.rightPanelTab === 'threads' && ui.threadId))
-const threadBesideBrowser = computed(() => browserAvailable.value && browserPanelOpen.value && threadPanelOpen.value && !detailsOverlay.value)
-const selectedBrowserProfile = ref<BrowserProfileId | ''>('')
+const selectedBrowserProfile = ref<BrowserProfileId>(defaultBrowserProfile.id)
+const browserViewId = ref(import.meta.client ? crypto.randomUUID() : undefined)
 const browserGrant = ref<BrowserProfileId>()
 const browserProfile = computed(() => browserAvailable.value ? browserGrant.value : undefined)
 watch([channelId, () => session.user?.id], () => {
-  browserPanelOpen.value = false
-  selectedBrowserProfile.value = ''
+  browserViewId.value = import.meta.client ? crypto.randomUUID() : undefined
+  selectedBrowserProfile.value = defaultBrowserProfile.id
   browserGrant.value = undefined
 })
 watch(selectedBrowserProfile, () => { browserGrant.value = undefined }, { flush: 'sync' })
@@ -230,6 +228,10 @@ watch([channelId, linkedThread], ([channel, thread]) => {
     ui.threadParentId = channel
     ui.rightPanelOpen = true
     ui.rightPanelTab = 'threads'
+    // The shell closes its mobile drawers when the URL changes.
+    if (detailsOverlay.value) void nextTick(() => {
+      if (linkedThread.value === thread) ui.mobilePane = 'members'
+    })
   }
 }, { immediate: true })
 
@@ -318,6 +320,7 @@ function linkThreadToMessage(messageId: string, threadId: string) {
 async function onThread(msg: MessageDTO) {
   ui.rightPanelOpen = true
   ui.rightPanelTab = 'threads'
+  if (detailsOverlay.value) ui.mobilePane = 'members'
   ui.threadParentId = channelId.value
   if (msg.threadId) {
     qc.setQueryData<InfiniteData<{ messages: MessageDTO[]; nextCursor: string | null; rootMessage?: MessageDTO | null }>>(
@@ -389,7 +392,6 @@ defineShortcuts({
   <LivePortalModal v-if="canOpenPortal" v-model:open="portalOpen" :channel-id="channelId" />
   <div class="relative flex-1 min-h-0 h-full flex bg-default">
     <div
-      v-show="!threadBesideBrowser"
       class="relative flex-1 min-w-0 flex flex-col min-h-0"
       @dragenter="onDragEnter"
       @dragover="onDragOver"
@@ -471,12 +473,6 @@ defineShortcuts({
           </UTooltip>
           <UTooltip v-if="!isDm && type === 'text' && channel?.visibility === 'private' && channel.createdBy === session.user?.id && channelsQ.data.value?.channels.some(item => item.id === channelId)" text="Manage channel members">
             <UButton color="neutral" variant="ghost" size="sm" square icon="i-ph-users" aria-label="Manage channel members" @click="privateMembersOpen = true" />
-          </UTooltip>
-          <UTooltip v-if="browserAvailable" text="Browser">
-            <UButton
-              color="neutral" :variant="browserPanelOpen ? 'soft' : 'ghost'" icon="i-ph-globe"
-              aria-label="Browser" :aria-pressed="browserPanelOpen" @click="browserPanelOpen = !browserPanelOpen"
-            />
           </UTooltip>
           <UTooltip :text="ui.rightPanelOpen ? 'Close right panel' : 'Open right panel'">
             <UButton
@@ -567,7 +563,7 @@ defineShortcuts({
           :browser-profile-id="browserProfile"
           :placeholder="composerPlaceholder"
           :group-mentions="!isDm"
-          :primary="!threadBesideBrowser"
+          primary
           @browser-used="browserGrant = undefined"
         >
           <template #activity><ChatAgentActivity :channel-id="channelId" :members="members" :send="send" :can-approve="canApproveAgent" /></template>
@@ -590,35 +586,37 @@ defineShortcuts({
       </div>
     </div>
     <Transition name="right-panel" :css="isMobile">
-      <ChatThreadPanel
-        v-if="threadPanelOpen"
-        key="thread"
-        :beside-browser="threadBesideBrowser"
-        :agent-id="directAgentId"
-        :browser-profile-id="browserProfile"
-        :server-id="serverId"
-        :members="members"
-        :can-pin="canPin"
-        :can-moderate="canModerate"
-        :can-create-tasks="canCreateTasks"
-        @browser-used="browserGrant = undefined"
-      />
       <LayoutMemberRail
-        v-else-if="!browserPanelOpen && ((!detailsOverlay && ui.rightPanelOpen) || (detailsOverlay && ui.mobilePane === 'members'))"
-        key="details"
+        v-if="(!detailsOverlay && ui.rightPanelOpen) || (detailsOverlay && ui.mobilePane === 'members')"
         :overlay="detailsOverlay"
         :server-id="serverId"
         :channel-id="channelId"
         :channel-members="isDm ? channel?.participants : undefined"
         :is-group-dm="false"
         :can-pin="canPin"
-      />
+        :browser="browserAvailable"
+      >
+        <template v-if="ui.threadId && ui.threadParentId === channelId" #thread>
+          <ChatThreadPanel
+            :agent-id="directAgentId"
+            :browser-profile-id="browserProfile"
+            :server-id="serverId"
+            :members="members"
+            :can-pin="canPin"
+            :can-moderate="canModerate"
+            :can-create-tasks="canCreateTasks"
+            @browser-used="browserGrant = undefined"
+          />
+        </template>
+        <template v-if="browserAvailable" #browser>
+          <ChatBrowserPanel
+            :key="channelId" v-model="selectedBrowserProfile"
+            :server-id="serverId" :view-id="browserViewId" :granted-profile="browserGrant"
+            @grant="browserGrant = $event"
+          />
+        </template>
+      </LayoutMemberRail>
     </Transition>
-    <ChatBrowserPanel
-      v-if="browserAvailable && browserPanelOpen" :key="channelId" v-model="selectedBrowserProfile"
-      :server-id="serverId" :overlay="detailsOverlay" :granted-profile="browserGrant"
-      @grant="browserGrant = $event" @close="browserPanelOpen = false"
-    />
     <LivePrejoinModal
       v-model:open="prejoinOpen"
       :title="headerName"
