@@ -33,6 +33,7 @@ const props = withDefaults(defineProps<{
   canCreateTasks?: boolean
   /** Ordinary chats can be left unread in Inbox; task discussions have their own destination. */
   canMarkUnread?: boolean
+  canSaveMessages?: boolean
   /** Opening an email marks its loaded conversation read before scrolling. */
   readOnOpen?: boolean
   /** An archived conversation: history only. Existing threads still open; nothing new is added. */
@@ -560,7 +561,7 @@ function actionsFor(message: MessageDTO): DropdownMenuItem[][] {
   if (message.content.trim()) copyItems.push({ label: 'Copy text', icon: 'i-ph-copy', onSelect: () => { void copy(message.content, 'Text') } })
   copyItems.push({ label: 'Copy message link', icon: 'i-ph-link', onSelect: () => { void copy(messageLink(message), 'Link') } })
   copyItems.push({ label: 'Copy message ID', icon: 'i-ph-identification-badge', onSelect: () => { void copy(message.id, 'ID') } })
-  if (!message.email && !message.deletedAt && !message.id.startsWith('tmp:')) {
+  if (props.canSaveMessages !== false && !message.email && !message.deletedAt && !message.id.startsWith('tmp:')) {
     copyItems.unshift({ label: 'Save for later', icon: 'i-ph-bookmark-simple', onSelect: () => { void saveForLater({ kind: 'message', id: message.id }) } })
   }
   const groups = [main, copyItems]

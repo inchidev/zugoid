@@ -1,6 +1,6 @@
 import { authorizeResourceRequest } from './resource-policy'
 import type { H3Event } from 'h3'
-import type { PermissionFlag } from '../../shared/permissions'
+import { Permission, type PermissionFlag } from '../../shared/permissions'
 import { getServerId } from '../../shared/server-id'
 import { requireUser } from './auth'
 import { cf, fail } from './cf'
@@ -31,6 +31,12 @@ export async function requireHumanMember(event: H3Event, serverId: string) {
 
 export async function requireChannelMember(event: H3Event, channelId: string, flag?: PermissionFlag) {
   return requireChannelAccess(event, channelId, flag)
+}
+
+export async function requireAgentConversationMember(event: H3Event, channelId: string, flag?: PermissionFlag) {
+  const channel = await requireChannelAccess(event, channelId, flag)
+  if (!channel.personalAgent) await requireMember(event, channel.serverId, Permission.useAgents)
+  return channel
 }
 
 export async function requireChannelAccess(event: H3Event, channelId: string, flag?: PermissionFlag) {

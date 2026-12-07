@@ -1,13 +1,10 @@
-import { getServerId } from '../../../../shared/server-id'
-import { Permission } from '../../../../shared/permissions'
 import { agentConversationEffort, agentConversationModel } from '../../../utils/agent-conversation-model'
 import { agentModelOptions } from '../../../utils/agent-model-options'
-import { requireChannelMember, requireMember } from '../../../utils/guards'
+import { requireAgentConversationMember } from '../../../utils/guards'
 import { cf } from '../../../utils/cf'
 export default defineEventHandler(async event => {
   const id = getRouterParam(event, 'id')!
-  const actor = await requireChannelMember(event, id)
-  if (!actor.personalAgent) await requireMember(event, await getServerId(cf(event).env.DB), Permission.useAgents)
+  const actor = await requireAgentConversationMember(event, id)
   const { env } = cf(event)
   const override = await agentConversationModel(env, id)
   const profile = override ? null : await env.DB.prepare("SELECT a.model FROM channels c JOIN channels root ON root.id=COALESCE(c.parent_id,c.id) JOIN channel_members cm ON cm.channel_id=root.id JOIN agents a ON a.user_id=cm.user_id WHERE c.id=? AND root.type='dm' LIMIT 1").bind(id).first<{ model: string }>()
