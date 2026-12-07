@@ -1,3 +1,6 @@
+import { agentProviderCatalog } from './agent-providers'
+import { canAssistSetup, prepareDefaultModel } from './server-setup'
+import { factoryChecklist } from './factory-checklist'
 import { createError } from 'h3'
 import { createItemSchema, updateItemSchema, moveItemSchema } from '../../shared/data-items'
 import { taskStatuses } from '../../shared/task-status'
@@ -82,6 +85,21 @@ export function agentTools(env: ZugoidEnv, authorization: AuthorizationContext, 
     // Every tool is authorized by its rule in tool-authorization.ts; a definition cannot name another action.
     if (!toolRule(name) || (action && !toolActions(name).includes(action))) throw new Error(`Tool ${name} has no matching authorization rule`)
     definitions[name] = { action, schema, description, execute: value => execute(schema.parse(value)) }
+  }
+  if (run?.sourceMessageId && authorization.principal.personalSetup) {
+    add('inspect_server_setup', undefined, z.object({}).strict(),
+      'Read the Agent setup checklist and configured model choices. Use it when the Server Owner asks to set up the Server. Share next steps with links to the existing settings. Never ask for secrets in chat.',
+      async () => {
+        if (!await canAssistSetup(env, authorization)) fail(403, 'forbidden', 'Server Owner access is required')
+        const [checklist, catalog] = await Promise.all([factoryChecklist(env, authorization), agentProviderCatalog(env, { actorId: run.initiatedBy })])
+        return { ...checklist, defaultModel: catalog.defaultModel, models: catalog.models.map(({ value, label, provider }) => ({ value, label, provider })) }
+      })
+    add('prepare_default_model', undefined, z.object({ model: z.string().min(1).max(200) }).strict(),
+      'Prepare a default model change only when the Server Owner asks for it. Inspect Server setup first and use the exact model value. The person must review and apply the change.',
+      async ({ model }) => {
+        if (!await canAssistSetup(env, authorization)) fail(403, 'forbidden', 'Server Owner access is required')
+        return prepareDefaultModel(env, run.initiatedBy, model)
+      })
   }
   add('get_current_time', undefined, z.object({}), 'Read the current date and time with the Server timezone (UTC by default). Confirm the user’s timezone for ambiguous schedules.', async () => agentTimeContext(env))
   if (run && !run.taskId && (JSON.parse(run.mandateJson) as RunMandate).chatRepositories?.length) {

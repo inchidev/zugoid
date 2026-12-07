@@ -39,6 +39,8 @@ export type AuthorizationContext = {
     kind: UserKind
     roleId: string
     roleName: string
+    personalMemberId?: string
+    personalSetup?: boolean
     permissions: number
     resourceAccess?: ResourceAccess
     isOwner: boolean

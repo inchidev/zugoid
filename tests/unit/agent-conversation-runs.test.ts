@@ -1,17 +1,15 @@
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { d1 } from '../helpers/sqlite-d1'
-import { Permission } from '../../shared/permissions'
-const mocks = vi.hoisted(() => ({ member: vi.fn(), channel: vi.fn(), env: {} as { DB?: D1Database } }))
-vi.mock('../../server/utils/guards', () => ({ requireMember: mocks.member, requireChannelMember: mocks.channel }))
+const mocks = vi.hoisted(() => ({ authorize: vi.fn(), env: {} as { DB?: D1Database } }))
+vi.mock('../../server/utils/guards', () => ({ requireAgentConversationMember: mocks.authorize }))
 vi.mock('../../server/utils/cf', () => ({ cf: () => ({ env: mocks.env }) }))
 let db: DatabaseSync
 beforeEach(() => {
   vi.stubGlobal('defineEventHandler', (fn: unknown) => fn); vi.stubGlobal('getRouterParam', () => 'root'); vi.stubGlobal('setHeader', vi.fn())
-  mocks.member.mockReset().mockResolvedValue({ user: { id: 'me' } }); mocks.channel.mockReset().mockResolvedValue({})
+  mocks.authorize.mockReset().mockResolvedValue({ user: { id: 'me' } })
   db = new DatabaseSync(':memory:'); mocks.env.DB = d1(db)
-  db.exec(`CREATE TABLE server_identity(singleton INTEGER PRIMARY KEY,id TEXT); INSERT INTO server_identity VALUES(1,'server');
-    CREATE TABLE channels(id TEXT,parent_id TEXT);
+  db.exec(`CREATE TABLE channels(id TEXT,parent_id TEXT);
     INSERT INTO channels VALUES('root',NULL),('thread','root'),('foreign',NULL);
     CREATE TABLE agent_runs(id TEXT,channel_id TEXT,initiated_by TEXT,prompt TEXT,agent_id TEXT,status TEXT,created_at TEXT);
     INSERT INTO agent_runs VALUES
@@ -25,13 +23,12 @@ it('returns current root/thread controls without a model catalog dependency or f
   const event = {} as never
   const result = await (await import('../../server/api/channels/[id]/agent-runs.get')).default(event)
   expect(result.active.map(item => item.id)).toEqual(['active', 'queued'])
-  expect(mocks.member).toHaveBeenCalledWith(event, 'server', Permission.useAgents)
-  expect(mocks.channel).toHaveBeenCalledWith(event, 'root')
+  expect(mocks.authorize).toHaveBeenCalledWith(event, 'root')
   expect(setHeader).toHaveBeenCalledWith(event, 'Cache-Control', 'no-store')
 })
-it.each(['member', 'channel'] as const)('does not return queue data when %s authorization fails', async guard => {
-  mocks[guard].mockRejectedValue(Error('Forbidden'))
-  await expect((await import('../../server/api/channels/[id]/agent-runs.get')).default({} as never)).rejects.toThrow('Forbidden')
+it.each(['Forbidden', 'Channel not found'])('withholds queue data when authorization returns %s', async message => {
+  mocks.authorize.mockRejectedValue(Error(message))
+  await expect((await import('../../server/api/channels/[id]/agent-runs.get')).default({} as never)).rejects.toThrow(message)
 })
 
 it('redacts another member’s queued prompt while preserving the initiator’s controls', async () => {

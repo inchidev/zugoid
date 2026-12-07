@@ -9,14 +9,14 @@ const { serverId } = useServer()
 const { activeSpace } = useSpaces(serverId)
 const session = useSessionStore()
 const queryClient = useQueryClient()
-const mounted = useMounted()
-const sidebarWidth = useSafeLocalStorage('zugoid:browser-sidebar-width', 240)
-const sidebarStyle = computed(() => mounted.value ? { '--browser-sidebar-width': `${sidebarWidth.value}px` } : undefined)
+const route = useRoute()
+const ui = useUiStore()
 const modes = [
-  { value: 'cloud', label: 'Cloud', icon: 'i-ph-cloud' },
-  { value: 'local', label: 'Local', icon: 'i-ph-app-window' },
+  { value: 'cloud', label: 'Cloud', title: 'Cloud browser', icon: 'i-ph-cloud', to: '/browser' },
+  { value: 'local', label: 'Local', title: 'Local browser', icon: 'i-ph-app-window', to: '/browser?mode=local' },
 ] as const
-const mode = ref<(typeof modes)[number]['value']>('cloud')
+const mode = computed(() => route.query.mode === 'local' ? modes[1] : modes[0])
+const cloud = computed(() => mode.value.value === 'cloud')
 const cloudViewport = useTemplateRef('cloudViewport')
 const viewId = import.meta.client ? crypto.randomUUID() : undefined
 const runningAction = ref<'open' | 'pause' | null>(null)
@@ -72,12 +72,18 @@ async function control(action: 'open' | 'pause', url?: string) {
   }
 }
 
+function openBookmark(bookmark: BrowserBookmark) {
+  ui.mobilePane = 'chat'
+  void control('open', bookmark.url)
+}
+
 const profileOpen = ref(false)
 const profileName = ref('')
 const profileError = ref('')
 const creatingProfile = ref(false)
 
 function addProfile() {
+  ui.mobilePane = 'chat'
   profileName.value = ''
   profileError.value = ''
   profileOpen.value = true
@@ -115,6 +121,7 @@ const saving = ref(false)
 const toast = useToast()
 
 function edit(bookmark?: BrowserBookmark) {
+  ui.mobilePane = 'chat'
   editing.value = bookmark ?? null
   bookmarkName.value = bookmark?.name ?? ''
   bookmarkUrl.value = bookmark?.url ?? ''
@@ -144,10 +151,8 @@ async function save(remove = false) {
 
 <template>
   <section class="flex h-full min-h-0 flex-col">
-    <header class="flex min-h-14 shrink-0 flex-wrap items-center gap-3 border-b border-default px-4 py-2">
-      <h1 class="text-base font-semibold">Browser</h1>
-      <LayoutSegmentedTabs v-model="mode" :items="modes" label="Browser mode" />
-      <div v-if="mode === 'cloud'" class="ms-auto flex items-center gap-2">
+    <LayoutPageHeader :title="mode.title" :icon="mode.icon">
+      <template v-if="cloud" #actions>
         <UButton
           v-if="viewer"
           color="neutral" variant="ghost" icon="i-ph-pause"
@@ -160,15 +165,19 @@ async function save(remove = false) {
           :label="paused ? 'Resume browser' : 'Open browser'" :loading="runningAction === 'open'" :disabled="!!runningAction || profileUnavailable"
           @click="control('open')"
         />
-      </div>
-    </header>
-    <div class="flex min-h-0 flex-1 flex-col md:flex-row">
-      <aside
-        class="relative flex max-h-52 shrink-0 flex-col border-b border-default bg-muted md:max-h-none md:w-[var(--browser-sidebar-width,240px)] md:border-e md:border-b-0 dark:bg-black"
-        :style="sidebarStyle"
-        aria-label="Browser sidebar"
-      >
-        <div class="min-h-0 flex-1 overflow-auto py-2 md:py-3">
+      </template>
+    </LayoutPageHeader>
+    <Teleport v-if="serverId" defer to="#browser-section-nav">
+      <nav aria-label="Browser views" class="space-y-4">
+        <ul class="px-2">
+          <li v-for="option in modes" :key="option.value">
+            <LayoutNavRow :to="option.to" :active="mode.value === option.value">
+              <template #leading><UIcon :name="option.icon" class="size-[18px] shrink-0 text-dimmed" /></template>
+              {{ option.label }}
+            </LayoutNavRow>
+          </li>
+        </ul>
+        <template v-if="cloud">
           <LayoutNavSection
             label="Shared bookmarks" collapse-key="browser:bookmarks"
             :create-label="activeSpace ? 'Add bookmark' : undefined" @create="edit()"
@@ -180,8 +189,8 @@ async function save(remove = false) {
               <li v-for="bookmark in bookmarks" :key="bookmark.id" class="flex min-w-0 items-center gap-1">
                 <LayoutNavRow
                   class="min-w-0 flex-1 disabled:opacity-50" :title="bookmark.url"
-                  :disabled="mode === 'local' || !!runningAction || profileUnavailable"
-                  @click="control('open', bookmark.url)"
+                  :disabled="!!runningAction || profileUnavailable"
+                  @click="openBookmark(bookmark)"
                 >
                   <template #leading><UIcon name="i-ph-bookmark-simple" class="size-[18px] shrink-0 text-dimmed" /></template>
                   {{ bookmark.name }}
@@ -194,53 +203,44 @@ async function save(remove = false) {
               </li>
             </ul>
           </LayoutNavSection>
-        </div>
-        <footer v-if="mode === 'cloud'" class="shrink-0 border-t border-default px-2 py-2">
-          <LayoutLoadError v-if="profilesQ.isError.value" inline message="Profiles did not load." :retry="profilesQ.refetch" />
-          <p v-else class="truncate px-1 text-xs font-medium text-muted">
-            {{ profilesQ.isPending.value ? 'Loading profiles…' : activeProfile.name }}
-          </p>
-          <div class="mt-1 flex min-w-0 items-center gap-1">
-            <div role="group" aria-label="Browser profiles" class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto p-1">
-              <UTooltip v-for="profile in profiles" :key="profile.id" :text="profile.name">
-                <UButton
-                  color="neutral" :variant="profile.id === activeProfile.id ? 'soft' : 'ghost'"
-                  class="size-11 shrink-0 justify-center rounded-full md:size-8"
-                  :class="profile.id === activeProfile.id ? 'ring-1 ring-inset ring-accented' : 'text-muted'"
-                  :aria-label="profile.name" :aria-pressed="profile.id === activeProfile.id"
-                  :disabled="!!runningAction || profilesQ.isPending.value" @click="selectProfile(profile)"
+          <LayoutNavSection
+            label="Profiles" collapse-key="browser:profiles"
+            :create-label="!runningAction && !profilesQ.isPending.value && !profilesQ.isError.value ? 'Add browser profile' : undefined"
+            @create="addProfile"
+          >
+            <LayoutSkeleton v-if="profilesQ.isPending.value" variant="nav" :rows="1" />
+            <LayoutLoadError v-else-if="profilesQ.isError.value" inline message="Profiles did not load." :retry="profilesQ.refetch" />
+            <ul>
+              <li v-for="profile in profiles" :key="profile.id">
+                <LayoutNavRow
+                  :active="profile.id === activeProfile.id"
+                  :aria-pressed="profile.id === activeProfile.id"
+                  :disabled="!!runningAction || profilesQ.isPending.value"
+                  @click="selectProfile(profile)"
                 >
-                  <UIcon v-if="profile.id === defaultBrowserProfile.id" name="i-ph-user" class="size-4" />
-                  <span v-else aria-hidden="true">{{ Array.from(profile.name)[0]?.toLocaleUpperCase() }}</span>
-                </UButton>
-              </UTooltip>
-            </div>
-            <UTooltip text="Add browser profile">
-              <UButton
-                size="xs" color="neutral" variant="ghost" icon="i-ph-plus" aria-label="Add browser profile"
-                class="size-11 shrink-0 justify-center md:size-8"
-                :disabled="!!runningAction || profilesQ.isPending.value || profilesQ.isError.value" @click="addProfile"
-              />
-            </UTooltip>
-          </div>
-        </footer>
-        <LayoutResizeHandle v-model="sidebarWidth" class="hidden md:block" :min="200" :max="360" label="Resize browser sidebar" />
-      </aside>
-      <BrowserCloudViewport
-        v-show="mode === 'cloud'" ref="cloudViewport"
-        :profile-id="activeProfile.id" :view-id="viewId" :viewer="viewer"
-        :error="browserError" :busy="!!runningAction" :visible="mode === 'cloud'"
-      >
-        <LayoutEmptyState
-          class="flex-1" icon="i-ph-globe" title="Cloud browser"
-          description="Open your browser or a shared bookmark. Your sign-ins stay in your own profile."
-        />
-      </BrowserCloudViewport>
+                  <template #leading><UIcon name="i-ph-user" class="size-[18px] shrink-0 text-dimmed" /></template>
+                  {{ profile.name }}
+                </LayoutNavRow>
+              </li>
+            </ul>
+          </LayoutNavSection>
+        </template>
+      </nav>
+    </Teleport>
+    <BrowserCloudViewport
+      v-show="cloud" ref="cloudViewport"
+      :profile-id="activeProfile.id" :view-id="viewId" :viewer="viewer"
+      :error="browserError" :busy="!!runningAction" :visible="cloud"
+    >
       <LayoutEmptyState
-        v-if="mode === 'local'" class="flex-1" icon="i-ph-app-window" title="Local browser"
-        description="Local browsing will be available in the native Zugoid apps for macOS and Windows."
+        class="flex-1" icon="i-ph-globe" title="Open your browser"
+        description="Start with a shared bookmark or open a blank page. Your sign-ins stay in your own profile."
       />
-    </div>
+    </BrowserCloudViewport>
+    <LayoutEmptyState
+      v-if="!cloud" class="flex-1" icon="i-ph-app-window" title="Coming to native apps"
+      description="Local browsing will be available in Zugoid for macOS and Windows."
+    />
     <UModal v-model:open="profileOpen" title="Add browser profile">
       <template #body>
         <form id="browser-profile" class="space-y-4" @submit.prevent="createProfile">

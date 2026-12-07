@@ -36,7 +36,7 @@ it('lists agent conversation threads, follows thread-only navigation and preserv
   } })
   try {
     await flushPromises()
-    expect(view.findAll('a').map(link => link.attributes('href'))).toEqual(['/agents/dm/threads/first', '/agents/dm/threads/second'])
+    expect(view.findAll('a').map(link => link.attributes('href'))).toEqual(['/agents/mine', '/agents/dm/threads/first', '/agents/dm/threads/second'])
     expect(view.get('[aria-current="page"]').text()).toBe('First question')
     expect(view.text()).toContain('Second question 2')
     expect(view.get('button[aria-label="Open the conversation with Sleeping agent"]').attributes('disabled')).toBeDefined()

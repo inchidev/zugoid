@@ -7,6 +7,7 @@ import { channelUnreadCounts, sidebarThreads } from '../../../workers/unread'
 import { requireMember } from '../../utils/guards'
 import { cf } from '../../utils/cf'
 import { getDb } from '../../utils/db'
+import { findPersonalAgent } from '../../utils/personal-agent'
 import { loadParticipantRows, toDmDtos } from '../../utils/dms'
 
 export default defineEventHandler(async (event) => {
@@ -19,10 +20,14 @@ export default defineEventHandler(async (event) => {
     .where(and(eq(channelMembers.userId, me.id), eq(channels.type, 'dm'), isNull(channelMembers.hiddenAt), inArray(channels.spaceId, reachableSpaceIds(member.authorization))))
 
   // Participants decide Agent visibility and hydrate every row, so load them once.
-  const participants = await loadParticipantRows(env, mine.map(row => row.channel.id))
+  const [participants, personal] = await Promise.all([
+    loadParticipantRows(env, mine.map(row => row.channel.id)),
+    findPersonalAgent(env, me.id),
+  ])
+  const isPersonal = (id: string) => Boolean(personal && participants.get(id)?.some(user => user.id === personal.agentId))
   const canSeeAgents = member.isOwner || hasPermission(member.perms, Permission.useAgents)
   const visible = mine.map(row => row.channel)
-    .filter(channel => canSeeAgents || !participants.get(channel.id)?.some(user => user.kind === 'agent'))
+    .filter(channel => isPersonal(channel.id) || canSeeAgents || !participants.get(channel.id)?.some(user => user.kind === 'agent'))
   const ids = visible.map(channel => channel.id)
 
   const [unread, threads] = await Promise.all([
@@ -30,7 +35,7 @@ export default defineEventHandler(async (event) => {
     sidebarThreads(env.DB, me.id, ids),
   ])
   const dtos = (await toDmDtos(env, visible, me.id, id => (unread.get(id) ?? 0) > 0, participants))
-    .map(dto => ({ ...dto, unreadCount: unread.get(dto.id) ?? 0 }))
+    .map(dto => ({ ...dto, ...(isPersonal(dto.id) ? { personalAgent: true } : {}), unreadCount: unread.get(dto.id) ?? 0 }))
   dtos.sort((a, b) => (b.lastMessageAt || b.createdAt).localeCompare(a.lastMessageAt || a.createdAt))
   return { channels: dtos, threads }
 })

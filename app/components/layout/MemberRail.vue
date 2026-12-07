@@ -17,6 +17,7 @@ const props = defineProps<{
   channelMembers?: PublicUser[]
   isGroupDm?: boolean
   canPin?: boolean
+  browser?: boolean
 }>()
 const presence = usePresenceStore()
 const session = useSessionStore()
@@ -27,6 +28,10 @@ const { api } = useApi()
 const isMobile = useIsMobile()
 const swipe = useSwipeToClose(() => { ui.mobilePane = 'chat' })
 const isOverlay = computed(() => props.overlay || isMobile.value)
+const activeTab = computed({
+  get: () => ui.rightPanelTab === 'browser' && !props.browser ? 'members' : ui.rightPanelTab,
+  set: value => { ui.rightPanelTab = value },
+})
 
 const { data, isPending, error, refetch } = useQuery({
   queryKey: computed(() => ['members', props.serverId]),
@@ -141,7 +146,10 @@ function roleLabel(name: string) {
       side="start"
       label="Resize right panel"
     />
-    <header class="df-top-row px-3 flex items-center gap-2 shadow-[0_1px_0_var(--ui-border)] shrink-0 bg-muted dark:bg-black">
+    <header
+      class="df-top-row flex shrink-0 items-center gap-2 bg-muted shadow-[0_1px_0_var(--ui-border)] dark:bg-black"
+      :class="isOverlay && browser ? 'px-1' : 'px-3'"
+    >
       <UButton
         v-if="isOverlay"
         icon="i-ph-arrow-right"
@@ -153,9 +161,9 @@ function roleLabel(name: string) {
         aria-label="Back to channel"
         @click="ui.mobilePane = 'chat'"
       />
-      <LayoutRightPanelTabs v-model="ui.rightPanelTab" />
+      <LayoutRightPanelTabs v-model="activeTab" :browser="browser" />
     </header>
-    <div v-if="ui.rightPanelTab === 'members'" class="flex-1 min-h-0 overflow-y-auto">
+    <div v-if="activeTab === 'members'" class="flex-1 min-h-0 overflow-y-auto">
       <div class="px-3 pt-3">
         <LayoutSegmentedTabs v-model="ui.memberTab" :items="memberFilters" label="Member filter" />
       </div>
@@ -226,12 +234,14 @@ function roleLabel(name: string) {
         </ul>
       </div>
     </div>
-    <div v-else-if="ui.rightPanelTab === 'threads'" class="flex-1 min-h-0 overflow-y-auto">
+    <slot v-else-if="activeTab === 'threads' && $slots.thread" name="thread" />
+    <div v-else-if="activeTab === 'threads'" class="flex-1 min-h-0 overflow-y-auto">
       <ChannelThreadsPanel :channel-id="channelId" />
     </div>
-    <div v-else-if="ui.rightPanelTab === 'pins'" class="flex-1 min-h-0 overflow-y-auto">
+    <div v-else-if="activeTab === 'pins'" class="flex-1 min-h-0 overflow-y-auto">
       <ChannelPinsPanel :channel-id="channelId" :can-pin="canPin" />
     </div>
+    <slot v-else-if="activeTab === 'browser'" name="browser" />
     <div v-else class="flex-1 min-h-0 overflow-y-auto">
       <ChannelFilesPanel :channel-id="channelId" />
     </div>

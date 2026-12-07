@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { agentBrowserProfileKey } from '../../server/utils/agent-conversation-browser'
 import { signalAgentsForMessage } from '../../workers/agent-ingress'
 
 let sqlite: DatabaseSync
@@ -40,6 +41,7 @@ beforeEach(() => {
     CREATE TRIGGER users_in_space AFTER INSERT ON users BEGIN INSERT INTO space_members(user_id) VALUES (NEW.id); END;
     CREATE TABLE channel_members (channel_id TEXT NOT NULL, user_id TEXT NOT NULL);
     CREATE TABLE attachments (id TEXT PRIMARY KEY, message_id TEXT, content_type TEXT NOT NULL);
+    CREATE TABLE server_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
     INSERT INTO roles VALUES ('admin-role', 8192), ('member-role', 112);
     INSERT INTO server VALUES ('main', 'owner');
@@ -62,6 +64,52 @@ beforeEach(() => {
 afterEach(() => sqlite.close())
 
 describe('agent message ingress', () => {
+  it('reuses the signed-in member’s selected profile for DM messages and replies until sharing stops', async () => {
+    const key = agentBrowserProfileKey('dm', 'human', 'agent')
+    const write = sqlite.prepare('INSERT OR REPLACE INTO server_settings VALUES (?, ?)')
+    const receiveMessage = vi.fn()
+    const env = { DB: db, AGENT_DO: { getByName: () => ({ receiveMessage }) } } as never
+    const send = (channelId: string, messageId: string, useSharedBrowser = true) => signalAgentsForMessage(env, {
+      channelId, messageId, authorId: 'human', authorName: 'Human', content: 'Continue', mentionIds: [],
+      useSharedBrowser,
+    })
+
+    write.run(key, 'personal')
+    await send('dm', 'first')
+    await send('thread', 'second')
+    expect(receiveMessage.mock.calls.map(([run]) => run.browserProfileId)).toEqual(['personal', 'personal'])
+
+    const studio = 'd4a0e124-67fc-4e3d-8f8a-09aa788eaa5f'
+    write.run(key, studio)
+    await send('dm', 'third')
+    await send('dm', 'external', false)
+    expect(receiveMessage).toHaveBeenNthCalledWith(3, expect.objectContaining({ browserProfileId: studio }))
+    expect(receiveMessage).toHaveBeenNthCalledWith(4, expect.objectContaining({ browserProfileId: undefined }))
+
+    sqlite.prepare('DELETE FROM server_settings WHERE key=?').run(key)
+    await send('dm', 'after-revoke')
+    expect(receiveMessage).toHaveBeenNthCalledWith(5, expect.objectContaining({ browserProfileId: undefined }))
+  })
+
+  it('keeps a shared profile scoped to its chat and to a direct conversation', async () => {
+    sqlite.exec(`
+      INSERT INTO channels (id, type, visibility) VALUES ('another-dm', 'dm', 'private');
+      INSERT INTO channel_members VALUES ('another-dm', 'human'), ('another-dm', 'agent');
+    `)
+    sqlite.prepare('INSERT INTO server_settings VALUES (?, ?)').run(agentBrowserProfileKey('dm', 'human', 'agent'), 'personal')
+    const receiveMessage = vi.fn()
+    const env = { DB: db, AGENT_DO: { getByName: () => ({ receiveMessage }) } } as never
+    const send = (channelId: string) => signalAgentsForMessage(env, {
+      channelId, messageId: channelId, authorId: 'human', authorName: 'Human', content: 'Continue', mentionIds: [],
+      useSharedBrowser: true,
+    })
+
+    await send('another-dm')
+    sqlite.exec("INSERT INTO channel_members VALUES ('dm', 'member')")
+    await send('dm')
+    expect(receiveMessage.mock.calls.map(([run]) => run.browserProfileId)).toEqual([undefined, undefined])
+  })
+
   it('does not treat server administration as permission to invoke agents', async () => {
     sqlite.exec("UPDATE roles SET permissions_bitmask = 1 WHERE id = 'admin-role'")
     const receiveMessage = vi.fn()

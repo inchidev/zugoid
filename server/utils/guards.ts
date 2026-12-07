@@ -1,10 +1,11 @@
 import { authorizeResourceRequest } from './resource-policy'
 import type { H3Event } from 'h3'
-import type { PermissionFlag } from '../../shared/permissions'
+import { Permission, type PermissionFlag } from '../../shared/permissions'
 import { getServerId } from '../../shared/server-id'
 import { requireUser } from './auth'
 import { cf, fail } from './cf'
 import { requireChannelAccessForMember, requireMemberForUser } from './channel-access'
+import { recordingKeyOf } from './recording-keys'
 import { requestSpace } from './route-gate'
 export type { ServerMembership as Membership, ServerChannelAccess as ChannelAccess } from './channel-access'
 
@@ -19,8 +20,23 @@ export async function requireMember(event: H3Event, serverId: string, flag?: Per
   return member
 }
 
+export async function requireHumanMember(event: H3Event, serverId: string) {
+  const member = await requireMember(event, serverId)
+  const { credential, delegation } = member.authorization
+  if (member.user.kind !== 'human' || credential.kind !== 'session' || delegation || recordingKeyOf(event)) {
+    fail(403, 'forbidden', 'Sign in with your own Account')
+  }
+  return member
+}
+
 export async function requireChannelMember(event: H3Event, channelId: string, flag?: PermissionFlag) {
   return requireChannelAccess(event, channelId, flag)
+}
+
+export async function requireAgentConversationMember(event: H3Event, channelId: string, flag?: PermissionFlag) {
+  const channel = await requireChannelAccess(event, channelId, flag)
+  if (!channel.personalAgent) await requireMember(event, channel.serverId, Permission.useAgents)
+  return channel
 }
 
 export async function requireChannelAccess(event: H3Event, channelId: string, flag?: PermissionFlag) {

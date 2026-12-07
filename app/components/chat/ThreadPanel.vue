@@ -1,8 +1,5 @@
 <script setup lang="ts">
-import { useSwipeToClose } from '~/composables/useSwipeToClose'
-import { useWindowSize } from '@vueuse/core'
 import { useQuery } from '@tanstack/vue-query'
-import type { BrowserProfileId } from '~~/shared/browser'
 import type { ChannelDTO, ClientMsg, MemberDTO, MessageDTO } from '~~/shared/types'
 import { hasPermission, Permission } from '~~/shared/permissions'
 import { channelPath } from '~~/shared/paths'
@@ -16,13 +13,8 @@ const props = defineProps<{
   canModerate?: boolean
   canCreateTasks?: boolean
   agentId?: string
-  browserProfileId?: BrowserProfileId
-  besideBrowser?: boolean
 }>()
 const ui = useUiStore()
-// A thread can take most of the window; the conversation beside it keeps room to read.
-const { width: windowWidth } = useWindowSize()
-const threadMaxWidth = computed(() => Math.max(640, windowWidth.value - 700))
 const creating = computed(() => Boolean(ui.threadId?.startsWith(PENDING_THREAD_PREFIX)))
 // While the thread is being created there is nothing to load or connect to yet.
 const threadId = computed(() => creating.value ? '' : ui.threadId)
@@ -63,7 +55,6 @@ function close() {
   // A thread opened by URL returns to its channel's URL.
   if (liveRoute.value.params.threadId && parentId) void navigateTo(parentPath, { replace: true })
 }
-const swipe = useSwipeToClose(close)
 
 function onReply(id: string) {
   if (threadId.value) ui.startReply(threadId.value, id)
@@ -78,33 +69,13 @@ defineShortcuts({
 </script>
 
 <template>
-  <aside
-    v-if="ui.threadId"
-    id="channel-details"
-    class="flex min-h-0 flex-col border-default bg-elevated dark:bg-black"
-    :class="besideBrowser
-      ? 'relative min-w-0 flex-1'
-      : 'absolute inset-x-0 bottom-[calc(-1*var(--df-safe-area-bottom))] top-0 z-30 w-full shrink-0 pb-[var(--df-safe-area-bottom)] lg:relative lg:border-l lg:inset-auto lg:z-auto lg:w-[var(--df-right-panel-width)] lg:p-0'"
-    :style="besideBrowser ? undefined : { '--df-right-panel-width': `${Math.min(ui.rightPanelWidth, threadMaxWidth)}px` }"
-    aria-label="Thread"
-    v-on="swipe"
-  >
-    <LayoutResizeHandle
-      v-if="!besideBrowser"
-      v-model="ui.rightPanelWidth"
-      class="hidden lg:block"
-      :min="180"
-      :max="threadMaxWidth"
-      side="start"
-      label="Resize thread panel"
-    />
-    <header class="df-top-row flex shrink-0 min-w-0 items-center gap-2 border-b border-default bg-elevated px-2 dark:bg-black">
-      <UTooltip text="Close thread">
-        <UButton class="size-10 shrink-0 justify-center md:size-8" size="sm" color="neutral" variant="ghost" icon="i-ph-arrow-right" aria-label="Close thread" @click="close" />
+  <div v-if="ui.threadId" class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Thread">
+    <header class="flex min-w-0 shrink-0 items-center gap-2 border-b border-default px-2 py-1">
+      <UTooltip text="Back to threads">
+        <UButton class="size-10 shrink-0 justify-center md:size-8" size="sm" color="neutral" variant="ghost" icon="i-ph-arrow-left" aria-label="Back to threads" @click="close" />
       </UTooltip>
       <span class="min-w-0 truncate text-sm font-semibold">{{ threadTitle }}</span>
       <ChatAttentionControls v-if="threadId" :channel-id="threadId" thread class="ml-auto" />
-      <UBadge label="Thread" color="neutral" variant="subtle" size="sm" class="shrink-0" />
     </header>
     <LayoutLoadError v-if="threadQ.error.value" inline class="shrink-0 py-2" message="Thread details did not load." :retry="threadQ.refetch" />
     <div v-if="creating" class="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-muted" role="status">
@@ -139,12 +110,11 @@ defineShortcuts({
       :can-attach="canAttachFiles"
       :agent-busy="agentBusy"
       :agent-id="agentId"
-      :browser-profile-id="browserProfileId"
-      :primary="besideBrowser"
+      :primary="false"
       placeholder="Reply in thread"
     >
       <template #activity><ChatAgentActivity :channel-id="threadId" :members="members" :send="send as (msg: ClientMsg) => void" :can-approve="canApproveAgent" /></template>
     </ChatComposer>
     </template>
-  </aside>
+  </div>
 </template>

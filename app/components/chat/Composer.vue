@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import type { BrowserProfileId } from '~~/shared/browser'
 import type { ClientMsg, MemberDTO, MessageDTO } from '~~/shared/types'
 import { formatAudioDuration } from '~~/shared/audio'
 import { claimComposerSubmission, type ComposerSubmission } from '~~/shared/composer'
@@ -26,7 +25,6 @@ const props = defineProps<{
   canAttach?: boolean
   agentBusy?: boolean
   agentId?: string
-  browserProfileId?: BrowserProfileId
   /** The conversation's main composer: focuses on open and when typing anywhere. */
   primary?: boolean
   /** False where `@channel` and `@here` would reach nobody, as in a Direct Message. */
@@ -456,7 +454,6 @@ async function submit() {
     replyToId: submission.replyToId ?? undefined,
     clientId,
     attachmentIds: attachmentIds.length ? attachmentIds : undefined,
-    browserProfileId: props.browserProfileId,
     agentMode: props.agentId ? 'queue' : (props.agentBusy || toolbarBusy.value) ? agentMode.value : undefined,
     ...props.deliver === undefined ? {} : { deliver: props.deliver },
   })

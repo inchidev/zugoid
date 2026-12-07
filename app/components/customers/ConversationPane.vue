@@ -131,6 +131,7 @@ function onReply(id: string) {
         :channel-name="detail.conversation.contactName"
         :show-intro="false"
         :allow-threads="false"
+        :can-save-messages="false"
         :read-only="!detail.canReply"
         :read-on-open="Boolean(detail.email)"
         @reply="onReply"

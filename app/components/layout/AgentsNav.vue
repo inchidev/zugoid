@@ -9,12 +9,14 @@ const nav = useNavActions()
 const { can } = useRoleGrants()
 const { agents, members, messageAgent } = useAgentDirectory(() => props.serverId)
 const showsAgents = computed(() => can(Permission.useAgents) || can(Permission.manageAgents))
-const conversations = useQuery({ queryKey: ['dms'], queryFn: () => api<{ channels: ChannelDTO[]; threads?: SidebarThreadDTO[] }>('/api/dms'), refetchInterval: 3000, enabled: showsAgents })
+const conversations = useQuery({ queryKey: ['dms'], queryFn: () => api<{ channels: ChannelDTO[]; threads?: SidebarThreadDTO[] }>('/api/dms'), refetchInterval: 3000 })
 const selectedAgent = computed(() => {
   const conversation = conversations.data.value?.channels.find(channel => channel.serverId === props.serverId && channel.id === route.params.channel)
   return conversation?.participants?.length === 2 ? conversation.participants.find(user => user.kind === 'agent')?.id : undefined
 })
 // With a thread open, only the thread row is highlighted; its agent just stays readable.
+const personal = computed(() => conversations.data.value?.channels.find(channel => channel.personalAgent))
+const personalSelected = computed(() => route.path === '/agents/mine' || Boolean(personal.value && personal.value.id === route.params.channel))
 const threadOpen = computed(() => Boolean(route.params.threadId))
 function conversationFor(id: string) { return conversations.data.value?.channels.find(c => c.serverId === props.serverId && c.participants?.some(p => p.id === id)) }
 function statusOf(agent: { agentStatus?: string | null; user: { id: string; displayName: string } }) {
@@ -25,6 +27,13 @@ function statusOf(agent: { agentStatus?: string | null; user: { id: string; disp
 
 <template>
   <nav aria-label="Agents" class="space-y-3">
+    <div class="px-2">
+      <LayoutNavRow to="/agents/mine" :active="personalSelected && !threadOpen" :ancestor="personalSelected && threadOpen">
+        <template #leading><UIcon name="i-ph-sparkle" class="size-[18px] shrink-0" /></template>
+        My agent
+      </LayoutNavRow>
+      <LayoutNavThreads v-if="personal" :channel="personal" :threads="conversations.data.value?.threads?.filter(thread => thread.parentId === personal?.id) ?? []" label="My agent" />
+    </div>
     <LayoutNavSection
       v-if="showsAgents"
       label="Agents"

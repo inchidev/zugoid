@@ -24,7 +24,7 @@ export async function toolsSettings(env: ZugoidEnv, actor: AuthorizationContext,
   if (actor.serverId !== await getServerId(env.DB)) fail(404, 'not_found', 'Server not found')
   if (![Permission.useAgents, Permission.manageAgents, Permission.useExternalTools].some(flag => granted(actor, flag))) fail(403, 'tools_denied', 'Your Role cannot inspect Agent tools')
   const agents = await env.DB.prepare(`SELECT u.id,u.display_name AS name,u.role_id AS roleId,a.status FROM users u JOIN agents a ON a.user_id=u.id WHERE u.status='active' AND u.kind='agent' AND ${agentInSpacesSql(actor, 'u.id')} ORDER BY u.display_name LIMIT 200`).all<ToolsSettingsDTO['agents'][number]>()
-  const members = actor.principal.isOwner ? (await env.DB.prepare(`SELECT u.id,u.display_name AS name FROM users u WHERE u.kind='human' AND u.status='active' AND ${agentInSpacesSql(actor, 'u.id')} ORDER BY u.display_name LIMIT 200`).all<{id: string; name: string}>()).results : []
+  const members = actor.principal.isOwner ? (await env.DB.prepare(`SELECT u.id,u.display_name AS name FROM users u WHERE u.kind='human' AND u.status='active' AND ${agentInSpacesSql(actor, 'u.id', true)} ORDER BY u.display_name LIMIT 200`).all<{id: string; name: string}>()).results : []
   const roles = actor.principal.isOwner ? (await env.DB.prepare('SELECT id,name FROM roles ORDER BY position LIMIT 200').all<{id: string; name: string}>()).results : []
   const result: ToolsSettingsDTO = { agents: agents.results, members, roles, mayConnect: granted(actor, Permission.useExternalTools), mayManageServer: actor.principal.isOwner, mayPreview: granted(actor, Permission.useAgents), mayAudit: granted(actor, Permission.useExternalTools),
     capabilities: [

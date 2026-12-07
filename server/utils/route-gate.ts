@@ -3,6 +3,7 @@ import { ACTION_RATE_LIMITS, SPACE_HEADER } from '../../shared/spaces'
 import { currentUser } from './auth'
 import { cf, fail } from './cf'
 import { requireRateLimit } from './rate-limit'
+import { requireSharedAgent } from './personal-agent-access'
 import { recordingKeyOf } from './recording-keys'
 import { matchRoutePolicy, type RoutePolicy } from './route-policy'
 import { loadMemberRows, spaceOfStatement, type MemberRows, type SpaceRequest, type SpaceResourceKind } from './space-access'
@@ -56,6 +57,7 @@ export async function enforceRoutePolicy(event: H3Event): Promise<void> {
   }
   let spaceId: string | null
   if (policy.scope === 'space') {
+    if (policy.resource === 'agent') await requireSharedAgent(env, params[policy.param]!)
     spaceId = (resource?.results?.[0] as { spaceId: string } | undefined)?.spaceId ?? null
     // A Task number means something only inside a Space, so it takes the request's own.
     if (!spaceId && policy.resource === 'task' && /^[1-9]\d*$/u.test(params[policy.param]!)) {
@@ -66,6 +68,7 @@ export async function enforceRoutePolicy(event: H3Event): Promise<void> {
     if (!mine.has(spaceId)) fail(404, 'not_found', MISSING[policy.resource] ?? 'Not found')
   }
   else if (policy.scope === 'member') {
+    await requireSharedAgent(env, params[policy.param]!)
     const shared = await env.DB.prepare(`SELECT 1 AS ok FROM space_members a JOIN space_members b ON a.space_id = b.space_id
       WHERE a.user_id = ? AND b.user_id = ? LIMIT 1`).bind(user.id, params[policy.param]!).first()
     if (!shared) fail(404, 'not_found', 'Not found')

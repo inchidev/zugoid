@@ -825,7 +825,7 @@ export type ChannelRoleOverrideDTO = {
   deny: number
 }
 
-export type RightPanelTab = 'members' | 'threads' | 'pins' | 'files'
+export type RightPanelTab = 'members' | 'threads' | 'pins' | 'files' | 'browser'
 
 export type ChannelThreadDTO = {
   id: string
@@ -844,6 +844,7 @@ export type ChannelFileDTO = AttachmentDTO & {
 }
 
 export type ChannelDTO = {
+  personalAgent?: boolean
   id: string
   serverId: string
   name: string

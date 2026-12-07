@@ -66,6 +66,10 @@ A non-human Member with explicit permissions. An Agent can participate in author
 
 An external Agent works on its own computer, not with this Server's models: a Run wakes it through its webhook and it answers through the Server's MCP as itself, within its Role.
 
+## Personal Agent
+
+A Member’s private Agent with one Direct Message in the Space the Member chose. Only that Member may ask it to work in that conversation. The Server Owner can use their Personal Agent to review Server setup and propose settings changes.
+
 ## Session, Run, Environment and Schedule
 
 A Session holds one Agent's context for a conversation. A Run is one attempt to carry out work and may be linked to a Task. An Environment supplies the tools and working files available to a Run. A Schedule triggers a reminder or work under a saved, revocable authorization.
@@ -115,6 +119,10 @@ A Project's rules for how an Agent's work reaches each repository's base branch:
 ## Conversations
 
 A DM has two participants inside one Server. Larger conversations use channels, which are open or private. Changing a private channel's members preserves its ID, threads and history. Only its creator can add or remove members; existing groups without recorded creators receive no guessed administrator. The Server Owner can explicitly assign a current human participant as creator of such a channel; assignment is audited and grants no membership. Adding a member grants the whole history, with the previous messages treated as read. New messages after the grant remain unread. Agent replies use threads in every conversation. An archived channel leaves Chat navigation and the Inbox and is read-only for everyone, its Threads included: no messages, edits, reactions, pins, new Threads, Live rooms or Agent Runs. Its history stays readable at its links and in search. Members with Manage channels archive and restore it; a private channel, like its visibility, only by its creator. The last active channel cannot be archived.
+
+## Saved
+
+A Member’s private collection of shortcuts to messages, Tasks and pages. Each shortcut follows the Member’s current access to the original.
 
 ## Subscription
 

@@ -1,3 +1,4 @@
+import { personalAgentOwnerSql, personalDmAccess } from '../server/utils/personal-agent-access'
 import { advanceChatRead, chatAttention } from './chat-attention'
 import { AGENT_ANSWER_MAX, type RunMandate } from '../shared/agent-execution'
 import { scheduleConversationPath } from '../shared/paths'
@@ -796,6 +797,7 @@ export class ChannelDurableObject extends DurableObject<ZugoidEnv> {
       mentionIds: mentions,
       mode: body.agentMode,
       browserProfileId: sock.user.kind === 'human' ? body.browserProfileId : undefined,
+      useSharedBrowser: sock.user.kind === 'human' && Boolean(sock.sessionId),
     }))
   }
 
@@ -1288,14 +1290,18 @@ export class ChannelDurableObject extends DurableObject<ZugoidEnv> {
       const participants = 'SELECT user_id FROM channel_members WHERE channel_id = ?1'
       const [parts, agents, still] = await this.env.DB.batch<unknown>([
         this.env.DB.prepare(participants).bind(accessRoot.id),
-        this.env.DB.prepare(`SELECT 1 AS ok FROM users WHERE id IN (${participants}) AND kind = 'agent' LIMIT 1`).bind(accessRoot.id),
+        this.env.DB.prepare(`SELECT id, ${personalAgentOwnerSql('users.id')} AS personalMemberId FROM users WHERE id IN (${participants}) AND kind = 'agent'`).bind(accessRoot.id),
         this.env.DB.prepare(`SELECT id FROM users WHERE id IN (${participants}) AND status = 'active' AND id IN (SELECT user_id FROM space_members WHERE space_id = (SELECT space_id FROM channels WHERE id = ?1))`).bind(accessRoot.id),
       ])
       const count = parts?.results?.length ?? 0
-      if (count && !canManageAgents && !canAccessAgentConversation(membership.kind, canManageAgents, Boolean(agents?.results?.length))) return null
+      const memberIds = (parts?.results ?? []).map(row => (row as { user_id: string }).user_id)
+      const privacy = personalDmAccess(userId, memberIds, (agents?.results ?? []) as { id: string; personalMemberId: string | null }[])
+      if (privacy === 'denied') return null
+      const canUseAgent = canManageAgents || (privacy === 'personal' && membership.kind === 'human')
+      if (count && !canAccessAgentConversation(membership.kind, canUseAgent, Boolean(agents?.results?.length))) return null
       const frozen = count > 0 && dmFrozen(count, still?.results?.length ?? 0)
       const perms = directMessagePermissions(membership.perms, membership.ownerId === userId, frozen)
-      return { serverId: (await getServerId(this.env.DB)), type: accessRoot.id === ch.id ? 'dm' : type, perms, ownerId: membership.ownerId, frozen, canManageAgents, mailbox: false, archived: false }
+      return { serverId: (await getServerId(this.env.DB)), type: accessRoot.id === ch.id ? 'dm' : type, perms, ownerId: membership.ownerId, frozen, canManageAgents: canUseAgent, mailbox: false, archived: false }
     }
     let perms = membership.ownerId === userId ? ALL_PERMISSIONS : membership.perms
     if (membership.ownerId !== userId) perms = resolveChannelPermissions(perms, facts.override)

@@ -6,11 +6,12 @@ import { spaceResourceDenied, spaceSql } from '../../shared/spaces'
 import { ProjectPolicyPermissions, projectPermissionAllowed, projectSubjectPermissionAllowed, type ProjectPolicyGrant } from '../../shared/project-access'
 import type { ZugoidEnv } from '../../workers/env'
 import { fail } from './cf'
+import { personalAgentExcludedSql, requireSharedAgent } from './personal-agent-access'
 import { writeAudit } from './messages'
 
 /** SQL condition: the Agent in `column` belongs to a Space this context reaches. */
-export function agentInSpacesSql(auth: Pick<AuthorizationContext, 'spaces'>, column: string): string {
-  return `EXISTS (SELECT 1 FROM space_members sm WHERE sm.user_id = ${column} AND sm.space_id IN (${spaceSql(auth)}))`
+export function agentInSpacesSql(auth: Pick<AuthorizationContext, 'spaces'>, column: string, includePersonal = false): string {
+  return `EXISTS (SELECT 1 FROM space_members sm WHERE sm.user_id = ${column} AND sm.space_id IN (${spaceSql(auth)}))${includePersonal ? '' : ` AND ${personalAgentExcludedSql(column)}`}`
 }
 
 /**
@@ -64,6 +65,7 @@ function requireAgentAccessManager(auth: AuthorizationContext) {
   if (!canManageAgentAccess(auth)) fail(403, 'access_denied', 'Manage agents with a human session is required')
 }
 async function requireAgent(env: ZugoidEnv, auth: AuthorizationContext, agentId: string) {
+  await requireSharedAgent(env, agentId)
   if (spaceResourceDenied(auth, 'agents', agentId)) fail(404, 'not_found', 'Agent not found')
   const agent = await env.DB.prepare("SELECT a.user_id AS id FROM agents a JOIN users u ON u.id=a.user_id WHERE a.user_id=? AND u.kind='agent' AND u.status='active'").bind(agentId).first()
   if (!agent) fail(404, 'not_found', 'Agent not found')

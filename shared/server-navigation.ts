@@ -1,6 +1,6 @@
 import { channelPath, type ChannelRef } from './paths'
 
-export type ServerNavigationSection = 'chat' | 'inbox' | 'schedules' | 'tasks' | 'factory' | 'customers' | 'agents' | 'data' | 'media' | 'apps' | 'browser'
+export type ServerNavigationSection = 'chat' | 'inbox' | 'schedules' | 'tasks' | 'factory' | 'customers' | 'agents' | 'data' | 'media' | 'apps' | 'browser' | 'saved'
 
 export const SERVER_NAVIGATION_LABELS: Record<ServerNavigationSection, string> = {
   inbox: 'Inbox',
@@ -10,6 +10,7 @@ export const SERVER_NAVIGATION_LABELS: Record<ServerNavigationSection, string> =
   factory: 'Factory',
   customers: 'Customers',
   agents: 'Agents',
+  saved: 'Saved',
   data: 'Data',
   media: 'Media',
   apps: 'Apps',
@@ -42,13 +43,13 @@ export function serverNavigationSection(path: string): ServerNavigationSection |
   // Mailboxes are a view of Customers.
   if (segment === 'customers' || segment === 'mail') return 'customers'
   if (segment === 'apps' || segment === 'gadgets') return 'apps'
-  if (segment === 'inbox' || segment === 'schedules' || segment === 'agents' || segment === 'media' || segment === 'browser') return segment
+  if (segment === 'inbox' || segment === 'schedules' || segment === 'agents' || segment === 'media' || segment === 'browser' || segment === 'saved') return segment
   return null
 }
 
 export function hasServerNavigationMenu(path: string): boolean {
   const section = serverNavigationSection(path)
-  return section !== null && section !== 'schedules' && section !== 'browser'
+  return section !== null && section !== 'schedules' && section !== 'saved'
 }
 
 /** The API paths of each section, for the Server's module switches: a section left out answers 404. */
@@ -59,7 +60,7 @@ const API_MODULE_SEGMENTS: Record<string, ServerNavigationSection> = {
   projects: 'factory', runs: 'factory', factory: 'factory', 'code-environments': 'factory', 'git-connections': 'factory',
   'compute-nodes': 'factory', 'compute-agent': 'factory',
   customers: 'customers', mail: 'customers',
-  agents: 'agents', 'agent-runs': 'agents', 'agent-auth': 'agents',
+  agents: 'agents', 'personal-agent': 'agents', 'agent-runs': 'agents', 'agent-auth': 'agents',
   media: 'media',
   databases: 'data', 'database-fields': 'data', 'database-views': 'data', items: 'data',
   gadgets: 'apps', browser: 'browser',

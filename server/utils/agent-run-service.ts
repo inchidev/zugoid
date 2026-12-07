@@ -22,6 +22,7 @@ import { admitRunEnvironment, findCodeEnvironment, requireRunEnvironment } from 
 import { repositoryResourceId, type RunEnvironment } from '../../shared/code-environments'
 import { fanoutAgentTurns } from '../../workers/agent-turns'
 import { agentWebhook } from './agent-webhooks'
+import { personalAgentInConversation } from './personal-agent-access'
 import { agentAccessMode, agentInvocationAllowed, EFFECTIVE_ACCESS_SQL } from './agent-access'
 
 const runColumns = `id, session_id as sessionId, agent_id as agentId, channel_id as channelId, initiated_by as initiatedBy,
@@ -52,6 +53,9 @@ async function wakeAdmittedRun(env: ZugoidEnv, run: AgentRun): Promise<void> {
 export async function runAuthorization(env: ZugoidEnv, run: Pick<AgentRun, 'id' | 'agentId' | 'channelId' | 'initiatedBy' | 'mandateJson'> & { environmentJson?: string | null }): Promise<AuthorizationContext> {
   const auth = await loadAuthorizationContext(env, { principalId: run.agentId, credential: { kind: 'agent_runtime', id: run.id }, delegatedBy: run.initiatedBy })
   if (!auth || !auth.delegation) fail(403, 'run_revoked', 'Run authorization was revoked')
+  if (auth.principal.personalMemberId && !await personalAgentInConversation(env, run.initiatedBy, run.agentId, run.channelId)) {
+    fail(403, 'run_revoked', 'Personal agent conversation is unavailable')
+  }
   const mandate = JSON.parse(run.mandateJson) as RunMandate
   if (mandate.parentRunId) {
     if (mandate.rootDeadline && mandate.rootDeadline <= nowIso()) fail(403, 'delegation_expired', 'The original execution window ended')
@@ -96,7 +100,7 @@ export async function runAuthorization(env: ZugoidEnv, run: Pick<AgentRun, 'id' 
         env.DB.prepare(`SELECT u.kind FROM users u WHERE u.id=? AND u.status='active'`).bind(run.initiatedBy).first<{ kind: string }>(),
         env.DB.prepare(`SELECT status,harness,${EFFECTIVE_ACCESS_SQL} AS access FROM agents a WHERE a.user_id=?`).bind(run.agentId).first<{ status: string; harness: string; access: 'open' | 'granted' }>(),
       ])
-      if (!actor || actor.kind !== 'human' || !profile || !agentInvocationAllowed(profile.access, delegation, mandate.projectId)) fail(403, 'run_revoked', 'Agent access was revoked')
+      if (!actor || actor.kind !== 'human' || !profile || (!auth.principal.personalMemberId && !agentInvocationAllowed(profile.access, delegation, mandate.projectId))) fail(403, 'run_revoked', 'Agent access was revoked')
       if (profile.status !== 'active' || profile.harness !== 'pi') fail(403, 'run_revoked', 'Agent is paused')
     })(),
     ...[run.agentId, run.initiatedBy].map(async id => {
@@ -128,6 +132,10 @@ export async function createAgentRun(env: ZugoidEnv, actor: AuthorizationContext
   const channelSpaceId = await spaceOfResource(env, 'channel', input.channelId)
   if (channelSpaceId && !spaceAllowed(actor, channelSpaceId)) fail(404, 'not_found', 'Channel not found')
   const agent = await loadAuthorizationContext(env, { principalId: input.agentId, credential: { kind: 'agent_runtime' }, delegatedBy: actor.principal.id })
+  const personal = Boolean(agent?.principal.personalMemberId)
+  if (personal && (input.taskId || ceiling || !await personalAgentInConversation(env, actor.principal.id, input.agentId, input.channelId))) {
+    fail(403, 'forbidden', 'Open your personal agent conversation')
+  }
   // What this person may do through this Agent: their own Role plus Agent access they hold for it.
   let invoker: AuthorizationContext = agent?.delegation && !actor.principal.isOwner
     ? { ...actor, principal: { ...actor.principal, permissions: agent.delegation.permissions!, projectPolicies: agent.delegation.projectPolicies } } : actor
@@ -165,7 +173,7 @@ export async function createAgentRun(env: ZugoidEnv, actor: AuthorizationContext
     if (!direct) fail(403, 'browser_scope', 'Choose a Browser profile in a direct message with this Agent')
     await requireBrowserProfile(env, actor.principal.id, input.browserProfileId)
   }
-  if (agent?.delegation && !agentInvocationAllowed(await agentAccessMode(env, input.agentId), agent.delegation, requestedProjectId)) fail(403, 'forbidden', 'Cannot invoke agents')
+  if (!personal && agent?.delegation && !agentInvocationAllowed(await agentAccessMode(env, input.agentId), agent.delegation, requestedProjectId)) fail(403, 'forbidden', 'Cannot invoke agents')
   let admissionError: string | null = null
   // An external Agent thinks on its own computer: it needs a Run coordinator, not a model provider.
   const external = Boolean(await agentWebhook(env, input.agentId))
