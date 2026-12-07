@@ -57,9 +57,14 @@ describe('Server rail destinations', () => {
     expect(apiModuleSection('/api/agents')).toBe('agents')
   })
 
+  it('opens Saved directly without a section menu', () => {
+    expect(serverNavigationSection('/saved')).toBe('saved')
+    expect(hasServerNavigationMenu('/saved')).toBe(false)
+  })
+
   it('opens Browser as a workspace and applies its module switch to bookmarks and sessions', () => {
     expect(serverNavigationSection('/browser')).toBe('browser')
-    expect(hasServerNavigationMenu('/browser')).toBe(false)
+    expect(hasServerNavigationMenu('/browser')).toBe(true)
     expect(apiModuleSection('/api/browser/bookmarks')).toBe('browser')
     expect(apiModuleSection('/api/browser/session')).toBe('browser')
   })
