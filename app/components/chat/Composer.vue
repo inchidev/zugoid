@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import type { BrowserProfileId } from '~~/shared/browser'
 import type { ClientMsg, MemberDTO, MessageDTO } from '~~/shared/types'
 import { formatAudioDuration } from '~~/shared/audio'
 import { claimComposerSubmission, type ComposerSubmission } from '~~/shared/composer'
@@ -26,7 +25,6 @@ const props = defineProps<{
   canAttach?: boolean
   agentBusy?: boolean
   agentId?: string
-  browserProfileId?: BrowserProfileId
   /** The conversation's main composer: focuses on open and when typing anywhere. */
   primary?: boolean
   /** False where `@channel` and `@here` would reach nobody, as in a Direct Message. */
@@ -34,8 +32,6 @@ const props = defineProps<{
   /** In a Customer Conversation: true sends a reply through its Source, false a note for the team. */
   deliver?: boolean
 }>()
-
-const emit = defineEmits<{ browserUsed: [] }>()
 
 const MAX_LENGTH = 2000
 const MAX_FILES = 8
@@ -402,8 +398,6 @@ async function submit() {
   const members = props.members.map((m) => ({ id: m.user.id, displayName: m.user.displayName, nickname: m.nickname }))
   const content = replaceShortcodes(applyMentionTokens(submission.draft, members, roles.value, groups.value)).trim()
   if (!content && !submission.files.length) return
-  const browserProfileId = props.browserProfileId
-  if (browserProfileId) emit('browserUsed')
 
   const clientId = newId()
   const replyTo = submission.replyToId ? cachedMessages().find(message => message.id === submission.replyToId) : undefined
@@ -460,7 +454,6 @@ async function submit() {
     replyToId: submission.replyToId ?? undefined,
     clientId,
     attachmentIds: attachmentIds.length ? attachmentIds : undefined,
-    browserProfileId,
     agentMode: props.agentId ? 'queue' : (props.agentBusy || toolbarBusy.value) ? agentMode.value : undefined,
     ...props.deliver === undefined ? {} : { deliver: props.deliver },
   })

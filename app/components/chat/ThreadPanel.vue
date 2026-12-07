@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { useQuery } from '@tanstack/vue-query'
-import type { BrowserProfileId } from '~~/shared/browser'
 import type { ChannelDTO, ClientMsg, MemberDTO, MessageDTO } from '~~/shared/types'
 import { hasPermission, Permission } from '~~/shared/permissions'
 import { channelPath } from '~~/shared/paths'
@@ -14,9 +13,7 @@ const props = defineProps<{
   canModerate?: boolean
   canCreateTasks?: boolean
   agentId?: string
-  browserProfileId?: BrowserProfileId
 }>()
-const emit = defineEmits<{ browserUsed: [] }>()
 const ui = useUiStore()
 const creating = computed(() => Boolean(ui.threadId?.startsWith(PENDING_THREAD_PREFIX)))
 // While the thread is being created there is nothing to load or connect to yet.
@@ -113,10 +110,8 @@ defineShortcuts({
       :can-attach="canAttachFiles"
       :agent-busy="agentBusy"
       :agent-id="agentId"
-      :browser-profile-id="browserProfileId"
       :primary="false"
       placeholder="Reply in thread"
-      @browser-used="emit('browserUsed')"
     >
       <template #activity><ChatAgentActivity :channel-id="threadId" :members="members" :send="send as (msg: ClientMsg) => void" :can-approve="canApproveAgent" /></template>
     </ChatComposer>

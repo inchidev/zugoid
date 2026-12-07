@@ -340,6 +340,7 @@ export async function sendChannelMessage(env: ZugoidEnv, actor: Membership, chan
     content,
     mentionIds,
     mode: body.agentMode,
+    useSharedBrowser: member.user.kind === 'human' && actor.authorization.credential.kind === 'session' && !actor.authorization.delegation,
   }))
   return { message: dto }
 }

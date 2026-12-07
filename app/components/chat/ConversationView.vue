@@ -76,14 +76,10 @@ const directAgentId = computed(() => isDm.value && others.value[0]?.kind === 'ag
 const browserAvailable = computed(() => Boolean(directAgentId.value && others.value.length === 1))
 const selectedBrowserProfile = ref<BrowserProfileId>(defaultBrowserProfile.id)
 const browserViewId = ref(import.meta.client ? crypto.randomUUID() : undefined)
-const browserGrant = ref<BrowserProfileId>()
-const browserProfile = computed(() => browserAvailable.value ? browserGrant.value : undefined)
 watch([channelId, () => session.user?.id], () => {
   browserViewId.value = import.meta.client ? crypto.randomUUID() : undefined
   selectedBrowserProfile.value = defaultBrowserProfile.id
-  browserGrant.value = undefined
 })
-watch(selectedBrowserProfile, () => { browserGrant.value = undefined }, { flush: 'sync' })
 const headerName = computed(() => {
   if (!isDm.value) return channel.value?.name || ''
   return channel.value?.title || dmTitle(channel.value?.name, channel.value?.participants ?? [], session.user?.id || '')
@@ -560,11 +556,9 @@ defineShortcuts({
           :can-attach="canAttachFiles"
           :agent-busy="agentBusy"
           :agent-id="directAgentId"
-          :browser-profile-id="browserProfile"
           :placeholder="composerPlaceholder"
           :group-mentions="!isDm"
           primary
-          @browser-used="browserGrant = undefined"
         >
           <template #activity><ChatAgentActivity :channel-id="channelId" :members="members" :send="send" :can-approve="canApproveAgent" /></template>
         </ChatComposer>
@@ -599,20 +593,17 @@ defineShortcuts({
         <template v-if="ui.threadId && ui.threadParentId === channelId" #thread>
           <ChatThreadPanel
             :agent-id="directAgentId"
-            :browser-profile-id="browserProfile"
             :server-id="serverId"
             :members="members"
             :can-pin="canPin"
             :can-moderate="canModerate"
             :can-create-tasks="canCreateTasks"
-            @browser-used="browserGrant = undefined"
           />
         </template>
         <template v-if="browserAvailable" #browser>
           <ChatBrowserPanel
-            :key="channelId" v-model="selectedBrowserProfile"
-            :server-id="serverId" :view-id="browserViewId" :granted-profile="browserGrant"
-            @grant="browserGrant = $event"
+            :key="`${channelId}:${session.user?.id}`" v-model="selectedBrowserProfile"
+            :server-id="serverId" :channel-id="channelId" :view-id="browserViewId"
           />
         </template>
       </LayoutMemberRail>

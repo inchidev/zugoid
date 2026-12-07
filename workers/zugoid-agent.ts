@@ -28,9 +28,12 @@ export class ZugoidAgent extends DurableObject<ZugoidEnv> {
   async receiveMessage(input: AgentMessageInput): Promise<string> {
     const actor = await loadAuthorizationContext(this.env, { principalId: input.authorId, credential: { kind: 'session' } })
     if (!actor) throw new Error('Invoking member unavailable')
-    if (input.mode === 'steer' && !input.browserProfileId && this.env.AGENT_RUN_DO) {
-      const active = await this.env.DB.prepare("SELECT id FROM agent_runs WHERE agent_id=? AND initiated_by=? AND (channel_id=? OR channel_id IN (SELECT id FROM channels WHERE parent_id=?)) AND status='running' ORDER BY created_at DESC LIMIT 1")
-        .bind(this.agentId, input.authorId, input.channelId, input.channelId).first<{ id: string }>()
+    if (input.mode === 'steer' && this.env.AGENT_RUN_DO) {
+      const active = await this.env.DB.prepare(`SELECT id FROM agent_runs
+        WHERE agent_id=? AND initiated_by=? AND (channel_id=? OR channel_id IN (SELECT id FROM channels WHERE parent_id=?))
+          AND status='running' AND COALESCE(json_extract(mandate_json, '$.browserProfileId'), '')=?
+        ORDER BY created_at DESC LIMIT 1`)
+        .bind(this.agentId, input.authorId, input.channelId, input.channelId, input.browserProfileId ?? '').first<{ id: string }>()
       if (active) {
         const run = this.env.AGENT_RUN_DO.getByName(`run:${active.id}`) as DurableObjectStub & { steer: (messageId: string, content: string, actorId: string) => Promise<boolean> }
         if (await run.steer(input.messageId, input.content, input.authorId)) return active.id

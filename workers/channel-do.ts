@@ -797,6 +797,7 @@ export class ChannelDurableObject extends DurableObject<ZugoidEnv> {
       mentionIds: mentions,
       mode: body.agentMode,
       browserProfileId: sock.user.kind === 'human' ? body.browserProfileId : undefined,
+      useSharedBrowser: sock.user.kind === 'human' && Boolean(sock.sessionId),
     }))
   }
 

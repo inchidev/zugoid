@@ -3,6 +3,8 @@ import { isDmType } from '../shared/dm'
 import { hasPermission, Permission } from '../shared/permissions'
 import { asRpc, type ZugoidEnv } from './env'
 import { inheritsParentChannel } from '../shared/channel-kinds'
+import { agentBrowserProfile, directBrowserConversationAgent } from '../server/utils/agent-conversation-browser'
+import { hiddenSections } from '../server/utils/server-theme'
 
 type AgentIngressMessage = {
   messageId: string
@@ -13,11 +15,12 @@ type AgentIngressMessage = {
   mentionIds: string[]
   mode?: 'queue' | 'steer'
   browserProfileId?: BrowserProfileId
+  useSharedBrowser?: boolean
   /** An edit addresses only newly mentioned Agents; a DM's Agent already received the send. */
   edit?: boolean
 }
 
-type AgentReceiveMessage = Omit<AgentIngressMessage, 'mentionIds' | 'edit'> & {
+type AgentReceiveMessage = Omit<AgentIngressMessage, 'mentionIds' | 'edit' | 'useSharedBrowser'> & {
   hasImages: boolean
 }
 
@@ -89,13 +92,15 @@ export async function signalAgentsForMessage(env: ZugoidEnv, message: AgentIngre
   // A granted-access Agent stays silent for people without access to it, as if not addressed.
   const addressed = (rows.results ?? []).filter(row => isOwner || granted.has(row.id) || (row.access === 'open' && usesAgents))
 
-  const browserRecipient = message.browserProfileId && isDmType(accessChannel.type) && addressed.length === 1
-    ? await env.DB.prepare(`SELECT 1 FROM channels WHERE id=?
-        AND (SELECT count(*) FROM channel_members WHERE channel_id=channels.id)=2
-        AND EXISTS (SELECT 1 FROM channel_members WHERE channel_id=channels.id AND user_id=?)
-        AND EXISTS (SELECT 1 FROM channel_members WHERE channel_id=channels.id AND user_id=?)`)
-      .bind(accessChannelId, message.authorId, addressed[0]!.id).first()
-    : null
+  let browserProfileId: BrowserProfileId | undefined
+  if (!message.edit && (message.useSharedBrowser || message.browserProfileId) && accessChannel.type === 'dm' && addressed.length === 1) {
+    const peer = await directBrowserConversationAgent(env.DB, accessChannelId, message.authorId)
+    if (peer?.id === addressed[0]!.id) {
+      const shared = message.useSharedBrowser ? await agentBrowserProfile(env.DB, accessChannelId, message.authorId, peer.id) : undefined
+      const selected = message.browserProfileId ?? shared
+      if (selected && !(await hiddenSections(env.DB)).includes('browser')) browserProfileId = selected
+    }
+  }
   await Promise.allSettled(addressed.map(async ({ id }) => {
     const stub = asRpc<{
       receiveMessage: (input: AgentReceiveMessage) => Promise<string>
@@ -108,7 +113,7 @@ export async function signalAgentsForMessage(env: ZugoidEnv, message: AgentIngre
       content: message.content,
       hasImages,
       mode: message.mode,
-      browserProfileId: browserRecipient ? message.browserProfileId : undefined,
+      browserProfileId,
     }) } catch {
       // Only a coarse notice is shared: admission errors may include private scope details.
       if (env.CHANNEL_DO) await asRpc<{ fanout: (event: unknown) => Promise<void> }>(env.CHANNEL_DO.getByName(`channel:${message.channelId}`)).fanout({
