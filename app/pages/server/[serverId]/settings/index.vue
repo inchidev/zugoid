@@ -1,5 +1,5 @@
 <script setup lang="ts">
-definePageMeta({ middleware: ['auth', 'manage-server-settings'] })
+definePageMeta({ middleware: ['auth', 'manage-server-settings'], browserTitle: 'Server settings' })
 
 const route = useRoute()
 const { serverId } = useServer()

@@ -12,6 +12,7 @@ import { hasPermission, Permission } from '~~/shared/permissions'
 import { isConversationSearchShortcut } from '~~/shared/shortcuts'
 import { liveJoinLabel, liveKindFor, liveStartLabel } from '~~/shared/live'
 import { threadTitle } from '~~/shared/threads'
+import { useBrowserPageTitle } from '~/composables/useBrowserTabTitle'
 import { PENDING_THREAD_PREFIX } from '~/stores/ui'
 
 const route = useRoute()
@@ -55,8 +56,6 @@ const dmsQ = useQuery({
   queryKey: ['dms'],
   queryFn: () => api<{ channels: ChannelDTO[] }>('/api/dms'),
 })
-const attention = useAttention()
-watch([() => channelsQ.data.value, () => dmsQ.data.value], () => attention.sync(), { deep: true })
 const oneQ = useQuery({
   queryKey: computed(() => ['channel', channelId.value]),
   queryFn: () => api<{ channel: ChannelDTO; frozen?: boolean }>(`/api/channels/${channelId.value}`),
@@ -84,6 +83,7 @@ const headerName = computed(() => {
   if (!isDm.value) return channel.value?.name || ''
   return channel.value?.title || dmTitle(channel.value?.name, channel.value?.participants ?? [], session.user?.id || '')
 })
+useBrowserPageTitle(route => route.params.channel === channel.value?.id ? headerName.value : undefined)
 const frozen = computed(() => Boolean(oneQ.data.value?.frozen || channel.value?.frozen || ui.dmFrozen))
 const { can, canAnyProject, mine } = usePermissions(members)
 /** Writing Tasks anywhere offers Create task on messages; the board is chosen in the form. */

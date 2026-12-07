@@ -1,6 +1,6 @@
 <script setup lang="ts">
-definePageMeta({ layout: 'auth', middleware: ['auth'] })
-useHead({ title: 'Finish GitHub connection', meta: [{ name: 'referrer', content: 'no-referrer' }, { name: 'robots', content: 'noindex' }] })
+definePageMeta({ layout: 'auth', middleware: ['auth'], browserTitle: 'Finish GitHub connection' })
+useHead({ meta: [{ name: 'referrer', content: 'no-referrer' }, { name: 'robots', content: 'noindex' }] })
 const route = useRoute()
 const { api } = useApi()
 const resuming = ref(false), failure = ref('')

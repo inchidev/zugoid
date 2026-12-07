@@ -70,13 +70,13 @@ defineShortcuts({
 
 <template>
   <div v-if="ui.threadId" class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Thread">
-    <div class="flex min-w-0 shrink-0 items-center gap-2 border-b border-default px-2 py-1">
+    <header class="flex min-w-0 shrink-0 items-center gap-2 border-b border-default px-2 py-1">
       <UTooltip text="Back to threads">
         <UButton class="size-10 shrink-0 justify-center md:size-8" size="sm" color="neutral" variant="ghost" icon="i-ph-arrow-left" aria-label="Back to threads" @click="close" />
       </UTooltip>
       <span class="min-w-0 truncate text-sm font-semibold">{{ threadTitle }}</span>
       <ChatAttentionControls v-if="threadId" :channel-id="threadId" thread class="ml-auto" />
-    </div>
+    </header>
     <LayoutLoadError v-if="threadQ.error.value" inline class="shrink-0 py-2" message="Thread details did not load." :retry="threadQ.refetch" />
     <div v-if="creating" class="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-muted" role="status">
       <UIcon name="i-ph-circle-notch" class="size-5 animate-spin" />

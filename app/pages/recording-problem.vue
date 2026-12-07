@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The phone's Shortcut opens whatever the upload answers, so a refused upload lands here. Only a code comes from the address.
-definePageMeta({ layout: 'auth' })
+definePageMeta({ layout: 'auth', browserTitle: 'Recording not saved' })
 
 const PROBLEMS: Record<string, { title: string; detail: string }> = {
   unauthorized: { title: 'That link doesn’t work', detail: 'It is mistyped or turned off, or you have left its Space. Make a new link in Settings → Connections → Shortcut, and add the Shortcut again with it.' },
@@ -14,7 +14,6 @@ const PROBLEMS: Record<string, { title: string; detail: string }> = {
 }
 const route = useRoute()
 const problem = computed(() => PROBLEMS[String(route.query.why)] ?? { title: 'The upload did not work', detail: 'Nothing was saved. Share it again in a moment.' })
-useHead({ title: 'Recording not saved' })
 </script>
 
 <template>
