@@ -321,7 +321,7 @@ watch(nav.inviteOpen, (open) => {
       </div>
     </div>
     <div
-      class="shrink-0 flex-col border-t border-default bg-default px-2 py-2 md:flex md:bg-muted md:pb-[max(0.5rem,var(--df-safe-area-bottom))] dark:bg-black"
+      class="shrink-0 flex-col bg-default px-2 py-2 md:flex md:bg-muted md:pb-[max(0.5rem,var(--df-safe-area-bottom))] dark:bg-black"
       :class="showSections ? 'flex gap-1' : 'hidden'"
     >
       <UButton
