@@ -9,6 +9,7 @@ const props = defineProps<{
 }>()
 
 const { api } = useApi()
+const { change } = useSavedItems()
 const qc = useQueryClient()
 const toast = useToast()
 const saving = ref(false)
@@ -23,13 +24,14 @@ async function toggle() {
   if (saving.value) return
   saving.value = true
   try {
-    if (bookmarked.value) {
+    if (props.targetType === 'item') await change({ kind: 'item', id: props.targetId }, bookmarked.value)
+    else if (bookmarked.value) {
       await api(`/api/data-bookmarks/${props.targetType}/${encodeURIComponent(props.targetId)}`, { method: 'DELETE' })
     }
     else {
       await api('/api/data-bookmarks', { method: 'POST', body: { targetType: props.targetType, targetId: props.targetId } })
     }
-    await qc.invalidateQueries({ queryKey: ['data-resources'] })
+    if (props.targetType !== 'item') await qc.invalidateQueries({ queryKey: ['data-resources'] })
   }
   catch (error) { toast.add({ title: errorMessage(error), color: 'error' }) }
   finally { saving.value = false }

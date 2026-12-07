@@ -1,5 +1,6 @@
 import type { PublicUser, UserKind } from '../../shared/types'
 import type { AuthorizationContext } from '../../shared/authorization'
+import { personalAgentExcludedSql } from './personal-agent-access'
 import { spaceSql } from '../../shared/spaces'
 
 export type DmSearchMember = PublicUser & {
@@ -24,7 +25,7 @@ export async function searchDmMembers(database: D1Database, viewerId: string, qu
   const statement = database.prepare(
      `SELECT u.id, u.kind, u.display_name, u.avatar_r2_key, u.handle, u.nickname
      FROM users u
-     WHERE u.status = 'active' AND u.id IN (SELECT user_id FROM space_members WHERE space_id IN (${spaceSql(auth)})) AND u.id <> ? ${kindFilter} ${kind ? 'AND u.kind = ?' : ''} ${filter}
+     WHERE u.status = 'active' AND u.id IN (SELECT user_id FROM space_members WHERE space_id IN (${spaceSql(auth)})) AND u.id <> ? AND ${personalAgentExcludedSql('u.id')} ${kindFilter} ${kind ? 'AND u.kind = ?' : ''} ${filter}
      ORDER BY COALESCE(u.nickname, u.display_name), u.id
      LIMIT 20`,
   )

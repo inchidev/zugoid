@@ -1,3 +1,4 @@
+import { modelProposals } from '../server/utils/server-setup'
 import { previousRunTranscript } from '../server/utils/agent-context'
 import { runReport, safeRunProgress } from '../server/utils/agent-tool-security'
 import { fileStorage } from '../shared/file-storage'
@@ -305,9 +306,13 @@ export class AgentRunDurableObject extends DurableObject<ZugoidEnv> {
     if (run.status === 'completed' && await this.ctx.storage.get<boolean>('external') === true) return
     const { text } = await runReport(this.env, run)
     if (!text) return
-    const proposals = run.sourceMessageId ? await scheduleProposals(this.env, run) : []
-    const reviewLink = proposals[0] ? `\n\n[Review proposed schedule](/runs/${run.id}?scheduleProposal=${proposals[0].id})` : ''
-    const content = text.slice(0, 12000 - reviewLink.length) + reviewLink
+    const [proposals, models] = run.sourceMessageId ? await Promise.all([scheduleProposals(this.env, run), modelProposals(this.env, run)]) : [[], []]
+    const reviewLinks = [
+      proposals[0] && `[Review proposed schedule](/runs/${run.id}?scheduleProposal=${proposals[0].id})`,
+      models[0] && `[Review proposed model change](/runs/${run.id}#model-${models[0].id})`,
+    ].filter(Boolean)
+    const review = reviewLinks.length ? `\n\n${reviewLinks.join(' · ')}` : ''
+    const content = text.slice(0, 12000 - review.length) + review
     await asRpc<{ postAgentMessage: (input: { agentId: string; content: string; sourceRunId: string }) => Promise<unknown> }>(this.env.CHANNEL_DO.getByName(`channel:${run.channelId}`))
       .postAgentMessage({ agentId: run.agentId, content, sourceRunId: run.id })
   }

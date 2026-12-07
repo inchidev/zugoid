@@ -35,7 +35,7 @@ export async function loadDataResources(env: ZugoidEnv, userId?: string, spaces?
     userId
       ? env.DB.prepare(
           `SELECT target_type as targetType, target_id as targetId, position, created_at as createdAt
-           FROM data_bookmarks WHERE user_id = ? ORDER BY position, created_at`,
+           FROM data_bookmarks WHERE user_id = ? AND target_type IN ('item','database_view') ORDER BY position, created_at`,
         ).bind(userId).all<DataBookmarkDTO>()
       : Promise.resolve({ results: [] as DataBookmarkDTO[] }),
   ])

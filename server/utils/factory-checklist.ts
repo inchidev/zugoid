@@ -2,6 +2,7 @@ import type { ZugoidEnv } from '../../workers/env'
 import { aiProvider } from '../../workers/env'
 import type { AuthorizationContext } from '../../shared/authorization'
 import { Permission } from '../../shared/permissions'
+import { personalAgentExcludedSql } from './personal-agent-access'
 import { spaceSql } from '../../shared/spaces'
 
 export type FactoryChecklistStep = 'models' | 'agent' | 'git' | 'computer' | 'project' | 'repository' | 'access' | 'run'
@@ -20,14 +21,14 @@ export async function factoryChecklist(env: ZugoidEnv, auth: Pick<AuthorizationC
   const spaces = spaceSql(auth)
   const row = await env.DB.prepare(`SELECT
     (SELECT count(*) FROM server_settings WHERE key LIKE 'agents.provider.%' AND json_extract(value,'$.secret') IS NOT NULL AND COALESCE(json_extract(value,'$.enabled'),1)<>0) AS providers,
-    (SELECT count(*) FROM agents a JOIN users u ON u.id=a.user_id WHERE a.status='active' AND a.archived_at IS NULL AND u.status='active' AND a.user_id IN (SELECT user_id FROM space_members WHERE space_id IN (${spaces}))) AS agents,
+    (SELECT count(*) FROM agents a JOIN users u ON u.id=a.user_id WHERE a.status='active' AND a.archived_at IS NULL AND u.status='active' AND ${personalAgentExcludedSql('a.user_id')} AND a.user_id IN (SELECT user_id FROM space_members WHERE space_id IN (${spaces}))) AS agents,
     (SELECT count(*) FROM git_connections WHERE enabled=1)+(SELECT count(*) FROM project_repositories WHERE provider='artifacts') AS git,
     (SELECT count(*) FROM compute_nodes WHERE enabled=1) AS computers,
     (SELECT count(*) FROM projects WHERE archived_at IS NULL AND space_id IN (${spaces})) AS projects,
     (SELECT r.project_id FROM project_repositories r JOIN projects p ON p.id=r.project_id WHERE p.archived_at IS NULL AND p.space_id IN (${spaces}) ORDER BY r.created_at LIMIT 1) AS repositoryProject,
     (SELECT id FROM projects WHERE archived_at IS NULL AND space_id IN (${spaces}) ORDER BY created_at LIMIT 1) AS firstProject,
     EXISTS(SELECT 1 FROM agents a JOIN users u ON u.id=a.user_id
-      WHERE a.status='active' AND a.archived_at IS NULL AND u.status='active' AND a.user_id IN (SELECT user_id FROM space_members WHERE space_id IN (${spaces})) AND (
+      WHERE a.status='active' AND a.archived_at IS NULL AND u.status='active' AND ${personalAgentExcludedSql('a.user_id')} AND a.user_id IN (SELECT user_id FROM space_members WHERE space_id IN (${spaces})) AND (
         (SELECT (permissions_bitmask & ?1)=?1 FROM roles WHERE id=u.role_id)
         OR EXISTS(SELECT 1 FROM grants g JOIN project_policies pp ON pp.id=g.policy_id
           JOIN project_repositories r ON r.project_id=g.project_id JOIN projects p ON p.id=g.project_id

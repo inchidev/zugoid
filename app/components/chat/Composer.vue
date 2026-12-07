@@ -35,6 +35,8 @@ const props = defineProps<{
   deliver?: boolean
 }>()
 
+const emit = defineEmits<{ browserUsed: [] }>()
+
 const MAX_LENGTH = 2000
 const MAX_FILES = 8
 const isMobile = useIsMobile()
@@ -400,6 +402,8 @@ async function submit() {
   const members = props.members.map((m) => ({ id: m.user.id, displayName: m.user.displayName, nickname: m.nickname }))
   const content = replaceShortcodes(applyMentionTokens(submission.draft, members, roles.value, groups.value)).trim()
   if (!content && !submission.files.length) return
+  const browserProfileId = props.browserProfileId
+  if (browserProfileId) emit('browserUsed')
 
   const clientId = newId()
   const replyTo = submission.replyToId ? cachedMessages().find(message => message.id === submission.replyToId) : undefined
@@ -456,7 +460,7 @@ async function submit() {
     replyToId: submission.replyToId ?? undefined,
     clientId,
     attachmentIds: attachmentIds.length ? attachmentIds : undefined,
-    browserProfileId: props.browserProfileId,
+    browserProfileId,
     agentMode: props.agentId ? 'queue' : (props.agentBusy || toolbarBusy.value) ? agentMode.value : undefined,
     ...props.deliver === undefined ? {} : { deliver: props.deliver },
   })

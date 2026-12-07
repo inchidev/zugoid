@@ -5,6 +5,7 @@ import { getServerId } from '../../shared/server-id'
 import { requireUser } from './auth'
 import { cf, fail } from './cf'
 import { requireChannelAccessForMember, requireMemberForUser } from './channel-access'
+import { recordingKeyOf } from './recording-keys'
 import { requestSpace } from './route-gate'
 export type { ServerMembership as Membership, ServerChannelAccess as ChannelAccess } from './channel-access'
 
@@ -15,6 +16,15 @@ export async function requireMember(event: H3Event, serverId: string, flag?: Per
   const path = event.path.split('?')[0]!
   if (!/^\/api\/boards\/[^/]+\/tasks(?:\/reorder)?$/u.test(path) && (event.method !== 'GET' || !path.match(/^\/api\/servers\/[^/]+\/(boards|documents|databases|canvases)$/u))) {
     await authorizeResourceRequest(cf(event).env, member.authorization, path)
+  }
+  return member
+}
+
+export async function requireHumanMember(event: H3Event, serverId: string) {
+  const member = await requireMember(event, serverId)
+  const { credential, delegation } = member.authorization
+  if (member.user.kind !== 'human' || credential.kind !== 'session' || delegation || recordingKeyOf(event)) {
+    fail(403, 'forbidden', 'Sign in with your own Account')
   }
   return member
 }

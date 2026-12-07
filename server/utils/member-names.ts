@@ -1,3 +1,4 @@
+import { personalAgentExcludedSql } from './personal-agent-access'
 import { extractMentionIds, extractRoleMentionIds, humanizeMentions, roleDisplayName } from '../../shared/mentions'
 import type { ZugoidEnv } from '../../workers/env'
 import { fail } from './cf'
@@ -31,7 +32,7 @@ export function memberNameKey(name: string): string {
 }
 
 async function nameTaken(env: ZugoidEnv, key: string, exceptId: string, agentsOnly: boolean) {
-  const rows = (await env.DB.prepare(`SELECT display_name AS displayName, nickname FROM users WHERE status<>'removed' AND id<>? ${agentsOnly ? "AND kind='agent'" : ''}`)
+  const rows = (await env.DB.prepare(`SELECT display_name AS displayName, nickname FROM users WHERE status<>'removed' AND id<>? AND ${personalAgentExcludedSql('users.id')} ${agentsOnly ? "AND kind='agent'" : ''}`)
     .bind(exceptId).all<{ displayName: string; nickname: string | null }>()).results ?? []
   return rows.some(row => memberNameKey(row.displayName) === key || (row.nickname !== null && memberNameKey(row.nickname) === key))
 }

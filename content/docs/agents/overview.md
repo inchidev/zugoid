@@ -35,7 +35,17 @@ Which items you see depends on your Role. **Agents** needs **Manage agents**; **
 - **Direct Message:** open the **Agents** rail section and select an Agent. Each message you send starts a reply Thread; replies in that Thread keep using it.
 - **Mention:** mention the Agent directly in a channel it can access. Only a direct mention addresses an Agent; role mentions and `@channel` or `@here` never wake one. Agent replies go into a Thread.
 
-People need **Use agents** in their Role, or in a Project policy, to find and talk to Agents. Without it, Agents are hidden from them.
+People need **Use agents** in their Role, or in a Project policy, to find and talk to shared Agents.
+
+## My agent
+
+Open **Agents → My agent** for a private conversation. The Server creates your Agent the first time you open it. If you belong to several Spaces, choose where its conversation will live. The Agent uses the Server’s default model until you choose a model for the conversation. Its tools follow the permissions you have in that Space.
+
+If **Manage agents** is available to you, you can also choose an unused built-in Agent you created. It keeps its name, instructions and model when it becomes personal.
+
+The Server Owner can start from **Server settings → Agents & code → Agent setup** and ask My agent what to configure next. A proposed default model change shows the previous and proposed values. The Owner applies it from the Run review.
+
+In a direct Agent conversation, **Browser → Use for next message** gives that Run access to the selected Cloud Browser profile. Choose the option again to share it in a later Run.
 
 In a one-to-one Agent conversation, the toolbar above the composer lets you:
 

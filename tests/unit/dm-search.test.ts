@@ -35,6 +35,7 @@ beforeEach(() => {
       status TEXT NOT NULL,
       nickname TEXT
     );
+    CREATE TABLE personal_agents (member_id TEXT PRIMARY KEY, agent_id TEXT UNIQUE NOT NULL);
     CREATE TABLE auth_users (id TEXT PRIMARY KEY);
     CREATE TABLE space_members (space_id TEXT NOT NULL DEFAULT '00000000-0000-4000-8000-00000000000d', user_id TEXT NOT NULL);
     CREATE TRIGGER users_in_space AFTER INSERT ON users BEGIN INSERT INTO space_members(user_id) VALUES (NEW.id); END;

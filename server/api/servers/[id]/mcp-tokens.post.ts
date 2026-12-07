@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { MCP_DEFAULT_TOKEN_SCOPES, MCP_SCOPES } from '../../../../shared/mcp'
 import { spaceResourceDenied } from '../../../../shared/spaces'
 import { cf, fail } from '../../../utils/cf'
+import { requireSharedAgent } from '../../../utils/personal-agent-access'
 import { requireMember } from '../../../utils/guards'
 import { sharedSpaceId } from '../../../utils/space-access'
 import { issueMcpAccessToken } from '../../../utils/mcp-access'
@@ -23,6 +24,7 @@ export default defineEventHandler(async (event) => {
   const body = parseBody(bodySchema, await readBody(event))
   const { env } = cf(event)
   const subjectId = body.subjectId ?? actor.user.id
+  await requireSharedAgent(env, subjectId)
   // Reads as the same refusal issuing gives to someone who is not a Member.
   if (spaceResourceDenied(actor.authorization, 'agents', subjectId) || !await sharedSpaceId(env, actor.authorization, subjectId)) throw new Error('Token subject and creator must be active server members')
   const token = await issueMcpAccessToken(env, {

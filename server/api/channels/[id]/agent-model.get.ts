@@ -6,8 +6,8 @@ import { requireChannelMember, requireMember } from '../../../utils/guards'
 import { cf } from '../../../utils/cf'
 export default defineEventHandler(async event => {
   const id = getRouterParam(event, 'id')!
-  const actor = await requireMember(event, await getServerId(cf(event).env.DB), Permission.useAgents)
-  await requireChannelMember(event, id)
+  const actor = await requireChannelMember(event, id)
+  if (!actor.personalAgent) await requireMember(event, await getServerId(cf(event).env.DB), Permission.useAgents)
   const { env } = cf(event)
   const override = await agentConversationModel(env, id)
   const profile = override ? null : await env.DB.prepare("SELECT a.model FROM channels c JOIN channels root ON root.id=COALESCE(c.parent_id,c.id) JOIN channel_members cm ON cm.channel_id=root.id JOIN agents a ON a.user_id=cm.user_id WHERE c.id=? AND root.type='dm' LIMIT 1").bind(id).first<{ model: string }>()

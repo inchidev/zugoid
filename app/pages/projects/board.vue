@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useSavedItems } from '~/composables/useSavedItems'
 import { useSafeLocalStorage } from '~/composables/useSafeLocalStorage'
 import { useSwipeToClose } from '~/composables/useSwipeToClose'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
@@ -746,6 +747,8 @@ const boardMenu = computed(() => [[
   { label: 'Delete', icon: 'i-ph-trash', color: 'error' as const, onSelect: deleteBoard },
 ]])
 const taskSwipe = useSwipeToClose(() => { selectedTaskId.value = null })
+const { saveForLater } = useSavedItems()
+
 </script>
 
 <template>
@@ -958,6 +961,9 @@ const taskSwipe = useSwipeToClose(() => { selectedTaskId.value = null })
 
     <USlideover :open="Boolean(selectedTaskId)" :title="selectedTask ? taskLabel(selectedTask) : 'Task'" :description="selectedTask ? taskPlace.map(crumb => crumb.label).join(' / ') : undefined" :ui="{ content: 'w-full max-w-2xl' }" @update:open="value => { if (!value) selectedTaskId = null }">
       <template #body>
+        <div v-if="selectedTask" class="mb-3 flex justify-end">
+          <UButton label="Save for later" icon="i-ph-bookmark-simple" color="neutral" variant="ghost" size="sm" @click="saveForLater({ kind: 'task', id: selectedTask.id })" />
+        </div>
         <div class="contents" v-on="taskSwipe">
         <template v-if="isMobile && selectedTask">
           <div v-if="taskVideo || taskPictures.length" class="-mx-4 -mt-4 mb-3 bg-black">

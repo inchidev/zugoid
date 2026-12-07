@@ -43,6 +43,14 @@ const next = computed(() => steps.find(step => !checklist.value?.steps[step.key]
 
 <template>
   <SettingsHeader title="Agent setup" description="Set up your Server for agent work. Steps are checked off as you complete them." />
+  <UButton
+    v-if="checklist?.steps.models"
+    class="mt-4"
+    label="Set up with My agent"
+    icon="i-ph-sparkle"
+    variant="soft"
+    @click="openPage('/agents/mine?setup=1')"
+  />
   <LayoutSkeleton v-if="isPending" variant="nav" class="mt-6" :rows="4" />
   <LayoutLoadError v-else-if="isError" message="Agent setup did not load." :retry="refetch" />
   <section v-else-if="checklist" aria-labelledby="agent-setup-progress" class="mt-6 rounded-lg border border-default px-4 sm:px-5">

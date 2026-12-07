@@ -2,12 +2,13 @@ import { requireProject } from './project-service'
 import { taskPermissionAllowed } from './task-policy'
 import { parseResourceAccess } from '../../shared/resource-access'
 import { getServerId } from '../../shared/server-id'
-import { eq, getTableColumns, inArray } from 'drizzle-orm'
+import { eq, getTableColumns, inArray, sql } from 'drizzle-orm'
 import { channels, channelMembers, spaceMembers, users } from '../../drizzle/schema'
 import { CHANNEL_ROLE_OVERRIDE_SQL, resolveChannelPermissions } from '../../shared/channel-permissions'
 import { ALL_PERMISSIONS, directMessagePermissions, hasPermission, Permission, type PermissionFlag } from '../../shared/permissions'
 import { mailboxGrantPermissionSql, mailPermissionAllows } from '../../shared/mail'
 import type { ChannelType, MailboxPermission, PublicUser } from '../../shared/types'
+import { personalAgentOwnerSql, personalDmAccess } from './personal-agent-access'
 import { dmFrozen } from '../../shared/dm'
 import { ARCHIVED_CHANNEL_WITHHELD, CHANNEL_ARCHIVED_CODE, CHANNEL_ARCHIVED_MESSAGE } from '../../shared/channel-archive'
 import type { AuthorizationContext } from '../../shared/authorization'
@@ -32,6 +33,7 @@ export type ServerMembership = {
 export type ServerChannelAccess = ServerMembership & {
   channel: typeof channels.$inferSelect
   accessRootType: ChannelType
+  personalAgent?: boolean
   frozen: boolean
   /** When the channel, or a Thread's parent channel, was archived. */
   archivedAt: string | null
@@ -174,11 +176,15 @@ export async function requireChannelAccessForMember(env: ZugoidEnv, member: Serv
   if (rootType === 'dm') {
     const [parts, userRows, inSpace] = await db.batch([
       db.select().from(channelMembers).where(eq(channelMembers.channelId, accessRoot.id)),
-      db.select().from(users).where(inArray(users.id, db.select({ id: channelMembers.userId }).from(channelMembers).where(eq(channelMembers.channelId, accessRoot.id)))),
+      db.select({ ...getTableColumns(users), personalMemberId: sql<string | null>`${sql.raw(personalAgentOwnerSql('users.id'))}` })
+        .from(users).where(inArray(users.id, db.select({ id: channelMembers.userId }).from(channelMembers).where(eq(channelMembers.channelId, accessRoot.id)))),
       db.select({ userId: spaceMembers.userId }).from(spaceMembers).where(eq(spaceMembers.spaceId, accessRoot.spaceId)),
     ])
     const participants = userRows.map(toPublicUser)
-    const canManageAgents = baseMember.isOwner || hasPermission(baseMember.perms, Permission.useAgents)
+    const privacy = personalDmAccess(user.id, parts.map(part => part.userId), userRows)
+    if (privacy === 'denied') fail(404, 'not_found', 'Channel not found')
+    const personalAgent = privacy === 'personal' && user.kind === 'human'
+    const canManageAgents = personalAgent || baseMember.isOwner || hasPermission(baseMember.perms, Permission.useAgents)
     if (user.kind !== 'agent' && participants.some(participant => participant.kind === 'agent') && !canManageAgents) {
       fail(404, 'not_found', 'Channel not found')
     }
@@ -201,6 +207,7 @@ export async function requireChannelAccessForMember(env: ZugoidEnv, member: Serv
       isOwner: baseMember.isOwner,
       channel,
       accessRootType: rootType,
+      personalAgent,
       frozen,
       archivedAt: null,
       participants,

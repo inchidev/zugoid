@@ -19,6 +19,7 @@ const props = defineProps<{
   browserProfileId?: BrowserProfileId
   besideBrowser?: boolean
 }>()
+const emit = defineEmits<{ browserUsed: [] }>()
 const ui = useUiStore()
 // A thread can take most of the window; the conversation beside it keeps room to read.
 const { width: windowWidth } = useWindowSize()
@@ -142,6 +143,7 @@ defineShortcuts({
       :browser-profile-id="browserProfileId"
       :primary="besideBrowser"
       placeholder="Reply in thread"
+      @browser-used="emit('browserUsed')"
     >
       <template #activity><ChatAgentActivity :channel-id="threadId" :members="members" :send="send as (msg: ClientMsg) => void" :can-approve="canApproveAgent" /></template>
     </ChatComposer>

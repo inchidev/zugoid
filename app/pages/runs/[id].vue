@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { DefaultModelProposal } from '~~/shared/server-setup'
 import { displayAgentPrompt } from '~~/shared/agent-images'
 import type { RunPublication } from '~~/shared/run-publication'
 import type { ToolSecurityStatus } from '~~/server/utils/agent-tool-security'
@@ -44,7 +45,7 @@ async function downloadFiles() {
 }
 const runQ = useQuery({
   queryKey: computed(() => ['agent-run', route.params.id]),
-  queryFn: () => api<{ proposedSchedules: ScheduleProposal[]; agentName?: string | null; task?: { id: string; number: number; title: string } | null; outward: { id: string; kind: string; status: string; sha: string | null; title: string | null; decidedAt: string | null; message: string | null; pullUrl: string | null; createdAt: string }[]; publicationHistory: { id: string; status: string; decidedAt: string | null; decidedBy: string | null }[]; publication: RunPublication | null; security: ToolSecurityStatus; delivery: RunDelivery | null; run: Omit<AgentRun, 'instructions' | 'mandateJson' | 'environmentJson' | 'filesKey'> & { hasFiles: boolean; hasFactory: boolean }; canCancel: boolean; canRetry: boolean; modelCalls: { callNumber: number; model: string; status: string; startedAt: string; completedAt: string | null; totalTokens: number | null; error: string | null }[]; events: { sequence: number; event: { type: string; text?: string; message?: string; name?: string; purpose?: string }; createdAt: string }[] }>(`/api/agent-runs/${route.params.id}`),
+  queryFn: () => api<{ proposedModels: DefaultModelProposal[]; proposedSchedules: ScheduleProposal[]; agentName?: string | null; task?: { id: string; number: number; title: string } | null; outward: { id: string; kind: string; status: string; sha: string | null; title: string | null; decidedAt: string | null; message: string | null; pullUrl: string | null; createdAt: string }[]; publicationHistory: { id: string; status: string; decidedAt: string | null; decidedBy: string | null }[]; publication: RunPublication | null; security: ToolSecurityStatus; delivery: RunDelivery | null; run: Omit<AgentRun, 'instructions' | 'mandateJson' | 'environmentJson' | 'filesKey'> & { hasFiles: boolean; hasFactory: boolean }; canCancel: boolean; canRetry: boolean; modelCalls: { callNumber: number; model: string; status: string; startedAt: string; completedAt: string | null; totalTokens: number | null; error: string | null }[]; events: { sequence: number; event: { type: string; text?: string; message?: string; name?: string; purpose?: string }; createdAt: string }[] }>(`/api/agent-runs/${route.params.id}`),
   refetchInterval: query => ['queued', 'running'].includes(query.state.data?.run.status ?? '') || query.state.data?.delivery?.reportStatus === 'pending' || query.state.data?.delivery?.taskStatus === 'pending' ? 2000 : false,
 })
 const run = computed(() => runQ.data.value?.run)
@@ -93,6 +94,20 @@ async function publicationAction(decision?: 'approve' | 'reject') {
   finally { publicationBusy.value = false }
 }
 const outwardLabels: Record<string, string> = { publish: 'Push and pull request', plan: 'Plan', window: 'Network window', merge: 'Merge' }
+const applyingModel = ref<string>()
+const modelError = ref('')
+async function applyModel(proposal: DefaultModelProposal) {
+  if (applyingModel.value || proposal.applied) return
+  modelError.value = ''
+  applyingModel.value = proposal.id
+  try {
+    await api(`/api/agent-runs/${route.params.id}/default-model`, { method: 'POST', body: { proposalId: proposal.id } })
+    await runQ.refetch()
+  }
+  catch (error) { modelError.value = errorMessage(error) }
+  finally { applyingModel.value = undefined }
+}
+
 </script>
 
 <template>
@@ -155,6 +170,16 @@ const outwardLabels: Record<string, string> = { publish: 'Push and pull request'
       </section>
       <section class="space-y-2"><h2 class="text-sm font-medium">Instruction</h2><p class="whitespace-pre-wrap text-sm text-muted">{{ displayAgentPrompt(run.prompt) }}</p></section>
       <section v-if="runQ.data.value?.modelCalls?.length" class="space-y-2"><h2 class="text-sm font-medium">Model requests</h2><ol class="space-y-2"><li v-for="call in runQ.data.value.modelCalls" :key="call.callNumber" class="rounded border border-default p-3 text-sm"><p class="break-all">#{{ call.callNumber }} · {{ call.model }} · {{ call.status }}</p><p class="text-xs text-muted">{{ new Date(call.startedAt).toLocaleString() }} · {{ call.totalTokens ?? 'reserved' }} tokens</p><p v-if="call.error" class="text-error">{{ call.error }}</p></li></ol></section>
+      <section v-for="proposal in runQ.data.value?.proposedModels ?? []" :id="`model-${proposal.id}`" :key="proposal.id" class="space-y-3 rounded-lg border border-default p-4">
+        <h2 class="text-sm font-semibold">Change the Server default model</h2>
+        <dl class="grid gap-2 text-sm sm:grid-cols-2">
+          <div><dt class="text-muted">Before</dt><dd class="break-words">{{ proposal.previousLabel }}</dd></div>
+          <div><dt class="text-muted">Proposed</dt><dd class="break-words">{{ proposal.label }}</dd></div>
+        </dl>
+        <p v-if="modelError" role="alert" class="text-sm text-error">{{ modelError }}</p>
+        <p v-if="proposal.applied" role="status" class="text-sm text-success">Default model updated.</p>
+        <UButton v-else label="Apply default model" :loading="applyingModel === proposal.id" :disabled="Boolean(applyingModel)" @click="applyModel(proposal)" />
+      </section>
       <SchedulesProposal
         v-for="proposal in runQ.data.value?.proposedSchedules ?? []"
         :key="proposal.id"

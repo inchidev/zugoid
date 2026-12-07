@@ -1,3 +1,4 @@
+import { personalAgentExcludedSql } from './personal-agent-access'
 import { ensureFirstBoard } from './project-service'
 import { newId, nowIso } from '../../shared/ids'
 import { hasPermission, Permission } from '../../shared/permissions'
@@ -159,7 +160,7 @@ export async function joinSpace(env: ZugoidEnv, member: ServerMembership, spaceI
 export async function listSpaceMembers(env: ZugoidEnv, member: ServerMembership, spaceId: string) {
   await load(env, member, spaceId)
   const rows = await env.DB.prepare(`SELECT u.id, COALESCE(u.nickname, u.display_name) AS displayName, u.kind, m.role FROM space_members m JOIN users u ON u.id = m.user_id
-    WHERE m.space_id = ? AND u.status = 'active' ORDER BY displayName, u.id`).bind(spaceId).all<{ id: string; displayName: string; kind: string; role: SpaceRole }>()
+    WHERE m.space_id = ? AND u.status = 'active' AND ${personalAgentExcludedSql('u.id')} ORDER BY displayName, u.id`).bind(spaceId).all<{ id: string; displayName: string; kind: string; role: SpaceRole }>()
   return rows.results ?? []
 }
 

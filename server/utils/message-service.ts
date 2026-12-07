@@ -1,3 +1,4 @@
+import { requireSharedAgent } from './personal-agent-access'
 import { and, desc, eq, like, lt, sql } from 'drizzle-orm'
 import { deliveredMessage } from '../../workers/customer-delivery'
 import { z } from 'zod'
@@ -489,6 +490,7 @@ export async function openDirectMessage(env: ZugoidEnv, actor: Membership, userI
   if (userId === actor.user.id) fail(400, 'bad_request', 'Cannot DM yourself')
   const other = (await getDb(env.DB).select().from(users).where(and(eq(users.id, userId), eq(users.status, 'active'))).limit(1))[0]
   if (!other) fail(404, 'not_found', 'Member not found')
+  if (other.kind === 'agent') await requireSharedAgent(env, userId)
   if (other.kind === 'agent' && !actor.isOwner && !hasPermission(actor.perms, Permission.useAgents)) {
     fail(403, 'forbidden', 'Use agents permission is required to add an Agent')
   }

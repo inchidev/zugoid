@@ -1,12 +1,18 @@
 import { parseResourceAccess } from '../../shared/resource-access'
 import { getServerId } from '../../shared/server-id'
-import { ALL_PERMISSIONS } from '../../shared/permissions'
+import { ALL_PERMISSIONS, Permission } from '../../shared/permissions'
 import type { AuthorizationContext, CredentialKind, ServerAction } from '../../shared/authorization'
 import type { McpScope } from '../../shared/mcp'
 import type { ZugoidEnv } from '../../workers/env'
 import { loadProjectPolicies } from './project-policies'
 import { loadAgentAccess } from './agent-access'
+import { personalAgentOwnerSql } from './personal-agent-access'
 import { loadSpaceBoundary } from './space-access'
+
+// Each call is also constrained by the human Member’s current permissions and resource access.
+const personalToolPermissions = Permission.sendMessages | Permission.attachFiles | Permission.browseWeb
+  | Permission.readTasks | Permission.writeTasks | Permission.readProjects | Permission.readData | Permission.writeData
+  | Permission.useGadgets | Permission.manageSchedules
 
 export async function loadAuthorizationContext(
   env: ZugoidEnv,
@@ -22,7 +28,8 @@ export async function loadAuthorizationContext(
   const [row, delegated] = await Promise.all([
     env.DB.prepare(
       `SELECT u.id, u.kind, r.id as roleId, r.name as roleName,
-       r.permissions_bitmask as permissions, r.resource_access_json as resourceAccessJson, w.owner_id as ownerId
+       r.permissions_bitmask as permissions, r.resource_access_json as resourceAccessJson, w.owner_id as ownerId,
+       ${personalAgentOwnerSql('u.id')} AS personalMemberId
        FROM users u
        JOIN roles r ON r.id = u.role_id
        JOIN server w ON w.id = ?
@@ -35,6 +42,7 @@ export async function loadAuthorizationContext(
       permissions: number
       resourceAccessJson: string
       ownerId: string
+      personalMemberId: string | null
     }>(),
     input.delegatedBy
       ? env.DB.prepare(
@@ -53,12 +61,13 @@ export async function loadAuthorizationContext(
       : null,
   ])
   if (!row) return null
+  if (row.personalMemberId && (row.personalMemberId !== input.delegatedBy || input.credential.kind !== 'agent_runtime')) return null
   const isOwner = row.ownerId === row.id
   if (input.delegatedBy && !delegated) return null
   const delegatedOwner = Boolean(delegated && delegated.ownerId === input.delegatedBy)
   // Agent access widens what this person may do through this Agent only. The Owner needs none.
   const [agentAccess, principalPolicies, delegatedPolicies, boundary] = await Promise.all([
-    delegated && row.kind === 'agent' && !delegatedOwner ? loadAgentAccess(env, row.id, input.delegatedBy!, delegated.roleId) : undefined,
+    delegated && row.kind === 'agent' && !delegatedOwner && !row.personalMemberId ? loadAgentAccess(env, row.id, input.delegatedBy!, delegated.roleId) : undefined,
     loadProjectPolicies(env, row.id, row.roleId),
     input.delegatedBy && delegated ? loadProjectPolicies(env, input.delegatedBy, delegated.roleId) : [],
     loadSpaceBoundary(env, row.id, { delegatedBy: input.delegatedBy }),
@@ -71,7 +80,8 @@ export async function loadAuthorizationContext(
       kind: row.kind,
       roleId: row.roleId,
       roleName: row.roleName,
-      permissions: isOwner ? ALL_PERMISSIONS : row.permissions,
+      permissions: row.personalMemberId ? personalToolPermissions : isOwner ? ALL_PERMISSIONS : row.permissions,
+      ...(row.personalMemberId ? { personalMemberId: row.personalMemberId, personalSetup: delegatedOwner } : {}),
       isOwner,
       resourceAccess: parseResourceAccess(row.resourceAccessJson),
       projectPolicies: principalPolicies,

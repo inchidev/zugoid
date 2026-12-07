@@ -4,6 +4,7 @@ import { agents, roles, users } from '../../../../drizzle/schema'
 import { ALL_PERMISSIONS, hasPermission, Permission } from '../../../../shared/permissions'
 import { requireMember } from '../../../utils/guards'
 import { cf } from '../../../utils/cf'
+import { personalAgentExcludedSql } from '../../../utils/personal-agent-access'
 import { getDb } from '../../../utils/db'
 import { toPublicUser } from '../../../utils/messages'
 import { loadProjectPolicies } from '../../../utils/project-policies'
@@ -40,7 +41,7 @@ export default defineEventHandler(async (event) => {
   }).from(users)
     .innerJoin(roles, eq(roles.id, users.roleId))
     .leftJoin(agents, eq(agents.userId, users.id))
-    .where(and(eq(users.status, 'active'), sql`${users.id} IN (SELECT user_id FROM space_members WHERE space_id IN (${sql.raw(spaceSql(actor.authorization))}))`))
+    .where(and(eq(users.status, 'active'), sql`${users.id} IN (SELECT user_id FROM space_members WHERE space_id IN (${sql.raw(spaceSql(actor.authorization))}))`, sql.raw(personalAgentExcludedSql('users.id'))))
 
   return {
     members: await Promise.all(rows.filter(r => canViewAgents || r.user.kind !== 'agent').map(async (r) => ({

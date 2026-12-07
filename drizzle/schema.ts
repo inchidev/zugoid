@@ -342,6 +342,12 @@ export const agents = sqliteTable('agents', {
   index('agents_status_idx').on(table.status),
 ])
 
+/** One personal Agent for an active human Member, in the Space they first chose. */
+export const personalAgents = sqliteTable('personal_agents', {
+  memberId: text('member_id').primaryKey().references(() => users.id),
+  agentId: text('agent_id').notNull().unique().references(() => agents.userId, { onDelete: 'cascade' }),
+})
+
 /** Server-visible state for active conversational turns. Think remains authoritative for execution. */
 export const agentTurns = sqliteTable('agent_turns', {
   submissionId: text('submission_id').primaryKey(),
@@ -1227,7 +1233,7 @@ export const canvasEdges = sqliteTable('canvas_edges', {
 /** Private, cross-device shortcuts. Target existence is checked at the API boundary. */
 export const dataBookmarks = sqliteTable('data_bookmarks', {
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-  targetType: text('target_type', { enum: ['database_view', 'item'] }).notNull(),
+  targetType: text('target_type', { enum: ['database_view', 'item', 'message', 'task'] }).notNull(),
   targetId: text('target_id').notNull(),
   position: integer('position').notNull().default(0),
   createdAt: text('created_at').notNull().default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`),
@@ -2066,6 +2072,7 @@ export const schema = {
   canvasNodes,
   canvasEdges,
   dataBookmarks,
+  personalAgents,
   dataReferences,
   dataRecordRequests,
   taskBoards,

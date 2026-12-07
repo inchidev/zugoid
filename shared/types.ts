@@ -844,6 +844,7 @@ export type ChannelFileDTO = AttachmentDTO & {
 }
 
 export type ChannelDTO = {
+  personalAgent?: boolean
   id: string
   serverId: string
   name: string

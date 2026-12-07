@@ -6,7 +6,7 @@ import type { LiveJoinOptions } from '../../composables/useLiveSession'
 import type { RealtimeConnection } from '../../composables/useChannelSocket'
 import { serverConnectionKey } from '../../composables/useServerSocket'
 import { dmTitle, isDmType } from '~~/shared/dm'
-import { browserProfileId, type BrowserProfileId } from '~~/shared/browser'
+import type { BrowserProfileId } from '~~/shared/browser'
 import { channelPath } from '~~/shared/paths'
 import { hasPermission, Permission } from '~~/shared/permissions'
 import { isConversationSearchShortcut } from '~~/shared/shortcuts'
@@ -77,11 +77,15 @@ const browserAvailable = computed(() => Boolean(directAgentId.value && others.va
 const browserPanelOpen = ref(false)
 const threadPanelOpen = computed(() => Boolean(ui.rightPanelOpen && ui.rightPanelTab === 'threads' && ui.threadId))
 const threadBesideBrowser = computed(() => browserAvailable.value && browserPanelOpen.value && threadPanelOpen.value && !detailsOverlay.value)
-const selectedBrowserProfile = useSafeLocalStorage<BrowserProfileId | ''>(
-  computed(() => `zugoid:agent-browser-profile:${serverId.value}/${session.user?.id ?? ''}/${channelId.value}`), '',
-)
-const browserProfile = computed(() => browserAvailable.value ? browserProfileId.safeParse(selectedBrowserProfile.value).data : undefined)
-watch(channelId, () => { browserPanelOpen.value = false })
+const selectedBrowserProfile = ref<BrowserProfileId | ''>('')
+const browserGrant = ref<BrowserProfileId>()
+const browserProfile = computed(() => browserAvailable.value ? browserGrant.value : undefined)
+watch([channelId, () => session.user?.id], () => {
+  browserPanelOpen.value = false
+  selectedBrowserProfile.value = ''
+  browserGrant.value = undefined
+})
+watch(selectedBrowserProfile, () => { browserGrant.value = undefined }, { flush: 'sync' })
 const headerName = computed(() => {
   if (!isDm.value) return channel.value?.name || ''
   return channel.value?.title || dmTitle(channel.value?.name, channel.value?.participants ?? [], session.user?.id || '')
@@ -261,7 +265,15 @@ function onReply(id: string) {
 }
 
 // Files dropped anywhere on the conversation attach to the message being written.
-const composer = ref<{ addFiles: (files: File[]) => void } | null>(null)
+const composer = ref<{ addFiles: (files: File[]) => void; focus: () => void } | null>(null)
+const mineForSetup = computed(() => route.query.setup === '1' && channel.value
+  && dmsQ.data.value?.channels.some(dm => dm.id === channel.value?.id && dm.personalAgent)
+  && mine.value?.role.key === 'owner')
+function askAboutSetup() {
+  const draft = ui.composerState(channelId.value).draft
+  if (!draft.trim()) ui.setComposerDraft(channelId.value, 'Help me set up this Server. Check what is already configured and suggest the next step.')
+  composer.value?.focus()
+}
 const dragDepth = ref(0)
 const dropping = computed(() => dragDepth.value > 0)
 function hasFiles(event: DragEvent) {
@@ -519,6 +531,10 @@ defineShortcuts({
         @read="(messageId, generation) => send({ t: 'read', messageId, generation })"
         @retry="retry"
       />
+      <div v-if="mineForSetup" class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-default px-4 py-2">
+        <p class="text-sm text-muted">My agent can check setup and propose changes for you to review.</p>
+        <UButton label="Review Server setup" icon="i-ph-sparkle" color="neutral" variant="outline" size="sm" @click="askAboutSetup" />
+      </div>
       <UAlert v-if="frozen" color="neutral" variant="subtle" title="You can no longer send messages to this user." class="rounded-none shrink-0" />
       <UAlert
         v-if="archived"
@@ -552,6 +568,7 @@ defineShortcuts({
           :placeholder="composerPlaceholder"
           :group-mentions="!isDm"
           :primary="!threadBesideBrowser"
+          @browser-used="browserGrant = undefined"
         >
           <template #activity><ChatAgentActivity :channel-id="channelId" :members="members" :send="send" :can-approve="canApproveAgent" /></template>
         </ChatComposer>
@@ -584,6 +601,7 @@ defineShortcuts({
         :can-pin="canPin"
         :can-moderate="canModerate"
         :can-create-tasks="canCreateTasks"
+        @browser-used="browserGrant = undefined"
       />
       <LayoutMemberRail
         v-else-if="!browserPanelOpen && ((!detailsOverlay && ui.rightPanelOpen) || (detailsOverlay && ui.mobilePane === 'members'))"
@@ -598,7 +616,8 @@ defineShortcuts({
     </Transition>
     <ChatBrowserPanel
       v-if="browserAvailable && browserPanelOpen" :key="channelId" v-model="selectedBrowserProfile"
-      :server-id="serverId" :overlay="detailsOverlay" @close="browserPanelOpen = false"
+      :server-id="serverId" :overlay="detailsOverlay" :granted-profile="browserGrant"
+      @grant="browserGrant = $event" @close="browserPanelOpen = false"
     />
     <LivePrejoinModal
       v-model:open="prejoinOpen"

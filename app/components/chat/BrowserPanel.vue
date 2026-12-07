@@ -3,9 +3,9 @@ import { useQuery } from '@tanstack/vue-query'
 import { useWindowSize } from '@vueuse/core'
 import { browserProfileId, type BrowserProfile, type BrowserProfileId, type BrowserSession } from '~~/shared/browser'
 
-const props = defineProps<{ serverId: string; overlay: boolean }>()
+const props = defineProps<{ serverId: string; overlay: boolean; grantedProfile?: BrowserProfileId }>()
 const selected = defineModel<BrowserProfileId | ''>({ required: true })
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; grant: [profileId: BrowserProfileId | undefined] }>()
 const { api } = useApi()
 const session = useSessionStore()
 const { width: windowWidth } = useWindowSize()
@@ -54,6 +54,10 @@ const viewer = computed(() => {
       <USelect v-model="selected" :items="items" :loading="profiles.isLoading.value" aria-label="Browser profile" placeholder="Choose a profile" class="ms-auto max-w-52" />
       <UButton icon="i-ph-x" color="neutral" variant="ghost" aria-label="Close Browser panel" @click="emit('close')" />
     </header>
+    <div v-if="selection" class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-default px-3 py-2">
+      <p class="text-xs text-muted">{{ grantedProfile ? 'This profile is attached to your next agent message.' : 'Give the agent access for one message.' }}</p>
+      <UButton color="neutral" variant="outline" size="sm" :label="grantedProfile ? 'Cancel access' : 'Use for next message'" @click="emit('grant', grantedProfile ? undefined : selection)" />
+    </div>
     <BrowserCloudViewport
       ref="viewport" :profile-id="selection" :view-id="viewId" :viewer="viewer"
       :error="profiles.isError.value ? 'Browser profiles could not be loaded.' : undefined"
@@ -61,7 +65,7 @@ const viewer = computed(() => {
       <LayoutEmptyState
         class="flex-1" icon="i-ph-globe"
         :title="selection ? 'Waiting for the agent' : 'Choose a Browser profile'"
-        :description="selection ? 'Sites the agent opens will appear here.' : 'The agent can use this profile in the next message you send.'"
+        :description="selection ? 'Sites the agent opens will appear here.' : 'Choose the profile you want to view or share with this agent.'"
       />
     </BrowserCloudViewport>
   </aside>

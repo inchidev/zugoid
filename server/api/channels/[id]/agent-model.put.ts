@@ -10,9 +10,8 @@ import { cf, fail } from '../../../utils/cf'
 import { parseBody } from '../../../utils/validate'
 export default defineEventHandler(async event => {
   const id = getRouterParam(event, 'id')!
-  const actor = await requireMember(event, await getServerId(cf(event).env.DB), Permission.useAgents)
-  await requireChannelMember(event, id)
-  await requireChannelMember(event, id, Permission.sendMessages)
+  const actor = await requireChannelMember(event, id, Permission.sendMessages)
+  if (!actor.personalAgent) await requireMember(event, await getServerId(cf(event).env.DB), Permission.useAgents)
   const { model, effort } = parseBody(z.object({ model: z.string().min(1).max(200).optional(), effort: z.enum(agentEfforts).optional() }).refine(input => input.model || input.effort, 'Choose a model or effort'), await readBody(event))
   const { env } = cf(event)
   if (effort) await writeServerSetting(env.DB, await agentConversationEffortKey(env, id), effort)

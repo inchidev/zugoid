@@ -53,10 +53,10 @@ export function useSpaces(serverId: MaybeRefOrGetter<string>) {
   }, { immediate: true })
 
   /** A full reload, so no cached data from the other Space survives. */
-  function switchTo(spaceId: string) {
+  function switchTo(spaceId: string, destination = '/channels') {
     if (spaceId === activeSpace.value?.id) return
     remember(spaceId)
-    window.location.assign('/channels')
+    window.location.assign(destination)
   }
 
   return { spacesQ, spaces, activeSpace, canSwitch, isSpaceAdmin, remember, switchTo }

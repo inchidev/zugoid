@@ -8,6 +8,7 @@ import { cf, fail } from '../../utils/cf'
 import { getDb } from '../../utils/db'
 import { openPairDm, toDmDto } from '../../utils/dms'
 import { parseBody } from '../../utils/validate'
+import { requireSharedAgent } from '../../utils/personal-agent-access'
 import { sharedSpaceId } from '../../utils/space-access'
 
 const bodySchema = z.object({
@@ -29,6 +30,7 @@ export default defineEventHandler(async (event) => {
   const both = await db.select().from(users).where(and(eq(users.id, body.userId), eq(users.status, 'active'))).limit(1)
   if (!both[0]) fail(403, 'forbidden', 'User is not in this server')
 
+  if (both[0].kind === 'agent') await requireSharedAgent(env, body.userId)
   if (both[0].kind === 'agent' && !hasPermission(member.perms, Permission.useAgents)) {
     fail(403, 'forbidden', 'Use agents permission is required to add an Agent')
   }

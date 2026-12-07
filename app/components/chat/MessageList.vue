@@ -12,6 +12,7 @@ import { nowIso } from '~~/shared/ids'
 import { Permission } from '~~/shared/permissions'
 import { mergeMessageContext, type MessagePage } from '~/utils/message-cache'
 import { applyReactionChange } from '~/utils/message-reactions'
+import { useSavedItems } from '~/composables/useSavedItems'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import type { ComponentPublicInstance } from 'vue'
 
@@ -532,6 +533,8 @@ async function markUnread(message: MessageDTO) {
 
 watch(() => props.channelId, () => { lastRead = ''; readGeneration = undefined; leaveUnread.value = false; boundarySettled = false })
 
+const { saveForLater } = useSavedItems()
+
 function actionsFor(message: MessageDTO): DropdownMenuItem[][] {
   const mine = message.author.id === session.user?.id
   const main: DropdownMenuItem[] = props.readOnly ? [] : [
@@ -557,6 +560,9 @@ function actionsFor(message: MessageDTO): DropdownMenuItem[][] {
   if (message.content.trim()) copyItems.push({ label: 'Copy text', icon: 'i-ph-copy', onSelect: () => { void copy(message.content, 'Text') } })
   copyItems.push({ label: 'Copy message link', icon: 'i-ph-link', onSelect: () => { void copy(messageLink(message), 'Link') } })
   copyItems.push({ label: 'Copy message ID', icon: 'i-ph-identification-badge', onSelect: () => { void copy(message.id, 'ID') } })
+  if (!message.email && !message.deletedAt && !message.id.startsWith('tmp:')) {
+    copyItems.unshift({ label: 'Save for later', icon: 'i-ph-bookmark-simple', onSelect: () => { void saveForLater({ kind: 'message', id: message.id }) } })
+  }
   const groups = [main, copyItems]
   if (mine || props.canModerate) groups.push([{ label: 'Delete message', icon: 'i-ph-trash', color: 'error', onSelect: () => remove(message.id) }])
   if (props.canMarkUnread && !props.readOnly && !message.deletedAt && message.channelId === props.channelId) main.push({ label: 'Mark unread from here', icon: 'i-ph-envelope-simple', onSelect: () => markUnread(message) })
