@@ -316,6 +316,7 @@ watch(nav.inviteOpen, (open) => {
           <LayoutGadgetsNav v-else-if="section === 'apps' && (can(Permission.useGadgets) || can(Permission.manageGadgets))" :server-id="serverId" />
           <LayoutCustomersNav v-else-if="section === 'customers'" />
           <LayoutMediaNav v-else-if="section === 'media'" />
+          <div v-else-if="section === 'browser'" id="browser-section-nav" />
         </div>
       </div>
     </div>
