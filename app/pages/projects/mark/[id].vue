@@ -2,6 +2,7 @@
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import type { RecordingLimitsDTO } from '~~/shared/task-recordings'
 import type { TaskBoardDTO, TaskDetailDTO } from '~~/shared/types'
+import { useBrowserPageTitle } from '~/composables/useBrowserTabTitle'
 
 // Where the phone's Shortcut lands: the recording is already a Task, and this marks it. It covers the whole screen.
 definePageMeta({ middleware: ['auth'], layout: false })
@@ -25,6 +26,7 @@ const limitsQ = useQuery({ queryKey: computed(() => ['recording-limits', serverI
 const boardsQ = useQuery({ queryKey: computed(() => ['mark-boards', serverId.value]), queryFn: () => api<{ boards: TaskBoardDTO[] }>(`/api/servers/${serverId.value}/boards`), enabled: spaceReady })
 
 const task = computed(() => taskQ.data.value?.task ?? null)
+useBrowserPageTitle(active => active.path === route.path && active.params.id === task.value?.id ? task.value?.title : undefined)
 const recording = computed(() => task.value?.attachments.find(attachment => attachment.role === 'recording') ?? null)
 const uploaded = computed(() => task.value && recording.value ? { id: recording.value.id, taskId: task.value.id, url: serverUrl(recording.value.url), contentType: recording.value.contentType } : null)
 const boardPath = (boardId: string | null | undefined) => ({ path: '/projects/board', query: { board: boardId ?? undefined, task: taskId } })

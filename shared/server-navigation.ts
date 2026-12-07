@@ -2,6 +2,20 @@ import { channelPath, type ChannelRef } from './paths'
 
 export type ServerNavigationSection = 'chat' | 'inbox' | 'schedules' | 'tasks' | 'factory' | 'customers' | 'agents' | 'data' | 'media' | 'apps' | 'browser'
 
+export const SERVER_NAVIGATION_LABELS: Record<ServerNavigationSection, string> = {
+  inbox: 'Inbox',
+  schedules: 'Scheduled',
+  chat: 'Chat',
+  tasks: 'Tasks',
+  factory: 'Factory',
+  customers: 'Customers',
+  agents: 'Agents',
+  data: 'Data',
+  media: 'Media',
+  apps: 'Apps',
+  browser: 'Browser',
+}
+
 export function isMobilePrimarySection(path: string): boolean {
   const section = serverNavigationSection(path)
   return section === 'inbox' || section === 'chat' || section === 'tasks' || section === 'data'

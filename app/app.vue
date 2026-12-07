@@ -10,14 +10,13 @@ const showZugoid = useShowZugoid()
 const siteName = computed(() => showZugoid.value ? 'Zugoid' : session.health?.appName || 'Server')
 const description = computed(() => showZugoid.value ? 'One workspace for humans and agents.' : siteName.value)
 applyServerTheme()
+useBrowserTabTitle()
 
 useHead(() => ({
   link: [{ key: 'server-favicon', rel: 'icon', type: 'image/png', sizes: '32x32', href: serverFaviconPath(native ? null : session.health?.faviconVersion) }],
 }))
 
 useSeoMeta({
-  // Pages and layouts that name themselves (sign-in, MCP consent) override this.
-  title: siteName,
   ogTitle: siteName,
   ogDescription: description,
   ogImage: image,
@@ -30,7 +29,7 @@ useSeoMeta({
 
 <template>
   <UApp :toaster="{ position: 'top-right', ui: { viewport: 'top-[max(1rem,env(safe-area-inset-top))]' } }">
-    <NuxtRouteAnnouncer />
+    <NuxtAnnouncer />
     <div class="flex h-dvh min-w-0 overflow-hidden bg-default">
       <ClientServerRail v-if="native" />
       <ClientServerLinkRail v-else-if="servers.available" />

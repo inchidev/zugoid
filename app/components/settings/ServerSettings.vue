@@ -275,7 +275,8 @@ async function onSave(name: string) {
   if (saving.value || name === serverQ.data.value?.server.name) return
   saving.value = true
   try {
-    await api(`/api/servers/${props.serverId}`, { method: 'PATCH', body: { name } })
+    const { server } = await api<{ server: ServerDTO }>(`/api/servers/${props.serverId}`, { method: 'PATCH', body: { name } })
+    if (session.health) session.health = { ...session.health, appName: server.name }
     await qc.invalidateQueries({ queryKey: ['server', props.serverId] })
     toast.add({ title: 'Server updated', color: 'success' })
   }

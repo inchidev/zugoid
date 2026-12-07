@@ -7,8 +7,6 @@ const showZugoid = useShowZugoid()
 
 // The sign-in stage carries only a mark, centered: the Server's icon when it has one, otherwise Zugoid.
 const appName = computed(() => session.health?.appName || DEFAULT_APP_NAME)
-
-useHead(() => ({ title: appName.value }))
 </script>
 
 <template>
