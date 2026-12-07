@@ -219,7 +219,7 @@ watch(nav.inviteOpen, (open) => {
   <div class="relative flex h-full min-h-0 w-full select-none flex-col">
     <div class="flex min-h-0 flex-1">
       <div
-        class="min-h-0 min-w-0 flex-1 flex-col bg-default md:w-[72px] md:flex-none md:border-e md:border-default md:bg-muted md:pt-[var(--df-safe-area-top)] dark:bg-black"
+        class="min-h-0 min-w-0 flex-1 flex-col bg-default md:w-[72px] md:flex-none md:bg-muted md:pt-[var(--df-safe-area-top)] dark:bg-black"
         :class="showSections ? 'flex' : 'hidden md:flex'"
       >
         <div class="df-top-row flex shrink-0 items-center gap-2 border-b border-default px-3 md:h-auto md:border-0 md:px-0 md:pt-0">
