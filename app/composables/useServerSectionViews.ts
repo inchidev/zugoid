@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/vue-query'
 import { pausedSections } from '~~/shared/features'
 import { BOARD_ROUTE, mailPath } from '~~/shared/paths'
 import { Permission } from '~~/shared/permissions'
-import { chatNavigationTarget, serverNavigationSection } from '~~/shared/server-navigation'
+import { chatNavigationTarget, SERVER_NAVIGATION_LABELS, serverNavigationSection } from '~~/shared/server-navigation'
 import type { ChannelCategoryDTO, ChannelDTO, MailboxDTO, MemberDTO } from '~~/shared/types'
 
 export type ServerSectionLink = {
@@ -40,6 +40,8 @@ export function useServerSectionViews(serverId: MaybeRefOrGetter<string>) {
     enabled,
     queryFn: () => api<{ channels: ChannelDTO[] }>('/api/dms'),
   })
+  const chatAttention = useAttention()
+  watch([channelsQ.data, dmsQ.data], () => chatAttention.sync(), { deep: true, immediate: true })
   const mailboxesQ = useQuery({
     queryKey: ['mailboxes'],
     enabled,
@@ -64,17 +66,17 @@ export function useServerSectionViews(serverId: MaybeRefOrGetter<string>) {
   const showsTasks = computed(() => canAnyProject(Permission.readTasks))
   const showsFactory = computed(() => canAnyProject(Permission.readProjects))
   const views = computed<ServerSectionLink[]>(() => [
-    { label: 'Inbox', icon: 'i-ph-tray', to: '/inbox', path: '/inbox', count: attention.value, dot: false },
-    ...(can(Permission.manageSchedules) ? [{ label: 'Scheduled', icon: 'i-ph-clock', to: '/schedules', path: '/schedules', count: 0, dot: false }] : []),
-    { label: 'Chat', icon: 'i-ph-chat-circle', to: chatTarget.value, path: '/channels', count: 0, dot: chatUnread.value },
-    ...(showsTasks.value ? [{ label: 'Tasks', icon: 'i-ph-kanban', to: BOARD_ROUTE, path: BOARD_ROUTE, count: 0, dot: false }] : []),
-    ...(showsFactory.value ? [{ label: 'Factory', icon: 'i-ph-git-branch', to: '/projects', path: '/projects', count: 0, dot: false }] : []),
-    { label: 'Customers', icon: 'i-ph-address-book', to: customersTarget.value, path: '/customers', count: 0, dot: mailUnread.value },
-    ...(can(Permission.useAgents) || can(Permission.manageAgents) ? [{ label: 'Agents', icon: 'i-ph-robot', to: '/agents', path: '/agents', count: 0, dot: false }] : []),
-    ...(can(Permission.readData) ? [{ label: 'Data', icon: 'i-ph-stack', to: '/data', path: '/data', count: 0, dot: false }] : []),
-    { label: 'Media', icon: 'i-ph-images', to: '/media', path: '/media', count: 0, dot: false },
-    { label: 'Browser', icon: 'i-ph-globe', to: '/browser', path: '/browser', count: 0, dot: false },
-    ...(can(Permission.useGadgets) || can(Permission.manageGadgets) ? [{ label: 'Apps', icon: 'i-ph-squares-four', to: '/apps', path: '/apps', count: 0, dot: false }] : []),
+    { label: SERVER_NAVIGATION_LABELS.inbox, icon: 'i-ph-tray', to: '/inbox', path: '/inbox', count: attention.value, dot: false },
+    ...(can(Permission.manageSchedules) ? [{ label: SERVER_NAVIGATION_LABELS.schedules, icon: 'i-ph-clock', to: '/schedules', path: '/schedules', count: 0, dot: false }] : []),
+    { label: SERVER_NAVIGATION_LABELS.chat, icon: 'i-ph-chat-circle', to: chatTarget.value, path: '/channels', count: 0, dot: chatUnread.value },
+    ...(showsTasks.value ? [{ label: SERVER_NAVIGATION_LABELS.tasks, icon: 'i-ph-kanban', to: BOARD_ROUTE, path: BOARD_ROUTE, count: 0, dot: false }] : []),
+    ...(showsFactory.value ? [{ label: SERVER_NAVIGATION_LABELS.factory, icon: 'i-ph-git-branch', to: '/projects', path: '/projects', count: 0, dot: false }] : []),
+    { label: SERVER_NAVIGATION_LABELS.customers, icon: 'i-ph-address-book', to: customersTarget.value, path: '/customers', count: 0, dot: mailUnread.value },
+    ...(can(Permission.useAgents) || can(Permission.manageAgents) ? [{ label: SERVER_NAVIGATION_LABELS.agents, icon: 'i-ph-robot', to: '/agents', path: '/agents', count: 0, dot: false }] : []),
+    ...(can(Permission.readData) ? [{ label: SERVER_NAVIGATION_LABELS.data, icon: 'i-ph-stack', to: '/data', path: '/data', count: 0, dot: false }] : []),
+    { label: SERVER_NAVIGATION_LABELS.media, icon: 'i-ph-images', to: '/media', path: '/media', count: 0, dot: false },
+    { label: SERVER_NAVIGATION_LABELS.browser, icon: 'i-ph-globe', to: '/browser', path: '/browser', count: 0, dot: false },
+    ...(can(Permission.useGadgets) || can(Permission.manageGadgets) ? [{ label: SERVER_NAVIGATION_LABELS.apps, icon: 'i-ph-squares-four', to: '/apps', path: '/apps', count: 0, dot: false }] : []),
   ].filter((view) => {
     const section = serverNavigationSection(view.path)!
     return !pausedSections.has(section) && !hiddenSections.value.has(section)

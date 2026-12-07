@@ -9,7 +9,6 @@ type BadgeNavigator = Navigator & {
   clearAppBadge?: () => Promise<void>
 }
 
-let originalTitle = ''
 const delivered = new Set<string>()
 
 export function useAttention() {
@@ -22,7 +21,6 @@ export function useAttention() {
   }
 
   function sync(): number {
-    if (!originalTitle) originalTitle = document.title.replace(/^\(\d+\)\s+/, '') || 'Zugoid'
     const qc = queryClient()
     if (!qc) return 0
     const lists = [
@@ -31,7 +29,6 @@ export function useAttention() {
     ]
     const count = unreadChannelCount(lists)
     unread.value = count
-    document.title = count ? `(${count}) ${originalTitle}` : originalTitle
     const badges = navigator as BadgeNavigator
     const update = count ? badges.setAppBadge?.(count) : badges.clearAppBadge?.()
     void update?.catch(() => undefined)

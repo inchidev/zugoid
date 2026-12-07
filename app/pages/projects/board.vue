@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useBrowserPageTitle } from '~/composables/useBrowserTabTitle'
 import { useSafeLocalStorage } from '~/composables/useSafeLocalStorage'
 import { useSwipeToClose } from '~/composables/useSwipeToClose'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
@@ -209,6 +210,10 @@ const activeTasks = computed(() => {
 const agents = computed(() => agentsQ.data.value?.agents ?? [])
 const channels = computed(() => (channelsQ.data.value?.channels ?? []).filter(channel => channel.type === 'text' && channel.visibility === 'server'))
 const selectedTask = computed(() => taskQ.data.value?.task ?? null)
+useBrowserPageTitle((route) => {
+  const task = selectedTask.value
+  return task && route.path === BOARD_ROUTE && route.query.task === task.id ? taskLabel(task) : undefined
+})
 
 /** A board id that no longer resolves (deleted, archived away) falls back to the first one. */
 watch([boards, selectedBoardId], ([value, id]) => {

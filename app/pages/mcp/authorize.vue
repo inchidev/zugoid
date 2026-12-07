@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { MCP_SCOPE_LABELS, type McpConsentDTO, type McpScope } from '~~/shared/mcp'
 
-definePageMeta({ layout: 'auth', middleware: ['auth'] })
-useHead({ title: 'Connect an MCP client', meta: [{ name: 'referrer', content: 'no-referrer' }] })
+definePageMeta({ layout: 'auth', middleware: ['auth'], browserTitle: 'Connect an MCP client' })
+useHead({ meta: [{ name: 'referrer', content: 'no-referrer' }] })
 
 const route = useRoute()
 const session = useSessionStore()
