@@ -17,6 +17,7 @@ it('updates the current label and Server name independently of unread changes', 
   const unread = ref(0)
   const unreadChannel = { id: 'design', unread: false }
   const taskTitle = ref('')
+  const announce = vi.fn()
   const Empty = defineComponent(() => () => null)
   const Chat = defineComponent(() => {
     useBrowserPageTitle(route => route.params.channel === 'design' ? 'Design' : undefined)
@@ -37,6 +38,7 @@ it('updates the current label and Server name independently of unread changes', 
     ],
   })
   vi.stubGlobal('useRouter', () => router)
+  vi.stubGlobal('useAnnouncer', () => ({ polite: announce }))
   vi.stubGlobal('useSessionStore', () => session)
   vi.stubGlobal('useState', () => unread)
   vi.stubGlobal('usePrefsStore', () => ({}))
@@ -57,13 +59,16 @@ it('updates the current label and Server name independently of unread changes', 
     return () => h(RouterView)
   }), { global: { plugins: [router] } })
   expect(document.title).toBe('Inbox · Studio')
+  expect(announce).toHaveBeenLastCalledWith('Inbox · Studio')
 
   unreadChannel.unread = true
   attention.sync()
   await nextTick()
   expect(document.title).toBe('(1) Inbox · Studio')
+  expect(announce).toHaveBeenCalledTimes(1)
   await go('/channels/design')
   expect(document.title).toBe('(1) Design · Studio')
+  expect(announce).toHaveBeenLastCalledWith('Design · Studio')
   await go('/channels/unknown')
   expect(document.title).toBe('(1) Chat · Studio')
 

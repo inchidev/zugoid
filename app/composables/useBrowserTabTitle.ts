@@ -1,5 +1,5 @@
 import { useTitle } from '@vueuse/core'
-import { computed, inject, onScopeDispose, provide, shallowReactive, type InjectionKey } from 'vue'
+import { computed, inject, onScopeDispose, provide, shallowReactive, watch, type InjectionKey } from 'vue'
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
 import { DEFAULT_APP_NAME } from '~~/shared/app-branding'
 import { SERVER_NAVIGATION_LABELS, serverNavigationSection } from '~~/shared/server-navigation'
@@ -14,7 +14,7 @@ export function useBrowserTabTitle() {
   const pageTitles = shallowReactive(new Set<PageTitle>())
   provide(pageTitlesKey, pageTitles)
 
-  useTitle(computed(() => {
+  const title = computed(() => {
     const current = route.value
     const serverName = session.health?.appName || DEFAULT_APP_NAME
     const pageTitle = typeof current.meta.browserTitle === 'string' ? current.meta.browserTitle : undefined
@@ -29,9 +29,14 @@ export function useBrowserTabTitle() {
         break
       }
     }
-    const title = label ? `${label} · ${serverName}` : serverName
-    return session.user && unread.value ? `(${unread.value}) ${title}` : title
-  }))
+    return label ? `${label} · ${serverName}` : serverName
+  })
+  const { polite } = useAnnouncer()
+  watch(title, value => polite(value), { immediate: true })
+
+  useTitle(computed(() => session.user && route.value.meta.layout !== 'auth' && unread.value
+    ? `(${unread.value}) ${title.value}`
+    : title.value))
 }
 
 /** The owning page supplies its loaded name for the active route only. */

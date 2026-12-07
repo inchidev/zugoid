@@ -29,7 +29,7 @@ useSeoMeta({
 
 <template>
   <UApp :toaster="{ position: 'top-right', ui: { viewport: 'top-[max(1rem,env(safe-area-inset-top))]' } }">
-    <NuxtRouteAnnouncer />
+    <NuxtAnnouncer />
     <div class="flex h-dvh min-w-0 overflow-hidden bg-default">
       <ClientServerRail v-if="native" />
       <ClientServerLinkRail v-else-if="servers.available" />

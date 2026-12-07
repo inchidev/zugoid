@@ -82,7 +82,7 @@ it('offers a waiting update in the web Client', async () => {
   vi.stubGlobal('useShowZugoid', () => computed(() => true))
   vi.stubGlobal('applyServerTheme', vi.fn())
   vi.stubGlobal('useBrowserTabTitle', vi.fn())
-  const view = mount(App, { global: { stubs: { UApp: { template: '<div><slot /></div>' }, NuxtLayout: { template: '<main><slot /></main>' }, NuxtPage: true, NuxtRouteAnnouncer: true, ClientUpdateBanner: UpdateBanner, UButton: { props: ['label'], template: '<button @click="$emit(\'click\')">{{ label }}</button>' } } } })
+  const view = mount(App, { global: { stubs: { UApp: { template: '<div><slot /></div>' }, NuxtLayout: { template: '<main><slot /></main>' }, NuxtPage: true, NuxtAnnouncer: true, ClientUpdateBanner: UpdateBanner, UButton: { props: ['label'], template: '<button @click="$emit(\'click\')">{{ label }}</button>' } } } })
   await flushPromises()
   expect(view.get('[role="status"]').text()).toContain('A Zugoid update is ready')
   expect(register).toHaveBeenCalledWith('/sw.js', { updateViaCache: 'none' })
