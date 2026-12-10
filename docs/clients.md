@@ -152,13 +152,13 @@ the device key path (`/api/recordings`), on any Server with Record a bug:
   Save cuts the frames and hands everything to the app, which sends it in the background:
   the file first, which makes the Task, then its marks and frames as one request. Voice
   goes through the Server by the same key. If sending fails, a notification says so.
-- **iOS:** the `ShareExtension` target appears in the system share sheet. It hands the
-  file over and opens the app, through the responder chain because iOS has no call for
-  it. If the app won't open, the sheet sends the file itself, and marking waits for later.
-  The app and the extension share an App Group and a Keychain group, both named
+- **iOS:** select **Zugoid** in the share sheet's app row or **Send to Zugoid** in its
+  actions. Both hand the file over and open the app through the responder chain.
+  If the app won't open, the extension sends the file itself and marking waits for later.
+  The app, `ShareExtension` and `ActionExtension` share an App Group and a Keychain group, both named
   `group.$(ZUGOID_BUNDLE_ID)`. A free Apple Account works, but its builds last 7 days. To
   build with one, set `ZUGOID_BUNDLE_ID` and your team, then in Xcode tick that group under
-  Signing & Capabilities for both targets once, since `xcodebuild` can't register it.
+  Signing & Capabilities for all three targets once, since `xcodebuild` can't register it.
 - **macOS:** a file reaches the marking page from the Dock, Open With, or the Share menu.
   The extension in `apps/desktop/share-extension` is sandboxed and holds no key: it copies
   the file into its own container and opens `zugoid://share`. Keys are in a `0600` file in
