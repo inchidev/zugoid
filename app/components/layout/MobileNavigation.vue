@@ -1,55 +1,103 @@
 <script setup lang="ts">
 import { sectionLinkLabel, type ServerSectionLink } from '~/composables/useServerSectionViews'
-import { isMobilePrimarySection, serverNavigationSection, type ServerNavigationSection } from '~~/shared/server-navigation'
+import { serverNavigationSection, type ServerNavigationSection } from '~~/shared/server-navigation'
 
 const props = defineProps<{
   views: ServerSectionLink[]
   section: ServerNavigationSection | null
   showSections: boolean
+  rightPanelOpen?: boolean
 }>()
-const emit = defineEmits<{ selectSection: [path: string]; toggleSections: [] }>()
+const emit = defineEmits<{
+  selectSection: [path: string]
+  openHub: [section?: ServerNavigationSection | null]
+  toggleRightPanel: []
+}>()
 
-const primary = computed(() => props.views.filter(view => isMobilePrimarySection(view.path)))
-const moreActive = computed(() => props.showSections || props.views.some(view => (
-  serverNavigationSection(view.path) === props.section && !isMobilePrimarySection(view.path)
+const stripEl = ref<HTMLElement | null>(null)
+const anyOtherUnread = computed(() => props.views.some(view => (
+  serverNavigationSection(view.path) !== props.section && (view.dot || view.count)
 )))
-const moreUnread = computed(() => props.views.some(view => !isMobilePrimarySection(view.path) && (view.dot || view.count)))
+
+function isActive(item: ServerSectionLink) {
+  return !props.showSections && props.section === serverNavigationSection(item.path)
+}
+
+function onItemClick(event: MouseEvent, item: ServerSectionLink) {
+  const itemSection = serverNavigationSection(item.path)
+  if (isActive(item)) {
+    event.preventDefault()
+    emit('openHub', itemSection)
+    return
+  }
+  emit('selectSection', item.path)
+}
+
+watch(() => props.section, async () => {
+  await nextTick()
+  const active = stripEl.value?.querySelector<HTMLElement>('[aria-current="page"]')
+  active?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+}, { immediate: true })
 </script>
 
 <template>
   <nav aria-label="Mobile navigation" class="shrink-0 px-3 pb-[max(0.5rem,var(--df-safe-area-bottom))] pt-1.5">
-    <ul class="mobile-tab-bar mx-auto flex max-w-[30rem] items-stretch gap-0.5 rounded-[1.625rem] p-1">
-      <li v-for="item in primary" :key="item.path" class="min-w-0 flex-1">
-        <NuxtLink
-          :to="item.to"
-          :aria-current="!showSections && section === serverNavigationSection(item.path) ? 'page' : undefined"
-          :aria-label="sectionLinkLabel(item)"
-          class="mobile-tab relative flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-[1.25rem] text-[10px] font-medium leading-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
-          @click="emit('selectSection', item.path)"
-        >
-          <UIcon :name="item.icon" class="size-5" aria-hidden="true" />
-          <span>{{ item.label }}</span>
-          <span v-if="item.count" class="absolute start-1/2 top-0.5 ml-1.5 min-w-3.5 rounded-full bg-primary px-0.5 text-center text-[9px] leading-3.5 text-inverted" aria-hidden="true">{{ item.count > 99 ? '99+' : item.count }}</span>
-          <span v-else-if="item.dot" class="absolute start-1/2 top-1.5 ml-2.5 size-1.5 rounded-full bg-primary" aria-hidden="true" />
-        </NuxtLink>
-      </li>
-      <li class="min-w-0 flex-1">
-        <button
-          type="button"
-          aria-controls="channel-navigation"
-          :aria-label="moreUnread ? 'More, unread' : 'More'"
-          :aria-expanded="showSections"
-          :aria-current="!showSections && moreActive ? 'true' : undefined"
-          :data-current="moreActive || undefined"
-          class="mobile-tab relative flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-[1.25rem] text-[10px] font-medium leading-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
-          @click="emit('toggleSections')"
-        >
-          <UIcon name="i-ph-dots-three" class="size-5" aria-hidden="true" />
-          <span>More</span>
-          <span v-if="moreUnread" class="absolute start-1/2 top-1.5 ml-2.5 size-1.5 rounded-full bg-primary" aria-hidden="true" />
-        </button>
-      </li>
-    </ul>
+    <div class="mobile-tab-bar mx-auto flex max-w-[32rem] items-center gap-1 rounded-[1.625rem] p-1">
+      <!-- Left: Arc Hub trigger -->
+      <button
+        type="button"
+        aria-controls="channel-navigation"
+        :aria-label="anyOtherUnread ? 'Open navigation hub, unread' : 'Open navigation hub'"
+        :aria-expanded="showSections"
+        class="mobile-tab relative flex size-10 shrink-0 items-center justify-center rounded-[1.25rem] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+        @click="emit('openHub', section)"
+      >
+        <UIcon name="i-ph-squares-four" class="size-5" aria-hidden="true" />
+        <span v-if="anyOtherUnread" class="absolute end-2 top-2 size-1.5 rounded-full bg-primary" aria-hidden="true" />
+      </button>
+
+      <!-- Center: scrollable section оглавление (active expands with label; tap active to open Hub) -->
+      <ul
+        ref="stripEl"
+        class="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]"
+      >
+        <li v-for="item in views" :key="item.path" class="shrink-0">
+          <NuxtLink
+            :to="item.to"
+            :aria-current="isActive(item) ? 'page' : undefined"
+            :aria-label="sectionLinkLabel(item)"
+            class="mobile-tab relative flex h-10 items-center justify-center gap-1.5 rounded-[1.25rem] transition-all focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+            :class="isActive(item) ? 'px-3' : 'w-10'"
+            @click="onItemClick($event, item)"
+          >
+            <UIcon :name="item.icon" class="size-[19px] shrink-0" aria-hidden="true" />
+            <span v-if="isActive(item)" class="whitespace-nowrap text-xs font-semibold leading-none">{{ item.label }}</span>
+            <span
+              v-if="item.count"
+              class="absolute -top-0.5 end-0.5 min-w-3.5 rounded-full bg-primary px-1 text-center text-[9px] leading-3.5 text-inverted"
+              aria-hidden="true"
+            >{{ item.count > 99 ? '99+' : item.count }}</span>
+            <span
+              v-else-if="item.dot"
+              class="absolute end-1.5 top-1.5 size-1.5 rounded-full bg-primary"
+              aria-hidden="true"
+            />
+          </NuxtLink>
+        </li>
+      </ul>
+
+      <!-- Right: Global Right Side Panel / Agent sheet trigger -->
+      <button
+        type="button"
+        :aria-pressed="rightPanelOpen"
+        aria-label="Open assistant and details panel"
+        class="mobile-tab relative flex size-10 shrink-0 items-center justify-center rounded-[1.25rem] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+        :data-current="rightPanelOpen || undefined"
+        @click="emit('toggleRightPanel')"
+      >
+        <UIcon name="i-ph-sparkle" class="size-5" aria-hidden="true" />
+      </button>
+    </div>
   </nav>
 </template>
 

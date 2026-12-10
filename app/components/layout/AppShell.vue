@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { keepsHorizontalSwipe } from '~/composables/useSwipeToClose'
-import { hasServerNavigationMenu, serverNavigationSection } from '~~/shared/server-navigation'
+import { hasServerNavigationMenu, serverNavigationSection, type ServerNavigationSection } from '~~/shared/server-navigation'
 import { useEventListener, useMounted } from '@vueuse/core'
 import { serverConnectionKey } from '../../composables/useServerSocket'
 
@@ -64,26 +64,51 @@ const open = computed(() => isMobile.value && (ui.mobilePane === 'channels' || s
 const liveRoute = useRouter().currentRoute
 const hasMenu = computed(() => hasServerNavigationMenu(liveRoute.value.path))
 const section = computed(() => serverNavigationSection(liveRoute.value.path))
-const sectionIntent = ref<ReturnType<typeof serverNavigationSection>>(null)
-function selectSection(path: string) {
+const hasOwnRightPanel = computed(() => {
+  const path = liveRoute.value.path
+  if (section.value === 'chat') return true
+  if (section.value === 'agents' && path !== '/agents' && path !== '/agents/mine') return true
+  return false
+})
+const showGlobalRightPanel = computed(() => (
+  Boolean(serverId.value)
+  && !hasOwnRightPanel.value
+  && (isMobile.value ? ui.mobilePane === 'assistant' : Boolean(ui.globalRightPanelOpen))
+))
+const mobileRightPanelOpen = computed(() => (
+  hasOwnRightPanel.value ? ui.mobilePane === 'members' : ui.mobilePane === 'assistant'
+))
+const hubSection = ref<ServerNavigationSection | null>(null)
+function openHub(targetSection?: ServerNavigationSection | null) {
+  hubSection.value = targetSection ?? section.value
+  ui.mobilePane = 'channels'
+}
+function selectSection(_path: string) {
   if (!isMobile.value) return
-  sectionIntent.value = serverNavigationSection(path) === 'chat' ? 'chat' : null
-  ui.mobilePane = sectionIntent.value ? 'channels' : 'chat'
+  hubSection.value = null
+  ui.mobilePane = 'chat'
 }
 function selectResource(navigates: boolean) {
-  sectionIntent.value = null
+  hubSection.value = null
   // Selecting the already-open conversation does not change the URL.
   if (isMobile.value && navigates) ui.mobilePane = 'chat'
 }
+function toggleMobileRightPanel() {
+  if (hasOwnRightPanel.value) {
+    ui.mobilePane = ui.mobilePane === 'members' ? 'chat' : 'members'
+  }
+  else {
+    ui.mobilePane = ui.mobilePane === 'assistant' ? 'chat' : 'assistant'
+  }
+}
 watch(() => liveRoute.value.fullPath, () => {
   if (!isMobile.value) return
-  if (sectionIntent.value === section.value && ui.mobilePane === 'channels' && hasMenu.value) return
-  sectionIntent.value = null
+  hubSection.value = null
   ui.mobilePane = 'chat'
 })
 
-// Swipe right to open the current section menu, swipe left to close the navigation.
-// The drawer follows the finger and settles by distance or flick velocity.
+// Swipe right from the left edge to open the Arc navigation Hub.
+// Once the Hub is open, horizontal swipes belong natively to its scroll-snap section deck.
 const drawer = ref<HTMLElement | null>(null)
 const dragOffset = ref<number | null>(null)
 let gesture: { x: number, y: number, t: number, width: number, axis: 'x' | 'y' | null, fromOpen: boolean } | null = null
@@ -93,10 +118,10 @@ const AXIS_LOCK_PX = 10
 
 function onTouchStart(event: TouchEvent) {
   if (!isMobile.value || !serverId.value || event.touches.length !== 1) return
-  if (ui.mobilePane === 'members' || keyboardOpen.value || (!open.value && !hasMenu.value)) return
+  if (open.value || ui.mobilePane === 'members' || ui.mobilePane === 'assistant' || keyboardOpen.value) return
   const touch = event.touches[0]!
   const target = event.target
-  if (!open.value && touch.clientX > EDGE_PX && keepsHorizontalSwipe(target)) return
+  if (touch.clientX > EDGE_PX && keepsHorizontalSwipe(target)) return
   if (target instanceof Element && target.closest('input[type="range"], [role="slider"], [contenteditable="true"] *')) return
   gesture = {
     x: touch.clientX,
@@ -104,7 +129,7 @@ function onTouchStart(event: TouchEvent) {
     t: performance.now(),
     width: drawer.value?.offsetWidth || 300,
     axis: null,
-    fromOpen: open.value,
+    fromOpen: false,
   }
 }
 
@@ -136,8 +161,9 @@ function onTouchEnd(event: TouchEvent) {
     ? velocity > 0
     : dragOffset.value > current.width / 2
   dragOffset.value = null
-  if (!shouldOpen) sectionIntent.value = null
-  if (!shouldOpen || !current.fromOpen) ui.mobilePane = shouldOpen ? 'channels' : 'chat'
+  if (!shouldOpen) hubSection.value = null
+  if (shouldOpen) openHub(section.value)
+  else ui.mobilePane = 'chat'
 }
 
 // The phone/desktop split lives in CSS (see .channel-drawer) so the first paint is
@@ -182,21 +208,32 @@ const backdropOpacity = computed(() => {
 })
 
 function onKeydown(event: KeyboardEvent) {
-  if (event.key !== 'Escape' || event.defaultPrevented || !open.value) return
-  closeNavigation()
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key === '.') {
+    event.preventDefault()
+    if (hasOwnRightPanel.value) {
+      if (isMobile.value) toggleMobileRightPanel()
+      else ui.rightPanelOpen = !ui.rightPanelOpen
+    }
+    else if (isMobile.value) {
+      toggleMobileRightPanel()
+    }
+    else {
+      ui.toggleGlobalRightPanel?.()
+    }
+    return
+  }
+  if (event.key !== 'Escape' || event.defaultPrevented) return
+  if (open.value) {
+    closeNavigation()
+  }
+  else if (isMobile.value && ui.mobilePane === 'assistant') {
+    ui.mobilePane = 'chat'
+  }
 }
 
 function closeNavigation() {
-  sectionIntent.value = null
+  hubSection.value = null
   ui.mobilePane = 'chat'
-}
-
-function toggleSections() {
-  if (showSections.value) closeNavigation()
-  else {
-    sectionIntent.value = null
-    ui.mobilePane = 'sections'
-  }
 }
 
 onMounted(() => window.addEventListener('keydown', onKeydown))
@@ -229,8 +266,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           :server-id="serverId"
           :navigation="navigation"
           :show-sections="showSections"
+          :mobile-hub-open="open"
+          :mobile-hub-section="hubSection ?? section"
           @select-section="selectSection"
           @select-resource="selectResource"
+          @close-mobile-hub="closeNavigation"
         />
         <LayoutResizeHandle
           v-if="!isMobile && hasMenu"
@@ -254,19 +294,26 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       <div
         class="server-content flex min-h-0 min-w-0 flex-1 flex-col dark:bg-black"
         :class="serverId && !keyboardOpen ? 'md:pb-[var(--df-safe-area-bottom)]' : 'pb-[var(--df-safe-area-bottom)]'"
-        :inert="open"
+        :inert="open || (isMobile && ui.mobilePane === 'assistant')"
       >
         <slot />
       </div>
+      <LayoutGlobalRightPanel
+        v-if="showGlobalRightPanel && serverId"
+        :server-id="serverId"
+        :overlay="isMobile"
+      />
     </div>
     <LayoutMobileNavigation
-      v-if="serverId && !keyboardOpen"
+      v-if="serverId && !keyboardOpen && !open && ui.mobilePane !== 'assistant'"
       :views="navigation.views.value"
       :section="section"
-      :show-sections="showSections"
+      :show-sections="open"
+      :right-panel-open="mobileRightPanelOpen"
       class="md:hidden"
       @select-section="selectSection"
-      @toggle-sections="toggleSections"
+      @open-hub="openHub"
+      @toggle-right-panel="toggleMobileRightPanel"
     />
   </div>
 </template>

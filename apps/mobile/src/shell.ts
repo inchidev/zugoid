@@ -10,6 +10,9 @@ const ServerBridge = registerPlugin<{ allow: (options: { origin: string }) => Pr
 
 mountServerList({
   readDiscovery: url => CapacitorHttp.get({ url, headers: { Accept: 'application/json' }, connectTimeout: 7000, readTimeout: 7000 }),
+  openServer: !android
+    ? origin => ZugoidShare.openServer({ origin })
+    : undefined,
   beforeOpen: android
     ? async (origin) => {
         // A Client's code needs a current WebView, which on an old phone may never have updated. It would load as a black page.

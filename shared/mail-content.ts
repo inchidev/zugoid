@@ -14,10 +14,16 @@ const parser = () => htmlToText ??= compile({
   ],
 })
 
-/** Some senders put an entire HTML layout in their text/plain MIME part. */
+/** Some senders put an entire HTML layout in their text/plain MIME part (or a truncated preview of one). */
 function isHtmlLayout(content: string): boolean {
-  return /^\s*(?:<!doctype\s+html\b[^>]*>\s*)?<(?:html|head|body|table|div)\b/iu.test(content)
-    && /<\/(?:html|body|table|div)>/iu.test(content)
+  const trimmed = content
+    .replace(/^\s*(?:<\?xml\b[^>]*\?>\s*)+/iu, '')
+    .replace(/^\s*(?:<!--[\s\S]*?-->\s*)+/u, '')
+    .replace(/^\s*<!doctype\s+html\b[^>]*>\s*/iu, '')
+  if (!/^<(?:html|head|body|table|div|center|style|meta)\b[^>]*>/iu.test(trimmed)) return false
+  if (/<\/(?:html|head|body|table|div|center|style)>/iu.test(trimmed)) return true
+  const structuralTags = trimmed.match(/<(?:html|head|body|table|tbody|tr|td|div|p|meta|style|link|center|title)\b/giu)
+  return (structuralTags?.length ?? 0) >= 2
 }
 
 function convertHtml(content: string): string {

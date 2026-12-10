@@ -39,6 +39,8 @@ struct Saved {
     servers: Vec<Server>,
     keys: BTreeMap<String, String>,
     last_origin: Option<String>,
+    #[serde(default)]
+    rail_visible: bool,
 }
 
 fn saved_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -76,15 +78,32 @@ pub fn server_name(app: &AppHandle, origin: &str) -> Option<String> {
     read_saved(app).servers.into_iter().find(|server| server.origin == origin).map(|server| server.name)
 }
 
+pub fn server_origin_at(app: &AppHandle, index: usize) -> Option<String> {
+    read_saved(app).servers.get(index).map(|server| server.origin.clone())
+}
+
+pub fn get_rail_visible(app: &AppHandle) -> bool {
+    read_saved(app).rail_visible
+}
+
+pub fn set_rail_visible(app: &AppHandle, visible: bool) -> Result<(), String> {
+    let mut saved = read_saved(app);
+    saved.rail_visible = visible;
+    write_saved(app, &saved)
+}
+
 #[tauri::command]
 pub fn sync_servers(app: AppHandle, webview: Webview, servers: Vec<Server>) -> Result<(), String> {
     if !is_bundled_list(&webview) {
         return Err("Only the Server list can do this".into());
     }
+    let kept: Vec<String> = servers.iter().map(|server| server.origin.clone()).collect();
     let mut saved = read_saved(&app);
-    saved.keys.retain(|origin, _| servers.iter().any(|server| &server.origin == origin));
+    saved.keys.retain(|origin, _| kept.iter().any(|item| item == origin));
     saved.servers = servers;
-    write_saved(&app, &saved)
+    write_saved(&app, &saved)?;
+    crate::evict_removed_servers(&app, &kept);
+    Ok(())
 }
 
 #[tauri::command]
@@ -307,8 +326,5 @@ pub fn receive(app: &AppHandle, urls: Vec<Url>) {
 }
 
 fn show_marking_page(app: &AppHandle) {
-    if let Some(window) = app.get_webview("main") {
-        let _ = window.navigate(Url::parse("tauri://localhost/mark.html").expect("a valid address"));
-        let _ = window.set_focus();
-    }
+    crate::show_list_page(app, "tauri://localhost/mark.html");
 }

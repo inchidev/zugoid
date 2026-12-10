@@ -13,7 +13,8 @@ mountServerList({
     const response = await fetch(url, { headers: { Accept: 'application/json' }, connectTimeout: 7000 })
     return { status: response.status, data: response.status === 200 ? await response.json() : null }
   },
-  // Native notifications are granted to this Server's origin only.
+  // Opens the Server in a pooled live WebView instead of navigating the list WebView away.
+  openServer: origin => invoke('open_server', { origin }),
   beforeOpen: origin => invoke('allow_server', { origin }),
   onServersChanged: (servers) => { void invoke('sync_servers', { servers }).catch(() => undefined) },
   takePendingUrl: () => invoke<string | null>('pending_page'),

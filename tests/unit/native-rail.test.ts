@@ -44,3 +44,28 @@ it('leads to the list for all Servers and for adding one', () => {
   document.querySelector<HTMLButtonElement>('#add')!.click()
   expect(app.showList).toHaveBeenCalledTimes(2)
 })
+
+it('renders Server names, active checkmark, Escape close, and rail toggle in dropdown mode', () => {
+  history.replaceState(null, '', '/rail.html?mode=dropdown')
+  document.body.innerHTML = '<div id="backdrop"></div><div id="sheet-header"><button id="close-sheet"></button></div><button id="list"></button><ul id="servers"></ul><p id="empty" hidden></p><div id="actions"><button id="add"></button><button id="toggle-rail" hidden></button></div>'
+  const app = { ...host(), close: vi.fn(), toggleRail: vi.fn() }
+  mountRail(app)
+  window.__ZUGOID_RAIL__!.setActive('https://two.example')
+  window.__ZUGOID_RAIL__!.setRailVisible?.(true)
+  expect(document.body.dataset.mode).toBe('dropdown')
+  expect(buttons()[1]!.textContent).toContain('Two')
+  expect(buttons()[1]!.textContent).toContain('two.example')
+  expect(buttons()[1]!.textContent).toContain('✓')
+  const toggle = document.querySelector<HTMLButtonElement>('#toggle-rail')!
+  expect(toggle.hidden).toBe(false)
+  expect(toggle.textContent).toBe('Hide Server Rail')
+  toggle.click()
+  expect(app.toggleRail).toHaveBeenCalledOnce()
+  // Clicking the active Server in dropdown mode closes the switcher cleanly.
+  buttons()[1]!.click()
+  expect(app.close).toHaveBeenCalledTimes(1)
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+  expect(app.close).toHaveBeenCalledTimes(2)
+  history.replaceState(null, '', '/rail.html')
+  delete document.body.dataset.mode
+})

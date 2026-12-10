@@ -421,8 +421,10 @@ defineShortcuts({
         />
         <USeparator v-if="!isDm && channel?.topic" orientation="vertical" class="h-4" />
         <p v-if="!isDm" class="text-sm text-muted truncate hidden lg:block min-w-0 flex-1">{{ channel?.topic }}</p>
-        <div class="ml-auto flex items-center gap-2">
-          <ChatAttentionControls v-if="channel" :channel-id="channelId" :dm="isDm" />
+        <div class="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
+          <div class="hidden sm:flex items-center">
+            <ChatAttentionControls v-if="channel" :channel-id="channelId" :dm="isDm" />
+          </div>
           <UTooltip v-if="showConnection && connection === 'offline'" text="You're offline. New messages will appear when you reconnect.">
             <span class="flex size-7 items-center justify-center text-muted" role="status" aria-label="Offline">
               <UIcon name="i-ph-wifi-slash" class="size-4" />
@@ -465,10 +467,10 @@ defineShortcuts({
             />
           </UTooltip>
           <UTooltip v-if="isConversation && !directAgentId && canOpenPortal" text="Share a window">
-            <UButton icon="i-ph-app-window" color="neutral" variant="ghost" size="sm" square aria-label="Share a window" @click="portalOpen = true" />
+            <UButton class="hidden sm:inline-flex" icon="i-ph-app-window" color="neutral" variant="ghost" size="sm" square aria-label="Share a window" @click="portalOpen = true" />
           </UTooltip>
           <UTooltip v-if="!isDm && type === 'text' && channel?.visibility === 'private' && channel.createdBy === session.user?.id && channelsQ.data.value?.channels.some(item => item.id === channelId)" text="Manage channel members">
-            <UButton color="neutral" variant="ghost" size="sm" square icon="i-ph-users" aria-label="Manage channel members" @click="privateMembersOpen = true" />
+            <UButton class="hidden sm:inline-flex" color="neutral" variant="ghost" size="sm" square icon="i-ph-users" aria-label="Manage channel members" @click="privateMembersOpen = true" />
           </UTooltip>
           <UTooltip :text="ui.rightPanelOpen ? 'Close right panel' : 'Open right panel'">
             <UButton

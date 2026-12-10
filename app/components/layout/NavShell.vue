@@ -8,21 +8,27 @@ import { sectionLinkLabel, type useServerSectionViews } from '~/composables/useS
 import { Permission } from '~~/shared/permissions'
 import { channelPath } from '~~/shared/paths'
 import { useClipboard, useMounted } from '@vueuse/core'
-import { hasServerNavigationMenu, isMobilePrimarySection, serverNavigationSection } from '~~/shared/server-navigation'
+import { hasServerNavigationMenu, serverNavigationSection, type ServerNavigationSection } from '~~/shared/server-navigation'
 import { MCP_OAUTH_RETURN_QUERY } from '~~/shared/outbound-mcp'
 import { publicIconPath } from '~~/shared/server-appearance'
+
+const DESKTOP_PRIMARY_SECTIONS = new Set<ServerNavigationSection>(['inbox', 'chat', 'tasks', 'customers', 'factory', 'agents', 'data'])
 
 const props = defineProps<{
   serverId: string
   navigation: ReturnType<typeof useServerSectionViews>
   showSections: boolean
+  mobileHubOpen?: boolean
+  mobileHubSection?: ServerNavigationSection | null
 }>()
-const emit = defineEmits<{ selectSection: [path: string]; selectResource: [navigates: boolean] }>()
+const emit = defineEmits<{ selectSection: [path: string]; selectResource: [navigates: boolean]; closeMobileHub: [] }>()
 const ui = useUiStore()
+const isMobile = useIsMobile()
 const route = useRouter().currentRoute
 const mounted = useMounted()
 const compact = computed(() => mounted.value && ui.sectionIconsOnly)
 const tooltipPath = ref<string | null>(null)
+const desktopMoreOpen = ref(false)
 
 function updateSectionTooltip(path: string, open: boolean) {
   if (open || tooltipPath.value === path) tooltipPath.value = open ? path : null
@@ -59,7 +65,20 @@ function isViewActive(path: string) {
 function selectResource(event: MouseEvent) {
   emit('selectResource', event.target instanceof Element && Boolean(event.target.closest('a[href]')))
 }
-const menuTitle = computed(() => views.value.find(view => isViewActive(view.path))?.label || '')
+const menuTitle = computed(() => {
+  if (section.value === 'customers') return 'Mail & Customers'
+  return views.value.find(view => isViewActive(view.path))?.label || ''
+})
+const desktopPrimaryViews = computed(() => views.value.filter(view => {
+  const s = serverNavigationSection(view.path)
+  return !s || DESKTOP_PRIMARY_SECTIONS.has(s) || isViewActive(view.path)
+}))
+const desktopMoreViews = computed(() => views.value.filter(view => {
+  const s = serverNavigationSection(view.path)
+  return Boolean(s && !DESKTOP_PRIMARY_SECTIONS.has(s))
+}))
+const desktopMoreUnread = computed(() => desktopMoreViews.value.some(view => view.count > 0 || view.dot))
+const desktopMoreActive = computed(() => desktopMoreViews.value.some(view => isViewActive(view.path)))
 function leaveLiveOnPageExit() {
   if (!live.currentChannelId || !live.inRoom) return
   navigator.sendBeacon?.(`/api/channels/${live.currentChannelId}/live/leave`)
@@ -108,36 +127,61 @@ const canOpenServerSettings = computed(() => isSpaceAdmin.value || [
   Permission.invite,
   Permission.kick,
 ].some(flag => can(flag)))
+watchEffect(() => { nav.canOpenServerSettings.value = canOpenServerSettings.value })
 watch([mounted, canOpenServerSettings, () => route.value.query[MCP_OAUTH_RETURN_QUERY]], ([ready, allowed, result]) => {
   if (ready && allowed && typeof result === 'string') nav.openServerSettings('tools')
 }, { immediate: true })
 
 // In an app: the device's Server list. A Server's page never learns what else is on it.
 const showServers = import.meta.client ? window.__ZUGOID_NATIVE_SHOW_SERVERS__ : undefined
+const switchServer = import.meta.client ? window.__ZUGOID_NATIVE_SWITCH_SERVER__ : undefined
+const toggleNativeRail = import.meta.client ? window.__ZUGOID_NATIVE_TOGGLE_RAIL__ : undefined
+const nativeRailShown = ref(import.meta.client ? Boolean(window.__ZUGOID_NATIVE_RAIL_SHOWN__) : false)
+function onNativeRailEvent(event: Event) {
+  nativeRailShown.value = Boolean((event as CustomEvent<boolean>).detail)
+}
+onMounted(() => { window.addEventListener('zugoid:native-rail', onNativeRailEvent) })
+onBeforeUnmount(() => { window.removeEventListener('zugoid:native-rail', onNativeRailEvent) })
+
 const serverLinks = useServerLinks()
 // A Server rail already carries the Zugoid mark, right beside this one.
 const showZugoid = useShowZugoid()
-const railShown = computed(() => Boolean(showServers) || serverLinks.links.value.length > 0)
+const railShown = computed(() => nativeRailShown.value || serverLinks.links.value.length > 0)
 const serverItems = computed<DropdownMenuItem[][]>(() => {
-  const servers: DropdownMenuItem[] = showServers
-    ? [{ label: 'All Servers', icon: 'i-ph-squares-four', onSelect: () => { void showServers() } }]
-    : [{ label: 'Add a Server', icon: 'i-ph-squares-four', onSelect: () => { serverLinks.adding.value = true } }]
+  const servers: DropdownMenuItem[] = []
+  if (switchServer) {
+    servers.push({ label: 'Switch Server…', icon: 'i-ph-arrows-left-right', kbds: ['meta', 'shift', 'k'], onSelect: () => { void switchServer() } })
+  }
+  if (toggleNativeRail) {
+    servers.push({
+      label: nativeRailShown.value ? 'Hide Server Rail' : 'Show Server Rail',
+      icon: 'i-ph-sidebar-simple',
+      kbds: ['meta', 'alt', 's'],
+      onSelect: () => { void toggleNativeRail().then(visible => { nativeRailShown.value = visible }) },
+    })
+  }
+  if (showServers) {
+    servers.push({ label: 'All Servers', icon: 'i-ph-squares-four', onSelect: () => { void showServers() } })
+  }
+  else {
+    servers.push({ label: 'Add a Server', icon: 'i-ph-squares-four', onSelect: () => { serverLinks.adding.value = true } })
+  }
   const invite: DropdownMenuItem[] = can(Permission.invite) && session.health?.authMode !== 'access'
-    ? [{ label: 'Invite People', icon: 'i-ph-user-plus', color: 'primary', onSelect: () => { nav.inviteOpen.value = true } }]
+    ? [{ label: 'Invite People', icon: 'i-ph-user-plus', color: 'primary', onSelect: () => { emit('closeMobileHub'); nav.inviteOpen.value = true } }]
     : []
   const manage: DropdownMenuItem[] = []
   if (can(Permission.manageChannels)) {
     manage.push(
-      { label: 'Create Channel', icon: 'i-ph-hash', onSelect: () => { nav.openCreateChannel(categories.value[0]?.id ?? null) } },
-      { label: 'Create Category', icon: 'i-ph-folder-plus', onSelect: () => { nav.createCategoryOpen.value = true } },
+      { label: 'Create Channel', icon: 'i-ph-hash', onSelect: () => { emit('closeMobileHub'); nav.openCreateChannel(categories.value[0]?.id ?? null) } },
+      { label: 'Create Category', icon: 'i-ph-folder-plus', onSelect: () => { emit('closeMobileHub'); nav.createCategoryOpen.value = true } },
     )
   }
-  if (can(Permission.manageAgents)) manage.push({ label: 'Create Agent', icon: 'i-ph-robot', onSelect: () => { nav.createAgentOpen.value = true } })
+  if (can(Permission.manageAgents)) manage.push({ label: 'Create Agent', icon: 'i-ph-robot', onSelect: () => { emit('closeMobileHub'); nav.createAgentOpen.value = true } })
   if (canOpenServerSettings.value) {
-    manage.push({ label: 'Server settings', icon: 'i-ph-gear', onSelect: () => { nextTick(() => { nav.serverSettingsOpen.value = true }) } })
+    manage.push({ label: 'Server settings', icon: 'i-ph-gear', onSelect: () => { emit('closeMobileHub'); nextTick(() => { nav.openServerSettings() }) } })
   }
   // A page with no menu pane has no header to hold the search button.
-  const search: DropdownMenuItem[] = [{ label: 'Search and commands', icon: 'i-ph-magnifying-glass', kbds: ['meta', 'k'], onSelect: () => { nextTick(() => { commands.show() }) } }]
+  const search: DropdownMenuItem[] = [{ label: 'Search and commands', icon: 'i-ph-magnifying-glass', kbds: ['meta', 'k'], onSelect: () => { emit('closeMobileHub'); nextTick(() => { commands.show() }) } }]
   return [search, servers, invite, manage].filter(group => group.length)
 })
 
@@ -217,54 +261,70 @@ watch(nav.inviteOpen, (open) => {
 
 <template>
   <div class="relative flex h-full min-h-0 w-full select-none flex-col">
-    <div class="flex min-h-0 flex-1">
-      <div
-        class="min-h-0 min-w-0 flex-1 flex-col bg-default md:w-[72px] md:flex-none md:bg-muted md:pt-[var(--df-safe-area-top)] dark:bg-black"
-        :class="showSections ? 'flex' : 'hidden md:flex'"
-      >
-        <div class="df-top-row flex shrink-0 items-center gap-2 border-b border-default px-3 md:h-auto md:border-0 md:px-0 md:pt-0">
-          <h2 v-if="showSections" tabindex="-1" data-nav-heading class="min-w-0 flex-1 text-base font-semibold text-highlighted outline-none md:hidden">More</h2>
-          <UDropdownMenu :items="serverItems" :ui="{ content: 'w-56' }">
+    <!-- Mobile: Arc-style swipeable section menus + bottom оглавление -->
+    <LayoutMobileArcHub
+      v-if="isMobile"
+      :server-id="serverId"
+      :navigation="navigation"
+      :server-name="serverName"
+      :server-icon-url="serverIconUrl"
+      :server-items="serverItems"
+      :can-open-server-settings="canOpenServerSettings"
+      :open="Boolean(mobileHubOpen)"
+      :initial-section="mobileHubSection ?? section"
+      @close="emit('closeMobileHub')"
+      @select-resource="emit('selectResource', $event)"
+    />
+
+    <!-- Desktop: clean 2-column sidebar (section rail + resource menu), no duplicate server icon -->
+    <div v-else class="flex min-h-0 flex-1">
+      <div class="flex min-h-0 w-[72px] flex-none flex-col bg-muted pt-[var(--df-safe-area-top)] dark:bg-black">
+        <div class="flex shrink-0 items-center justify-center px-1 pt-1">
+          <UDropdownMenu :items="serverItems" :ui="{ content: 'w-60' }">
             <button
               type="button"
-              class="group flex size-11 shrink-0 items-center justify-center rounded-lg focus-visible:outline-2 focus-visible:outline-primary md:h-12 md:w-full"
+              class="group relative flex h-12 w-full shrink-0 items-center justify-center rounded-lg focus-visible:outline-2 focus-visible:outline-primary"
               :aria-label="serverName ? `Server menu, ${serverName}` : 'Server menu'"
               :title="serverName || 'Server menu'"
             >
-              <span class="server-avatar flex size-10 items-center justify-center rounded-xl transition-colors group-data-[state=open]:bg-accented">
+              <!-- When the optional native Server Rail is visible beside us, don't duplicate the server avatar. -->
+              <span v-if="nativeRailShown" class="flex size-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-highlighted group-data-[state=open]:bg-accented group-data-[state=open]:text-highlighted">
+                <UIcon name="i-ph-sliders-horizontal" class="size-5" aria-hidden="true" />
+              </span>
+              <span v-else class="server-avatar relative flex size-10 items-center justify-center rounded-xl transition-colors group-data-[state=open]:bg-accented">
                 <UAvatar v-if="serverIconUrl" size="lg" :src="serverIconUrl" :alt="serverName" class="size-8 rounded-lg" />
                 <ServerAvatar v-else-if="railShown || !showZugoid" :name="serverName || 'Server'" class="size-8 rounded-lg bg-accented text-xs" />
                 <BrandLogo v-else size="xl" alt="" />
+                <UIcon name="i-ph-caret-down" class="absolute -bottom-0.5 -end-0.5 size-3 rounded-full bg-muted text-muted" aria-hidden="true" />
               </span>
             </button>
           </UDropdownMenu>
-          <UButton v-if="showSections" icon="i-ph-x" color="neutral" variant="ghost" class="size-11 justify-center md:hidden" aria-label="Close More" @click="ui.mobilePane = 'chat'" />
         </div>
         <LayoutSpaceSwitcher :server-id="serverId" />
 
         <nav
-          :aria-label="showSections ? 'More sections' : 'Server views'"
-          class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 md:px-1 md:py-2"
+          aria-label="Server views"
+          class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 py-2"
           @keydown.esc="tooltipPath = null"
         >
-          <div v-if="membersQ.isPending.value" class="mx-auto grid max-w-md grid-cols-2 gap-3 md:block md:max-w-none md:space-y-1" aria-label="Loading views" aria-busy="true">
+          <div v-if="membersQ.isPending.value" class="space-y-1" aria-label="Loading views" aria-busy="true">
             <div
-              v-for="index in (compact ? 9 : 7)"
+              v-for="index in (compact ? 8 : 6)"
               :key="index"
-              class="flex w-full flex-col items-start justify-between max-md:aspect-square max-md:rounded-xl max-md:border max-md:border-default max-md:bg-accented max-md:p-3.5 md:items-center md:justify-center md:gap-1.5"
-              :class="[compact ? 'md:min-h-11' : 'md:aspect-square md:min-h-12', { 'max-md:hidden': index > 4 }]"
+              class="flex w-full flex-col items-center justify-center gap-1.5"
+              :class="compact ? 'min-h-11' : 'aspect-square min-h-12'"
             >
-              <USkeleton class="size-12 md:size-5" />
-              <USkeleton class="h-2 w-10 max-md:order-first" :class="{ 'md:hidden': compact }" />
+              <USkeleton class="size-5" />
+              <USkeleton class="h-2 w-10" :class="{ hidden: compact }" />
             </div>
           </div>
           <UButton v-else-if="membersQ.error.value" icon="i-ph-arrow-clockwise" color="neutral" variant="ghost" aria-label="Retry loading views" class="min-h-11 w-full justify-center rounded-lg" @click="membersQ.refetch()" />
-          <ul v-else class="mx-auto grid max-w-md grid-cols-2 gap-3 md:block md:max-w-none md:space-y-1">
-            <li v-for="item in views" :key="item.path" :class="{ 'max-md:hidden': isMobilePrimarySection(item.path) }">
+          <ul v-else class="space-y-1">
+            <li v-for="item in desktopPrimaryViews" :key="item.path">
               <UTooltip
                 :text="item.label"
-                :disabled="!compact || showSections"
-                :open="compact && !showSections && tooltipPath === item.path"
+                :disabled="!compact"
+                :open="compact && tooltipPath === item.path"
                 :content="{ side: 'right' }"
                 @update:open="updateSectionTooltip(item.path, $event)"
               >
@@ -272,21 +332,59 @@ watch(nav.inviteOpen, (open) => {
                   :to="item.to"
                   :aria-current="isViewActive(item.path) ? 'page' : undefined"
                   :aria-label="sectionLinkLabel(item)"
-                  class="group relative flex w-full min-w-0 flex-col items-start justify-between focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary max-md:aspect-square max-md:rounded-xl max-md:border max-md:p-3.5 md:items-center md:justify-center md:gap-1 md:rounded-lg md:px-0.5"
+                  class="group relative flex w-full min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-0.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
                   :class="[
-                    compact ? 'md:min-h-11' : 'md:aspect-square md:min-h-12',
+                    compact ? 'min-h-11' : 'aspect-square min-h-12',
                     isViewActive(item.path)
-                      ? 'max-md:border-inverted max-md:bg-inverted max-md:text-inverted md:bg-accented md:text-highlighted'
-                      : 'max-md:border-default max-md:bg-accented max-md:text-highlighted max-md:active:bg-elevated md:text-muted md:hover:bg-elevated md:hover:text-default',
+                      ? 'bg-accented text-highlighted'
+                      : 'text-muted hover:bg-elevated hover:text-default',
                   ]"
                   @click="emit('selectSection', item.path)"
                 >
-                  <UIcon :name="item.icon" class="size-12 shrink-0 md:size-[22px]" aria-hidden="true" />
-                  <span class="min-w-0 text-[15px] leading-tight font-semibold wrap-break-word max-md:order-first md:max-w-full md:truncate md:text-[11px] md:leading-3 md:font-medium" :class="{ 'md:sr-only': compact }">{{ item.label }}</span>
-                  <span v-if="item.count" class="absolute end-3 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] leading-4 text-inverted max-md:bottom-3 max-md:group-aria-[current=page]:bg-default max-md:group-aria-[current=page]:text-default md:end-1 md:top-1" aria-hidden="true">{{ item.count > 99 ? '99+' : item.count }}</span>
-                  <span v-else-if="item.dot" class="absolute end-3.5 size-2 rounded-full bg-primary max-md:bottom-3.5 max-md:group-aria-[current=page]:bg-default md:end-3 md:top-1.5 md:size-1.5" aria-hidden="true" />
+                  <UIcon :name="item.icon" class="size-[22px] shrink-0" aria-hidden="true" />
+                  <span class="max-w-full truncate text-[11px] font-medium leading-3" :class="{ 'sr-only': compact }">{{ item.label }}</span>
+                  <span v-if="item.count" class="absolute end-1 top-1 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] leading-4 text-inverted" aria-hidden="true">{{ item.count > 99 ? '99+' : item.count }}</span>
+                  <span v-else-if="item.dot" class="absolute end-3 top-1.5 size-1.5 rounded-full bg-primary" aria-hidden="true" />
                 </NuxtLink>
               </UTooltip>
+            </li>
+            <li v-if="desktopMoreViews.length">
+              <UPopover v-model:open="desktopMoreOpen" :content="{ side: 'right', align: 'end', sideOffset: 8 }">
+                <button
+                  type="button"
+                  aria-label="More sections"
+                  class="group relative flex w-full min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-0.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+                  :class="[
+                    compact ? 'min-h-11' : 'aspect-square min-h-12',
+                    desktopMoreOpen || desktopMoreActive
+                      ? 'bg-accented text-highlighted'
+                      : 'text-muted hover:bg-elevated hover:text-default',
+                  ]"
+                >
+                  <UIcon name="i-ph-dots-three" class="size-[22px] shrink-0" aria-hidden="true" />
+                  <span class="max-w-full truncate text-[11px] font-medium leading-3" :class="{ 'sr-only': compact }">More</span>
+                  <span v-if="desktopMoreUnread" class="absolute end-3 top-1.5 size-1.5 rounded-full bg-primary" aria-hidden="true" />
+                </button>
+                <template #content>
+                  <nav aria-label="More sections" class="w-48 p-1.5">
+                    <ul class="space-y-0.5">
+                      <li v-for="item in desktopMoreViews" :key="item.path">
+                        <NuxtLink
+                          :to="item.to"
+                          class="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm transition-colors"
+                          :class="isViewActive(item.path) ? 'bg-accented font-medium text-highlighted' : 'text-default hover:bg-elevated'"
+                          @click="desktopMoreOpen = false; emit('selectSection', item.path)"
+                        >
+                          <UIcon :name="item.icon" class="size-4 shrink-0 text-muted" aria-hidden="true" />
+                          <span class="min-w-0 flex-1 truncate">{{ item.label }}</span>
+                          <span v-if="item.count" class="min-w-4 rounded-full bg-primary px-1 text-center text-[10px] leading-4 text-inverted">{{ item.count > 99 ? '99+' : item.count }}</span>
+                          <span v-else-if="item.dot" class="size-1.5 rounded-full bg-primary" />
+                        </NuxtLink>
+                      </li>
+                    </ul>
+                  </nav>
+                </template>
+              </UPopover>
             </li>
           </ul>
         </nav>
@@ -294,15 +392,22 @@ watch(nav.inviteOpen, (open) => {
 
       <div
         v-if="hasMenu"
-        class="flex min-h-0 min-w-0 flex-1 flex-col bg-default md:bg-muted dark:bg-black"
-        :class="{ 'max-md:hidden': showSections }"
+        class="flex min-h-0 min-w-0 flex-1 flex-col bg-muted dark:bg-black"
       >
-        <header class="df-top-row flex shrink-0 items-center gap-2 border-b border-default px-3">
-          <h2 tabindex="-1" data-nav-heading class="min-w-0 flex-1 truncate text-sm font-semibold text-highlighted outline-none">{{ menuTitle }}</h2>
-          <UButton icon="i-ph-magnifying-glass" color="neutral" variant="ghost" class="size-9 justify-center" aria-label="Search and commands (Ctrl or Command K)" title="Search and commands" @click="commands.show()" />
-          <UButton icon="i-ph-x" color="neutral" variant="ghost" class="size-11 justify-center md:hidden" aria-label="Close section menu" @click="ui.mobilePane = 'chat'" />
+        <header class="df-top-row flex shrink-0 items-center gap-1.5 border-b border-default px-3">
+          <UDropdownMenu v-if="!nativeRailShown && serverName" :items="serverItems" :ui="{ content: 'w-60' }">
+            <button
+              type="button"
+              class="flex min-w-0 max-w-[75%] items-center gap-1 rounded-md px-1 py-0.5 text-start hover:bg-elevated focus-visible:outline-2 focus-visible:outline-primary"
+              :title="`${serverName} — ${menuTitle}`"
+            >
+              <span class="min-w-0 truncate text-sm font-semibold text-highlighted">{{ menuTitle }}</span>
+              <UIcon name="i-ph-caret-down" class="size-3 shrink-0 text-muted" aria-hidden="true" />
+            </button>
+          </UDropdownMenu>
+          <h2 v-else tabindex="-1" data-nav-heading class="min-w-0 flex-1 truncate text-sm font-semibold text-highlighted outline-none">{{ menuTitle }}</h2>
+          <UButton icon="i-ph-magnifying-glass" color="neutral" variant="ghost" class="ms-auto size-8 justify-center" aria-label="Search and commands (Ctrl or Command K)" title="Search and commands" @click="commands.show()" />
         </header>
-        <LayoutSpaceSwitcher :server-id="serverId" class="md:hidden" />
         <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain py-3" @click.capture="selectResource">
           <nav v-if="section === 'chat'" aria-label="Conversations" class="space-y-4">
             <LayoutChatNav :server-id="serverId" />
@@ -321,22 +426,21 @@ watch(nav.inviteOpen, (open) => {
       </div>
     </div>
     <div
-      class="shrink-0 flex-col bg-default px-2 py-2 md:flex md:bg-muted md:pb-[max(0.5rem,var(--df-safe-area-bottom))] dark:bg-black"
-      :class="showSections ? 'flex gap-1' : 'hidden'"
+      class="hidden shrink-0 flex-col bg-muted px-2 py-2 pb-[max(0.5rem,var(--df-safe-area-bottom))] md:flex dark:bg-black"
     >
       <UButton
         v-if="live.connection === 'connected' && live.currentChannelId"
         :icon="live.currentKind === 'call' ? 'i-ph-phone' : 'i-ph-waveform'"
-        :label="hasMenu || showSections ? (live.currentTitle || 'Live') : undefined"
+        :label="hasMenu ? (live.currentTitle || 'Live') : undefined"
         :aria-label="`Return to ${live.currentTitle || 'live conversation'}`"
         color="success"
         variant="soft"
         class="mb-1 min-w-0"
-        :class="{ 'justify-center': !hasMenu && !showSections }"
+        :class="{ 'justify-center': !hasMenu }"
         :ui="{ label: 'truncate' }"
-        @click="ui.mobilePane = 'chat'; navigateTo(connectedPath)"
+        @click="navigateTo(connectedPath)"
       />
-      <LayoutUserPanel :compact="!hasMenu && !showSections" />
+      <LayoutUserPanel :compact="!hasMenu" />
     </div>
     <SettingsAgentEditorModal v-if="can(Permission.manageAgents)" v-model:open="nav.createAgentOpen.value" :server-id="serverId" />
     <ProjectsCreateModal v-if="can(Permission.manageProjects)" v-model:open="nav.createProjectOpen.value" :server-id="serverId" />

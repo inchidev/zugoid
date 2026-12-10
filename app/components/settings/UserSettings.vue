@@ -284,10 +284,23 @@ async function logout() {
 }
 // Only the iOS app offers this: its Server list has no other way back.
 const showServers = import.meta.client ? window.__ZUGOID_NATIVE_SHOW_SERVERS__ : undefined
+const nav = useNavActions()
+const serverSettingsSwitch = computed(() => (
+  nav.canOpenServerSettings.value && serverId.value
+    ? { label: 'Server settings', icon: 'i-ph-sliders-horizontal', onSelect: () => nav.openServerSettings() }
+    : undefined
+))
 </script>
 
 <template>
-  <SettingsOverlay v-model:open="open" v-model:section="section" :groups="groups" :title="session.user?.displayName || 'Account'">
+  <SettingsOverlay
+    v-model:open="open"
+    v-model:section="section"
+    :groups="groups"
+    :title="session.user?.displayName || 'Account'"
+    heading="Account settings"
+    :switch-to="serverSettingsSwitch"
+  >
     <template #footer>
       <UButton
         v-if="showServers"

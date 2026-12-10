@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { onBeforeUnmount, watchEffect } from 'vue'
 import { channelPath, mailPath } from '~~/shared/paths'
 import { formatMessageTime } from '~~/shared/format'
 import { conversationTitle, inboxSection, isAgentChat, unreadTarget, type InboxApprovalDTO, type InboxRunDTO, type InboxTaskDTO } from '~~/shared/inbox'
+import { useRightPanelContext } from '~/composables/useRightPanelContext'
 
 definePageMeta({ layout: 'server', middleware: ['auth'] })
 const { serverId } = useServer()
@@ -48,6 +50,23 @@ const counts = computed(() => ({
   threads: 0,
 }))
 const empty = computed(() => section.value === 'all' ? Object.values(counts.value).every(count => !count) : !counts.value[section.value])
+const { setPeek } = useRightPanelContext()
+watchEffect(() => {
+  const parts: string[] = []
+  if (counts.value.approvals) parts.push(`${counts.value.approvals} approvals`)
+  if (counts.value.mentions) parts.push(`${counts.value.mentions} mentions`)
+  if (counts.value.tasks) parts.push(`${counts.value.tasks} tasks`)
+  if (counts.value.mail) parts.push(`${counts.value.mail} unread mailboxes`)
+  if (counts.value.chats) parts.push(`${counts.value.chats} unread chats`)
+  setPeek({
+    kind: 'inbox',
+    title: 'Inbox',
+    subtitle: 'Needs you',
+    path: route.fullPath,
+    summary: parts.length ? parts.join(' · ') : 'All caught up — nothing waiting on you.',
+  })
+})
+onBeforeUnmount(() => setPeek(null))
 const titles: Record<string, string> = { all: 'Needs you', approvals: 'Approvals', mentions: 'Mentions', agents: 'Agent work', tasks: 'My tasks', mail: 'Mail', chats: 'Unread chats', threads: 'My threads' }
 const emptyText: Record<string, string> = {
   all: 'No decisions, mentions or tasks are waiting on you.',

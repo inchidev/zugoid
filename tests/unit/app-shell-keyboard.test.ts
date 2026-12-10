@@ -40,7 +40,7 @@ async function openKeyboard() {
   shell = mount(AppShell, {
     attachTo: document.body,
     slots: { default: '<textarea aria-label="Message" />' },
-    global: { stubs: { LayoutNavShell: true, LayoutMobileNavigation: true, LayoutResizeHandle: true } },
+    global: { stubs: { LayoutNavShell: true, LayoutMobileNavigation: true, LayoutResizeHandle: true, LayoutGlobalRightPanel: true } },
   })
   await nextTick()
   shell.get('textarea').element.focus()

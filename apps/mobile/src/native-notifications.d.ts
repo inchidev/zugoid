@@ -1,5 +1,6 @@
 interface Window {
   __ZUGOID_NATIVE_SHOW_SERVERS__?: () => Promise<void>
+  __ZUGOID_NATIVE_SWITCH_SERVER__?: () => Promise<void>
   /** Whether this page has room for the app's Server rail right now. */
   __ZUGOID_NATIVE_RAIL__?: (visible: boolean) => Promise<void>
   __ZUGOID_NATIVE_NOTIFICATIONS__?: {

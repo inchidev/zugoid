@@ -1,7 +1,7 @@
-/** A phone has no room for the app's Server rail beside a page, so it joins the More screen. Sign-in has no drawer. */
+/** A phone with the Arc Hub & sheet switcher doesn't need the legacy push-aside Server rail. */
 export default defineNuxtPlugin(() => {
   const setRail = window.__ZUGOID_NATIVE_RAIL__
-  if (!setRail) return
+  if (!setRail || window.__ZUGOID_NATIVE_SWITCH_SERVER__) return
   const ui = useUiStore()
   const session = useSessionStore()
   watch(() => !session.user || ui.mobilePane === 'sections', (visible) => { void setRail(visible).catch(() => undefined) }, { immediate: true })

@@ -18,6 +18,8 @@ public class ZugoidSharePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "sendMarked", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancelShare", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "showServers", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openServer", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openSwitcher", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setRail", returnType: CAPPluginReturnPromise),
     ]
     /// Set once the list asks: until then a launch leaves the first page to it.
@@ -49,6 +51,7 @@ public class ZugoidSharePlugin: CAPPlugin, CAPBridgedPlugin {
                 return ZugoidShareServer(id: id, origin: origin, name: name)
             }
             ZugoidShareStore.setServers(servers)
+            (self.bridge?.viewController as? ZugoidBridgeViewController)?.evictRemovedServers(keeping: Set(servers.map { $0.origin }))
             call.resolve()
         }
     }
@@ -144,6 +147,23 @@ public class ZugoidSharePlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func showServers(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             (self.bridge?.viewController as? ZugoidBridgeViewController)?.showServers()
+            call.resolve()
+        }
+    }
+
+    @objc func openServer(_ call: CAPPluginCall) {
+        onPage(call) { url in
+            guard self.isBundledList(url), let origin = call.getString("origin") else {
+                return call.reject("Only the Server list can open a Server")
+            }
+            (self.bridge?.viewController as? ZugoidBridgeViewController)?.openServer(origin: origin)
+            call.resolve()
+        }
+    }
+
+    @objc func openSwitcher(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            (self.bridge?.viewController as? ZugoidBridgeViewController)?.openSwitcher()
             call.resolve()
         }
     }

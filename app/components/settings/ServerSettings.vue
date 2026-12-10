@@ -597,10 +597,25 @@ function roleLabel(name: string) {
   return name
 }
 
+const nav = useNavActions()
+const accountSettingsSwitch = computed(() => ({
+  label: 'Account',
+  icon: 'i-ph-user',
+  onSelect: () => nav.openUserSettings(),
+}))
 </script>
 
 <template>
-  <SettingsOverlay v-model:open="open" v-model:section="section" :groups="groups" :title="serverName" :loading="membersQ.isPending.value" editor-pages>
+  <SettingsOverlay
+    v-model:open="open"
+    v-model:section="section"
+    :groups="groups"
+    :title="serverName"
+    heading="Server settings"
+    :switch-to="accountSettingsSwitch"
+    :loading="membersQ.isPending.value"
+    editor-pages
+  >
     <template v-if="section === 'overview'">
       <h1 class="text-xl font-semibold text-highlighted">Server Overview</h1>
       <div class="mt-8 flex flex-col items-start gap-6 sm:flex-row">

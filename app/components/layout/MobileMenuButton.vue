@@ -1,15 +1,15 @@
 <script setup lang="ts">
-import { hasServerNavigationMenu, serverNavigationSection } from '~~/shared/server-navigation'
+import { serverNavigationSection } from '~~/shared/server-navigation'
 
 const ui = useUiStore()
 const route = useRouter().currentRoute
-const hasMenu = computed(() => hasServerNavigationMenu(route.value.path))
-const chat = computed(() => serverNavigationSection(route.value.path) === 'chat')
+const section = computed(() => serverNavigationSection(route.value.path))
+const chat = computed(() => section.value === 'chat')
 </script>
 
 <template>
   <UButton
-    v-if="hasMenu"
+    v-if="section"
     :icon="chat ? 'i-ph-arrow-left' : 'i-ph-list'"
     color="neutral"
     variant="ghost"
@@ -18,7 +18,7 @@ const chat = computed(() => serverNavigationSection(route.value.path) === 'chat'
     class="-ms-1.5 size-10 shrink-0 justify-center md:hidden"
     :aria-label="chat ? 'Back to conversations' : 'Open section menu'"
     aria-controls="channel-navigation"
-    :aria-expanded="ui.mobilePane === 'channels'"
+    :aria-expanded="ui.mobilePane === 'channels' || ui.mobilePane === 'sections'"
     @click="ui.mobilePane = 'channels'"
   />
 </template>

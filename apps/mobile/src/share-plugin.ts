@@ -20,6 +20,10 @@ export const ZugoidShare = registerPlugin<{
   cancelShare: () => Promise<void>
   /** Leaves this Server for the bundled list. */
   showServers: () => Promise<void>
+  /** Opens a Server inside the live WebView pool (only the bundled list may call this). */
+  openServer: (options: { origin: string }) => Promise<void>
+  /** Opens the native bottom-sheet Server switcher. */
+  openSwitcher: () => Promise<void>
   /** Whether this page has room for the Server rail. */
   setRail: (options: { visible: boolean }) => Promise<void>
 }>('ZugoidShare')
