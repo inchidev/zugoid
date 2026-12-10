@@ -261,7 +261,7 @@ watch(nav.inviteOpen, (open) => {
 
 <template>
   <div class="relative flex h-full min-h-0 w-full select-none flex-col">
-    <!-- Mobile: Arc-style swipeable section menus + bottom оглавление -->
+    <!-- Mobile: Arc-style swipeable section menus + bottom icon TOC -->
     <LayoutMobileArcHub
       v-if="isMobile"
       :server-id="serverId"

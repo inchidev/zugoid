@@ -85,7 +85,7 @@ it('renders Arc swipeable section slides, Mail & Customers heading, and direct S
   expect(tocButtons).toHaveLength(4)
   expect(tocButtons[1]!.attributes('aria-current')).toBe('true')
 
-  // Tapping an inactive section in the bottom оглавление jumps the deck to that slide.
+  // Tapping an inactive section in the bottom TOC jumps the deck to that slide.
   await tocButtons[3]!.trigger('click')
   expect(tocButtons[3]!.attributes('aria-current')).toBe('true')
 

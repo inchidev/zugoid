@@ -252,7 +252,7 @@ onBeforeUnmount(() => {
       />
     </div>
 
-    <!-- Bottom Arc-style оглавление (icon TOC synced 1:1 with horizontal swipe) -->
+    <!-- Bottom Arc-style icon TOC synced 1:1 with horizontal swipe -->
     <nav
       aria-label="Section switcher"
       class="shrink-0 border-t border-default/70 bg-default/95 px-3 pb-[max(0.5rem,var(--df-safe-area-bottom))] pt-2 backdrop-blur-md dark:bg-black/95"

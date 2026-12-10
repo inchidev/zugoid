@@ -56,7 +56,7 @@ watch(() => props.section, async () => {
         <span v-if="anyOtherUnread" class="absolute end-2 top-2 size-1.5 rounded-full bg-primary" aria-hidden="true" />
       </button>
 
-      <!-- Center: scrollable section оглавление (active expands with label; tap active to open Hub) -->
+      <!-- Center: scrollable section strip (active expands with label; tap active to open Hub) -->
       <ul
         ref="stripEl"
         class="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]"
