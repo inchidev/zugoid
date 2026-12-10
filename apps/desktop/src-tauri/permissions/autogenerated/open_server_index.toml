@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-server-index"
+description = "Enables the open_server_index command without any pre-configured scope."
+commands.allow = ["open_server_index"]
+
+[[permission]]
+identifier = "deny-open-server-index"
+description = "Denies the open_server_index command without any pre-configured scope."
+commands.deny = ["open_server_index"]

@@ -54,7 +54,11 @@ export const useUiStore = defineStore('ui', () => {
 
   const rightPanelOpen = ref(true)
   const rightPanelTab = ref<RightPanelTab>('members')
-  const mobilePane = ref<'channels' | 'sections' | 'chat' | 'members'>('chat')
+  const globalRightPanelOpen = import.meta.client
+    ? useSafeLocalStorage('zugoid:global-right-panel-open', false)
+    : ref(false)
+  const globalRightPanelTab = ref<'agent' | 'context' | 'browser'>('agent')
+  const mobilePane = ref<'channels' | 'sections' | 'chat' | 'members' | 'assistant'>('chat')
   const composerStates = import.meta.client ? useSafeLocalStorage<Record<string, ComposerState>>(`zugoid:drafts:${scope}`, {}) : ref<Record<string, ComposerState>>({})
   const liveSetupOpen = ref(false)
   const threadId = ref<string | null>(null)
@@ -150,9 +154,27 @@ export const useUiStore = defineStore('ui', () => {
     state.replyToId = null
   }
 
+  function openGlobalRightPanel(tab?: 'agent' | 'context' | 'browser') {
+    if (tab) globalRightPanelTab.value = tab
+    globalRightPanelOpen.value = true
+  }
+
+  function toggleGlobalRightPanel(tab?: 'agent' | 'context' | 'browser') {
+    if (tab && globalRightPanelOpen.value && globalRightPanelTab.value !== tab) {
+      globalRightPanelTab.value = tab
+      return
+    }
+    if (tab) globalRightPanelTab.value = tab
+    globalRightPanelOpen.value = !globalRightPanelOpen.value
+  }
+
   return {
     rightPanelOpen,
     rightPanelTab,
+    globalRightPanelOpen,
+    globalRightPanelTab,
+    openGlobalRightPanel,
+    toggleGlobalRightPanel,
     mobilePane,
     liveSetupOpen,
     threadId,

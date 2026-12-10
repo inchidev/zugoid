@@ -9,5 +9,6 @@ const send = (message: object) => channel?.postMessage(JSON.stringify(message))
 mountRail({
   open: origin => send({ type: 'open', origin }),
   showList: () => send({ type: 'list' }),
+  close: () => send({ type: 'close' }),
   ready: () => send({ type: 'ready' }),
 })

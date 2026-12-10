@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-toggle-rail"
+description = "Enables the toggle_rail command without any pre-configured scope."
+commands.allow = ["toggle_rail"]
+
+[[permission]]
+identifier = "deny-toggle-rail"
+description = "Denies the toggle_rail command without any pre-configured scope."
+commands.deny = ["toggle_rail"]

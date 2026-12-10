@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import { serverNavigationSection } from '~~/shared/server-navigation'
+
 /**
  * The 48px bar at the top of every Server page. On phones it carries the
- * button for the current section menu.
+ * button for the current section menu, and on every page without its own
+ * conversation right panel it offers the global Assistant & Context panel (`⌘.`).
  */
 defineProps<{
   title?: string
@@ -10,6 +13,27 @@ defineProps<{
   icon?: string
   loading?: boolean
 }>()
+
+const ui = useUiStore()
+const isMobile = useIsMobile()
+const route = useRouter().currentRoute
+const showsGlobalPanelButton = computed(() => {
+  const path = route.value.path
+  const section = serverNavigationSection(path)
+  if (!section || section === 'chat') return false
+  if (section === 'agents' && path !== '/agents' && path !== '/agents/mine') return false
+  return true
+})
+const panelOpen = computed(() => isMobile.value ? ui.mobilePane === 'assistant' : Boolean(ui.globalRightPanelOpen))
+
+function togglePanel() {
+  if (isMobile.value) {
+    ui.mobilePane = ui.mobilePane === 'assistant' ? 'chat' : 'assistant'
+  }
+  else {
+    ui.toggleGlobalRightPanel?.()
+  }
+}
 </script>
 
 <template>
@@ -24,8 +48,21 @@ defineProps<{
       <h1 v-else class="min-w-0 truncate text-[15px] font-semibold text-highlighted">{{ title }}</h1>
     </slot>
     <slot name="meta" />
-    <div v-if="$slots.actions" class="ms-auto flex min-w-0 shrink-0 items-center gap-1">
+    <div class="ms-auto flex min-w-0 shrink-0 items-center gap-1">
       <slot name="actions" />
+      <UTooltip v-if="showsGlobalPanelButton" :text="panelOpen ? 'Close side panel (⌘.)' : 'Open My agent & context (⌘.)'">
+        <UButton
+          :icon="panelOpen ? 'i-ph-sidebar-simple-fill' : 'i-ph-sparkle'"
+          color="neutral"
+          :variant="panelOpen ? 'soft' : 'ghost'"
+          size="sm"
+          square
+          class="hidden md:inline-flex"
+          :aria-label="panelOpen ? 'Close side panel' : 'Open side panel'"
+          :aria-pressed="panelOpen"
+          @click="togglePanel"
+        />
+      </UTooltip>
     </div>
   </header>
 </template>

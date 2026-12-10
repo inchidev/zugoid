@@ -19,6 +19,10 @@ const props = defineProps<{
   groups: SettingsGroup[]
   /** Shown above the nav — the account name or the server name. */
   title: string
+  /** Distinguishes Account settings from Server settings on mobile. */
+  heading?: string
+  /** Lets the user switch directly between Account and Server settings without leaving. */
+  switchTo?: { label: string; icon: string; onSelect: () => void }
   /** The section list depends on data that is still loading. */
   loading?: boolean
   editorPages?: boolean
@@ -157,10 +161,22 @@ function onEscape(event: KeyboardEvent) {
         >
           <aside class="flex w-full flex-col overflow-y-auto px-2 pb-6 pe-1.5 pt-6 *:shrink-0 md:w-[192px] md:pb-[60px] md:pt-[calc(60px+var(--df-safe-area-top))] lg:w-[218px]">
             <div class="flex items-center gap-1 px-1 pb-3 md:hidden">
-              <h1 class="min-w-0 flex-1 truncate text-lg font-semibold text-highlighted">Settings</h1>
+              <h1 class="min-w-0 flex-1 truncate text-lg font-semibold text-highlighted">{{ heading || 'Settings' }}</h1>
               <UButton icon="i-ph-x" color="neutral" variant="ghost" square aria-label="Close settings" @click="close" />
             </div>
-            <p class="mb-2 truncate px-2.5 text-[11px] font-bold uppercase tracking-wide text-muted">{{ title }}</p>
+            <div v-if="switchTo" class="mb-2.5 flex items-center gap-1 px-0.5">
+              <span class="min-w-0 flex-1 truncate px-2 text-[11px] font-bold uppercase tracking-wide text-muted">{{ title }}</span>
+              <UButton
+                :label="switchTo.label"
+                :icon="switchTo.icon"
+                color="neutral"
+                variant="soft"
+                size="xs"
+                class="shrink-0"
+                @click="switchTo.onSelect()"
+              />
+            </div>
+            <p v-else class="mb-2 truncate px-2.5 text-[11px] font-bold uppercase tracking-wide text-muted">{{ title }}</p>
 
             <UInput
               v-model="searchQuery"

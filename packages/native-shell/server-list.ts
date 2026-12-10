@@ -11,6 +11,8 @@ export type ServerListOptions = {
   readDiscovery: (url: string) => Promise<{ status: number; data: unknown }>
   /** Prepares the app before a Server's page loads. */
   beforeOpen?: (origin: string) => Promise<void>
+  /** Opens a Server in the app's live WebView pool instead of navigating the list WebView away. */
+  openServer?: (origin: string) => Promise<void>
   /** Tells the app's share sheet which Servers this device has. */
   onServersChanged?: (servers: Bookmark[]) => void
   /** A page to open first instead of the last Server, such as marking a recording just shared. */
@@ -56,6 +58,10 @@ export function mountServerList(options: ServerListOptions) {
 
   async function open(origin: string) {
     localStorage.setItem(lastKey, origin)
+    if (options.openServer) {
+      await options.openServer(origin)
+      return
+    }
     await options.beforeOpen?.(origin)
     // Coming back through history must land on the list, not reopen the Server.
     history.replaceState(null, '', '#servers')

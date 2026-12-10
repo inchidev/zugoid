@@ -20,6 +20,13 @@ describe('mail text bodies', () => {
     expect(readableMailContent(html)).toBe('<script>example</script>')
   })
 
+  it('converts XML-prefixed and truncated HTML layouts such as transactional emails', () => {
+    const appleMail = '<?xml version="1.0" encoding="UTF-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml"><head><meta charset="utf-8"><style>.a{color:red}</style></head><body><table><tr><td>Welcome to the Apple Developer Program.</td></tr>'
+    expect(readableMailContent(appleMail)).toBe('Welcome to the Apple Developer Program.')
+    const row = { channelId: 'thread', mailboxChannelId: 'mailbox', subject: 'Welcome', status: 'inbox' as const, participantsJson: '[]', lastMessageAt: '2026-10-14T00:00:00Z', preview: appleMail, previewInbound: true }
+    expect(mailThreadDto(row).preview).toBe('Welcome to the Apple Developer Program.')
+  })
+
   it('keeps the body limit and truncation notice for text and HTML', () => {
     for (const text of ['x'.repeat(200_001), `<table><tr><td>${'x'.repeat(200_001)}</td></tr></table>`]) {
       const body = plainMailBody(text, undefined)

@@ -10,6 +10,9 @@ export function useNavActions() {
   const inviteOpen = useState('nav:invite', () => false)
   const serverSettingsOpen = useState('nav:server-settings', () => false)
   const serverSettingsSection = useState('nav:server-settings-section', () => 'overview')
+  const userSettingsOpen = useState('nav:user-settings', () => false)
+  const userSettingsSection = useState('nav:user-settings-section', () => 'account')
+  const canOpenServerSettings = useState('nav:can-open-server-settings', () => false)
   const createBoardOpen = useState('nav:create-board', () => false)
   const createDatabaseOpen = useState('nav:create-database', () => false)
   const createDocumentOpen = useState('nav:create-document', () => false)
@@ -20,9 +23,16 @@ export function useNavActions() {
   const createGadgetOpen = useState('nav:create-gadget', () => false)
   const composeOpen = useState('nav:compose', () => false)
 
-  function openServerSettings(section: string) {
-    serverSettingsSection.value = section
+  function openServerSettings(section?: string) {
+    if (section) serverSettingsSection.value = section
+    userSettingsOpen.value = false
     serverSettingsOpen.value = true
+  }
+
+  function openUserSettings(section?: string) {
+    if (section) userSettingsSection.value = section
+    serverSettingsOpen.value = false
+    userSettingsOpen.value = true
   }
 
   function openCreateBoard() {
@@ -41,6 +51,9 @@ export function useNavActions() {
     inviteOpen,
     serverSettingsOpen,
     serverSettingsSection,
+    userSettingsOpen,
+    userSettingsSection,
+    canOpenServerSettings,
     createBoardOpen,
     openCreateBoard,
     createProjectOpen,
@@ -53,5 +66,6 @@ export function useNavActions() {
     composeOpen,
     openCreateChannel,
     openServerSettings,
+    openUserSettings,
   }
 }

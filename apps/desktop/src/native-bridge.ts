@@ -33,7 +33,18 @@ function addTitlebar() {
 }
 
 if (location.protocol === 'https:' || location.protocol === 'http:') {
-  window.__ZUGOID_NATIVE_SHOW_SERVERS__ = async () => window.location.assign('tauri://localhost/index.html#servers')
+  window.__ZUGOID_NATIVE_SHOW_SERVERS__ = () => invoke('show_server_list')
+  window.__ZUGOID_NATIVE_SWITCH_SERVER__ = () => invoke('open_switcher')
+  window.__ZUGOID_NATIVE_TOGGLE_RAIL__ = async () => {
+    const visible = await invoke<boolean>('toggle_rail')
+    window.__ZUGOID_NATIVE_RAIL_SHOWN__ = visible
+    return visible
+  }
+  void invoke<boolean>('rail_visible').then((visible) => {
+    window.__ZUGOID_NATIVE_RAIL_SHOWN__ = visible
+    window.dispatchEvent(new CustomEvent('zugoid:native-rail', { detail: visible }))
+  }).catch(() => undefined)
+
   window.__ZUGOID_NATIVE_NOTIFICATIONS__ = {
     status: notificationStatus,
     async enable() {
@@ -64,6 +75,28 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
   document.addEventListener('DOMContentLoaded', () => {
     document.documentElement.style.setProperty('--df-safe-area-top', titlebarSafeArea)
     addTitlebar()
+  })
+
+  // Desktop shortcuts: Cmd+Shift+K opens Server switcher, Cmd+Alt+S toggles optional left Server rail,
+  // Cmd+1..9 jumps directly to the N-th pooled Server.
+  window.addEventListener('keydown', (event) => {
+    if (!event.metaKey || event.ctrlKey) return
+    if (event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
+      event.preventDefault()
+      void invoke('open_switcher')
+      return
+    }
+    if (event.altKey && !event.shiftKey && event.key.toLowerCase() === 's') {
+      event.preventDefault()
+      void window.__ZUGOID_NATIVE_TOGGLE_RAIL__?.()
+      return
+    }
+    if (!event.shiftKey && !event.altKey && /^[1-9]$/u.test(event.key)) {
+      const target = event.target
+      if (target instanceof Element && target.closest('input, textarea, [contenteditable="true"]')) return
+      event.preventDefault()
+      void invoke('open_server_index', { index: Number(event.key) - 1 })
+    }
   })
 
   document.addEventListener('click', (event) => {

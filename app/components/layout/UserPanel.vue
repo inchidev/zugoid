@@ -3,8 +3,10 @@ defineProps<{ compact?: boolean }>()
 const session = useSessionStore()
 const presence = usePresenceStore()
 const live = useLiveStore()
+const nav = useNavActions()
 
-const settingsOpen = ref(false)
+const settingsOpen = nav.userSettingsOpen
+const settingsSection = nav.userSettingsSection
 
 const status = computed(() => {
   const id = session.user?.id
@@ -87,6 +89,6 @@ const statusLabel = computed(() => {
       </UTooltip>
 
     </div>
-    <SettingsUserSettings v-model:open="settingsOpen" />
+    <SettingsUserSettings v-model:open="settingsOpen" v-model:section="settingsSection" />
   </div>
 </template>

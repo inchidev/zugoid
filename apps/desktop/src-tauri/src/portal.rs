@@ -116,7 +116,7 @@ fn server_label(name: Option<&str>, portal: &Url) -> String {
 /// Asks the person, then opens PartyPortal with the link. `Ok(false)` when they said no.
 #[tauri::command]
 pub async fn portal_share(app: tauri::AppHandle, webview: Webview, link: String) -> Result<bool, String> {
-    if webview.label() != "main" {
+    if webview.label() != "main" && !webview.label().starts_with("server-") {
         return Err("Only a Server's page can open a Portal.".into());
     }
     let page = webview.url().map_err(|error| error.to_string())?;

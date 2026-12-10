@@ -2,6 +2,13 @@ fn main() {
     // Listed so each is allowed explicitly: the Server list in capabilities/default.json, a Server's page in `allow_server`.
     let manifest = tauri_build::AppManifest::new().commands(&[
         "allow_server",
+        "open_server",
+        "open_server_index",
+        "show_server_list",
+        "open_switcher",
+        "close_switcher",
+        "toggle_rail",
+        "rail_visible",
         "rail_open",
         "rail_list",
         "rail_active",

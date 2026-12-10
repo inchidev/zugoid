@@ -2,7 +2,9 @@
 import { useBrowserPageTitle } from '~/composables/useBrowserTabTitle'
 import { useSavedItems } from '~/composables/useSavedItems'
 import { useSafeLocalStorage } from '~/composables/useSafeLocalStorage'
+import { onBeforeUnmount, watchEffect } from 'vue'
 import { useSwipeToClose } from '~/composables/useSwipeToClose'
+import { useRightPanelContext } from '~/composables/useRightPanelContext'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { changedTaskFields, refreshedTaskEdit, taskEditFields } from '~/utils/task-edit'
@@ -753,6 +755,32 @@ const boardMenu = computed(() => [[
 ]])
 const taskSwipe = useSwipeToClose(() => { selectedTaskId.value = null })
 const { saveForLater } = useSavedItems()
+const { setPeek } = useRightPanelContext()
+watchEffect(() => {
+  const task = selectedTask.value
+  if (task) {
+    setPeek({
+      kind: 'task',
+      title: `#${task.number} ${task.title}`,
+      subtitle: `${activeBoard.value?.name || 'Tasks'} · ${task.status}`,
+      path: route.fullPath,
+      summary: task.description?.slice(0, 240) || undefined,
+    })
+  }
+  else if (activeBoard.value) {
+    setPeek({
+      kind: 'task',
+      title: activeBoard.value.name,
+      subtitle: 'Task board',
+      path: route.fullPath,
+      summary: `${activeBoard.value.tasks.length} tasks on this board.`,
+    })
+  }
+  else {
+    setPeek(null)
+  }
+})
+onBeforeUnmount(() => setPeek(null))
 
 </script>
 
@@ -803,10 +831,12 @@ const { saveForLater } = useSavedItems()
           <p class="mt-1 text-muted">Add the Shortcut once. Anything you share from Photos then lands here, ready to mark.</p>
           <UButton class="mt-3" to="/settings?section=shortcut" label="Add the iPhone Shortcut" icon="i-ph-device-mobile" size="sm" />
         </div>
-        <div v-if="isListView" class="flex shrink-0 border-b border-default px-4 py-3">
+        <div v-if="isListView" class="flex shrink-0 overflow-x-auto border-b border-default px-4 py-3 [scrollbar-width:none]">
           <LayoutSegmentedTabs v-model="activeStatus" :items="statusTabs" label="Task status" size="md" />
         </div>
-        <LayoutSegmentedTabs v-else-if="isMobile" :model-value="activeStatus" :items="statusTabs" label="Column" class="mx-4 mt-3 mb-2 shrink-0" @update:model-value="showColumn" />
+        <div v-else-if="isMobile" class="shrink-0 overflow-x-auto px-4 pb-2 pt-3 [scrollbar-width:none]">
+          <LayoutSegmentedTabs :model-value="activeStatus" :items="statusTabs" label="Column" @update:model-value="showColumn" />
+        </div>
         <div
           :key="isListView ? 'list' : 'board'"
           ref="columnsEl"
