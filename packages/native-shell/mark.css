@@ -39,3 +39,62 @@ textarea:focus { border-color: #8e8e93; }
 #selection { position: absolute; top: 0; bottom: 0; min-width: 4px; background: rgba(255, 105, 51, .2); border: 2px solid #ff6933; border-radius: 2px; }
 #head { position: absolute; top: 0; bottom: 0; width: 2px; background: #f4f4f4; }
 #time { position: absolute; left: 6px; bottom: 2px; font: 10px ui-monospace, monospace; color: #a1a1a6; pointer-events: none; }
+
+body[data-layout="desktop"] {
+  /* The macOS window uses an overlay title bar. */
+  --titlebar: 2.25rem;
+  background: #151515;
+}
+
+body[data-layout="desktop"] header {
+  padding-inline: 16px;
+  border-bottom: 1px solid #2c2c2e;
+}
+
+body[data-layout="desktop"] #stage {
+  margin: 12px;
+  background: #0d0d0d;
+  border-radius: 8px;
+}
+
+@media (min-width: 48rem) {
+  body[data-layout="desktop"] {
+    display: grid;
+    grid-template:
+      "toolbar toolbar" auto
+      "preview details" minmax(0, 1fr)
+      "timeline details" auto / minmax(0, 1fr) clamp(17rem, 24vw, 21rem);
+  }
+
+  body[data-layout="desktop"] header { grid-area: toolbar; }
+  body[data-layout="desktop"] #stage { grid-area: preview; margin: 16px; }
+  body[data-layout="desktop"] #video-controls { grid-area: timeline; }
+
+  body[data-layout="desktop"] #controls {
+    grid-area: details;
+    align-content: start;
+    gap: 12px;
+    padding: 16px;
+    overflow-y: auto;
+    background: #1c1c1c;
+    border-bottom: 0;
+    border-left: 1px solid #2c2c2e;
+  }
+
+  body[data-layout="desktop"] #server-row { display: grid; }
+
+  body[data-layout="desktop"] .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+
+  body[data-layout="desktop"] #comment {
+    grid-column: 1 / -1;
+    min-height: 5rem;
+    font-size: 14px;
+  }
+
+  body[data-layout="desktop"] #mic { grid-column: 2; }
+  body[data-layout="desktop"] #add { grid-column: 3; }
+  body[data-layout="desktop"] #clips { flex-wrap: wrap; }
+}
