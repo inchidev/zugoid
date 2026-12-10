@@ -12,6 +12,7 @@ public class ZugoidSharePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "serverNeedingKey", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "saveKey", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "takePendingEditor", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "initialRouteDidResolve", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pendingShare", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "limits", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "transcribe", returnType: CAPPluginReturnPromise),
@@ -85,6 +86,14 @@ public class ZugoidSharePlugin: CAPPlugin, CAPBridgedPlugin {
             if ZugoidShareStore.pendingUpload != nil { return call.resolve(["url": "mark.html"]) }
             if let editor = ZugoidShareStore.takePendingEditor() { call.resolve(["url": editor.absoluteString]) }
             else { call.resolve([:]) }
+        }
+    }
+
+    @objc func initialRouteDidResolve(_ call: CAPPluginCall) {
+        onPage(call) { url in
+            guard self.isBundledList(url) else { return call.reject("Only the Server list can do this") }
+            self.rootController?.initialRouteDidResolve()
+            call.resolve()
         }
     }
 

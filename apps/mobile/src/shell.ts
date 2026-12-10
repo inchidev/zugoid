@@ -24,6 +24,7 @@ mountServerList({
     : undefined,
   onServersChanged: (servers) => { void ZugoidShare.syncServers({ servers }).catch(() => undefined) },
   takePendingUrl: async () => (await ZugoidShare.takePendingEditor()).url ?? null,
+  onRestoreFinished: android ? undefined : () => ZugoidShare.initialRouteDidResolve().catch(() => undefined),
   scanCode: async () => {
     const { ScanResult } = await CapacitorBarcodeScanner.scanBarcode({ hint: CapacitorBarcodeScannerTypeHint.QR_CODE, scanInstructions: 'Point at the code in Connections on your Server' })
     return ScanResult || null

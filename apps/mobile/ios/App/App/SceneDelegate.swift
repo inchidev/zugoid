@@ -10,9 +10,12 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
 
-        window = UIWindow(windowScene: windowScene)
-        window?.rootViewController = ZugoidRootViewController()
-        window?.makeKeyAndVisible()
+        let window = UIWindow(windowScene: windowScene)
+        let controller = ZugoidRootViewController()
+        window.rootViewController = controller
+        controller.installLaunchCover(in: window)
+        self.window = window
+        window.makeKeyAndVisible()
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
     }
@@ -55,14 +58,20 @@ class ZugoidBridgeViewController: CAPBridgeViewController {
 /// Hosts Capacitor's bundled Server list alongside a live LRU pool of Server WKWebViews
 /// (each owned by a child UIViewController so `<input type="file">`, photo pickers,
 /// alerts, and media permissions present natively), plus an isolated bottom-sheet switcher.
-class ZugoidRootViewController: UIViewController, WKUIDelegate {
+class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDelegate {
     private let maxLiveServers = 3
     private let bridgeController = ZugoidBridgeViewController()
     private var serverControllers: [String: UIViewController] = [:]
     private var serverViews: [String: WKWebView] = [:]
     private var serverObservations: [String: NSKeyValueObservation] = [:]
     private var serverOrder: [String] = []
-    private var activeOrigin: String?
+    private var activeOrigin: String? {
+        didSet {
+            if (oldValue == nil) != (activeOrigin == nil) {
+                setNeedsStatusBarAppearanceUpdate()
+            }
+        }
+    }
     private var keyboardTop: CGFloat?
 
     private var switcherView: WKWebView?
@@ -72,7 +81,64 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate {
         return try? String(contentsOf: url, encoding: .utf8)
     }()
 
-    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    private var launchCover: UIView?
+    private weak var launchingServer: WKWebView?
+    private var initialRouteResolved = false
+
+    func installLaunchCover(in window: UIWindow) {
+        // Attach to the window so the cover stays visible when the list WebView is hidden.
+        guard let cover = UIStoryboard(name: "LaunchScreen", bundle: nil).instantiateInitialViewController()?.view else { return }
+        cover.frame = window.bounds
+        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        cover.accessibilityViewIsModal = true
+        window.addSubview(cover)
+        launchCover = cover
+    }
+
+    func initialRouteDidResolve() {
+        initialRouteResolved = true
+        dismissLaunchCoverIfReady()
+    }
+
+    private func dismissLaunchCoverIfReady() {
+        guard initialRouteResolved, launchingServer == nil else { return }
+        launchCover?.removeFromSuperview()
+        launchCover = nil
+        setNeedsStatusBarAppearanceUpdate()
+    }
+
+    private func finishLaunchingServer(_ webView: WKWebView) {
+        guard webView === launchingServer else { return }
+        webView.navigationDelegate = nil
+        launchingServer = nil
+        dismissLaunchCoverIfReady()
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        finishLaunchingServer(webView)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        showListAfterLaunchFailure(webView)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        showListAfterLaunchFailure(webView)
+    }
+
+    private func showListAfterLaunchFailure(_ webView: WKWebView) {
+        guard webView === launchingServer else { return }
+        if let origin = activeOrigin, serverViews[origin] === webView {
+            evictServer(origin: origin)
+            showServers()
+        } else {
+            finishLaunchingServer(webView)
+        }
+    }
+
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        launchCover != nil || activeOrigin != nil ? .lightContent : .default
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -187,6 +253,11 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate {
         child.didMove(toParent: self)
         serverControllers[origin] = child
 
+        if let cover = launchCover {
+            launchingServer = webView
+            webView.navigationDelegate = self
+            cover.superview?.bringSubviewToFront(cover)
+        }
         webView.load(URLRequest(url: initialUrl))
         return webView
     }
@@ -226,6 +297,7 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate {
         serverObservations.removeValue(forKey: origin)
         serverOrder.removeAll { $0 == origin }
         if let view = serverViews.removeValue(forKey: origin) {
+            finishLaunchingServer(view)
             view.uiDelegate = nil
             view.configuration.userContentController.removeScriptMessageHandler(forName: "zugoidHost", contentWorld: .page)
         }
@@ -314,6 +386,7 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         layoutPages()
+        if let cover = launchCover { cover.superview?.bringSubviewToFront(cover) }
     }
 
     private var shareUploaders: [ZugoidShareUploader] = []

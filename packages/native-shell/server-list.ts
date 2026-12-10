@@ -17,6 +17,8 @@ export type ServerListOptions = {
   onServersChanged?: (servers: Bookmark[]) => void
   /** A page to open first instead of the last Server, such as marking a recording just shared. */
   takePendingUrl?: () => Promise<string | null>
+  /** The initial Server or pending page has been handed to the client. */
+  onRestoreFinished?: () => void | Promise<void>
   /** Reads a QR code with the camera, on apps that have one. Null when the person cancels. */
   scanCode?: () => Promise<string | null>
 }
@@ -186,11 +188,13 @@ export function mountServerList(options: ServerListOptions) {
       // A page of a Server, or one of the app's own such as the marking page.
       if (/^https?:/u.test(pending)) await options.beforeOpen?.(new URL(pending).origin)
       history.replaceState(null, '', '#servers')
-      window.location.assign(pending)
-      return
+      return pending
     }
     const last = localStorage.getItem(lastKey)
     if (location.hash !== '#servers' && last && readBookmarks().some(server => server.origin === last)) await open(last)
   }
-  void restore().catch(showError)
+  void restore().catch(showError).then(async (pending) => {
+    if (options.onRestoreFinished) await options.onRestoreFinished()
+    if (pending) window.location.assign(pending)
+  })
 }
