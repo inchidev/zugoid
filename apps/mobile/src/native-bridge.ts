@@ -43,6 +43,9 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
   if (hostHandler) {
     window.__ZUGOID_NATIVE_SHOW_SERVERS__ = () => callHost('showServers')
     window.__ZUGOID_NATIVE_SWITCH_SERVER__ = () => callHost('openSwitcher')
+    window.__ZUGOID_NATIVE_HAPTIC__ = (style = 'selection') => {
+      void callHost('haptic', { style }).catch(() => undefined)
+    }
     window.__ZUGOID_NATIVE_NOTIFICATIONS__ = {
       async status() {
         const result = await callHost<{ status: 'prompt' | 'subscribed' | 'blocked' | 'error' }>('notificationStatus')

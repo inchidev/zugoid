@@ -105,7 +105,9 @@ it('renders swipeable section slides without a duplicate bottom bar and exposes 
   wrapper.unmount()
 })
 
-it('keeps one persistent bottom bar that toggles the menu, switches slides, and toggles the right panel', async () => {
+it('keeps one persistent bottom bar that toggles the menu, switches slides, triggers haptics, and toggles the right panel', async () => {
+  const haptic = vi.fn()
+  window.__ZUGOID_NATIVE_HAPTIC__ = haptic
   const wrapper = mount(MobileNavigation, {
     props: {
       views,
@@ -128,20 +130,25 @@ it('keeps one persistent bottom bar that toggles the menu, switches slides, and 
   expect(menuButton.attributes('data-current')).toBe('true')
   await menuButton.trigger('click')
   expect(wrapper.emitted('toggleHub')).toHaveLength(1)
+  expect(haptic).toHaveBeenLastCalledWith('light')
 
   // While open, tapping an inactive section switches the Hub slide instead of closing.
   const links = wrapper.findAll('a')
   expect(links[1]!.attributes('aria-current')).toBe('page')
   await links[3]!.trigger('click')
   expect(wrapper.emitted('selectHubSection')?.[0]).toEqual(['customers'])
+  expect(haptic).toHaveBeenLastCalledWith('selection')
 
   // Tapping the active section confirms/closes the Hub.
   await links[1]!.trigger('click')
   expect(wrapper.emitted('confirmHubSection')?.[0]?.[0]).toMatchObject({ path: '/channels' })
+  expect(haptic).toHaveBeenLastCalledWith('selection')
 
   // Right button toggles the right panel.
   await wrapper.get('button[aria-label="Open right panel"]').trigger('click')
   expect(wrapper.emitted('toggleRightPanel')).toHaveLength(1)
+  expect(haptic).toHaveBeenLastCalledWith('light')
 
+  delete window.__ZUGOID_NATIVE_HAPTIC__
   wrapper.unmount()
 })

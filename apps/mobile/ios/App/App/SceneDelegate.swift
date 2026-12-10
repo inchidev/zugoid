@@ -76,6 +76,9 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
 
     private var switcherView: WKWebView?
     private var switcherOpen = false
+    private let selectionFeedback = UISelectionFeedbackGenerator()
+    private let lightImpact = UIImpactFeedbackGenerator(style: .light)
+    private let mediumImpact = UIImpactFeedbackGenerator(style: .medium)
     private lazy var bridgeScriptSource: String? = {
         guard let url = Bundle.main.url(forResource: "native-bridge", withExtension: "js", subdirectory: "public") else { return nil }
         return try? String(contentsOf: url, encoding: .utf8)
@@ -109,7 +112,6 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
 
     private func finishLaunchingServer(_ webView: WKWebView) {
         guard webView === launchingServer else { return }
-        webView.navigationDelegate = nil
         launchingServer = nil
         dismissLaunchCoverIfReady()
     }
@@ -124,6 +126,12 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         showListAfterLaunchFailure(webView)
+    }
+
+    /// Recover automatically if iOS terminates a WebView's WebContent process under memory pressure
+    /// (for example while decoding a large photo), rather than leaving a solid black screen.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        webView.reload()
     }
 
     private func showListAfterLaunchFailure(_ webView: WKWebView) {
@@ -156,6 +164,12 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
             name: UIResponder.keyboardWillChangeFrameNotification,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(keyboardWillHide(_:)),
+            name: UIResponder.keyboardWillHideNotification,
+            object: nil
+        )
     }
 
     override func didReceiveMemoryWarning() {
@@ -170,7 +184,25 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
     /// Fits the active WebView above the keyboard in step with its animation, so a Client's header and focused input stay on screen.
     @objc private func keyboardWillChangeFrame(_ notification: Notification) {
         guard let end = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
-        keyboardTop = view.convert(end, from: nil).minY
+        let converted = view.convert(end, from: nil)
+        // Only shrink above an actual on-screen keyboard intersecting the bottom of our view.
+        // System modal sheets (such as PHPickerViewController) can emit empty/zero frames on dismiss.
+        if converted.isEmpty || converted.height < 44 || converted.minY <= 0 || converted.minY >= view.bounds.height - 1 {
+            keyboardTop = nil
+        } else {
+            keyboardTop = converted.minY
+        }
+        let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+        let curve = notification.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? 7
+        UIView.animate(withDuration: duration, delay: 0, options: [UIView.AnimationOptions(rawValue: curve << 16), .beginFromCurrentState]) {
+            self.layoutPages()
+            self.view.layoutIfNeeded()
+        }
+    }
+
+    @objc private func keyboardWillHide(_ notification: Notification) {
+        guard keyboardTop != nil else { return }
+        keyboardTop = nil
         let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
         let curve = notification.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? 7
         UIView.animate(withDuration: duration, delay: 0, options: [UIView.AnimationOptions(rawValue: curve << 16), .beginFromCurrentState]) {
@@ -228,6 +260,7 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
         )
         let webView = WKWebView(frame: view.bounds, configuration: configuration)
         webView.uiDelegate = self
+        webView.navigationDelegate = self
         webView.isOpaque = true
         webView.backgroundColor = .black
         webView.scrollView.backgroundColor = .black
@@ -255,7 +288,6 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
 
         if let cover = launchCover {
             launchingServer = webView
-            webView.navigationDelegate = self
             cover.superview?.bringSubviewToFront(cover)
         }
         webView.load(URLRequest(url: initialUrl))
@@ -299,6 +331,7 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
         if let view = serverViews.removeValue(forKey: origin) {
             finishLaunchingServer(view)
             view.uiDelegate = nil
+            view.navigationDelegate = nil
             view.configuration.userContentController.removeScriptMessageHandler(forName: "zugoidHost", contentWorld: .page)
         }
         if let child = serverControllers.removeValue(forKey: origin) {
@@ -330,6 +363,7 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
     func openSwitcher() {
         installSwitcher()
         guard activeOrigin != nil else { return }
+        triggerHaptic("light")
         switcherOpen = true
         switcherView?.evaluateJavaScript("window.__ZUGOID_RAIL__?.refresh?.()")
         tellSwitcherActive()
@@ -345,10 +379,13 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
         guard let data = body.data(using: .utf8), let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         switch message["type"] as? String {
         case "ready": tellSwitcherActive()
-        case "list": showServers()
+        case "list":
+            triggerHaptic("selection")
+            showServers()
         case "close": closeSwitcher()
         case "open":
             guard let origin = message["origin"] as? String, ZugoidShareStore.servers.contains(where: { $0.origin == origin }) else { return }
+            triggerHaptic("selection")
             openServer(origin: origin)
         default: break
         }
@@ -472,6 +509,20 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
 
     // MARK: - Pooled Server Host Bridge
 
+    private func triggerHaptic(_ style: String) {
+        switch style {
+        case "light":
+            lightImpact.impactOccurred()
+            lightImpact.prepare()
+        case "medium":
+            mediumImpact.impactOccurred()
+            mediumImpact.prepare()
+        default:
+            selectionFeedback.selectionChanged()
+            selectionFeedback.prepare()
+        }
+    }
+
     private func setAppBadge(_ count: Int) {
         let clamped = max(0, count)
         if #available(iOS 16.0, *) {
@@ -489,6 +540,10 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
             reply(nil, nil)
         case "openSwitcher":
             openSwitcher()
+            reply(nil, nil)
+        case "haptic":
+            let style = (payload["style"] as? String) ?? "selection"
+            triggerHaptic(style)
             reply(nil, nil)
         case "openExternal":
             if let raw = payload["url"] as? String, let url = URL(string: raw),

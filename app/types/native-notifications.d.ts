@@ -5,6 +5,8 @@ interface Window {
   __ZUGOID_NATIVE_SHOW_SERVERS__?: () => Promise<void>
   /** Opens the native floating Server switcher (dropdown on macOS, sheet on iOS). */
   __ZUGOID_NATIVE_SWITCH_SERVER__?: () => Promise<void>
+  /** Triggers native Taptic Engine feedback on iOS. */
+  __ZUGOID_NATIVE_HAPTIC__?: (style?: 'selection' | 'light' | 'medium') => void
   /** Toggles the optional desktop Server rail and returns its new visibility. */
   __ZUGOID_NATIVE_TOGGLE_RAIL__?: () => Promise<boolean>
   /** Whether the optional desktop Server rail is currently visible. */

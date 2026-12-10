@@ -349,8 +349,8 @@ watch(nav.inviteOpen, (open) => {
                 >
                   <UIcon :name="item.icon" class="size-[22px] shrink-0" aria-hidden="true" />
                   <span class="max-w-full truncate text-[11px] font-medium leading-3" :class="{ 'sr-only': compact }">{{ item.label }}</span>
-                  <span v-if="item.count" class="absolute end-1 top-1 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] leading-4 text-inverted" aria-hidden="true">{{ item.count > 99 ? '99+' : item.count }}</span>
-                  <span v-else-if="item.dot" class="absolute end-3 top-1.5 size-1.5 rounded-full bg-primary" aria-hidden="true" />
+                  <span v-if="item.count" class="absolute end-1 top-1 min-w-4 rounded-full bg-error px-1 text-center text-[10px] font-semibold leading-4 text-white" aria-hidden="true">{{ item.count > 99 ? '99+' : item.count }}</span>
+                  <span v-else-if="item.dot" class="absolute end-2.5 top-1.5 size-2 rounded-full bg-error" aria-hidden="true" />
                 </NuxtLink>
               </UTooltip>
             </li>
@@ -369,7 +369,7 @@ watch(nav.inviteOpen, (open) => {
                 >
                   <UIcon name="i-ph-dots-three" class="size-[22px] shrink-0" aria-hidden="true" />
                   <span class="max-w-full truncate text-[11px] font-medium leading-3" :class="{ 'sr-only': compact }">More</span>
-                  <span v-if="desktopMoreUnread" class="absolute end-3 top-1.5 size-1.5 rounded-full bg-primary" aria-hidden="true" />
+                  <span v-if="desktopMoreUnread" class="absolute end-2.5 top-1.5 size-2 rounded-full bg-error" aria-hidden="true" />
                 </button>
                 <template #content>
                   <nav aria-label="More sections" class="w-48 p-1.5">
@@ -383,8 +383,8 @@ watch(nav.inviteOpen, (open) => {
                         >
                           <UIcon :name="item.icon" class="size-4 shrink-0 text-muted" aria-hidden="true" />
                           <span class="min-w-0 flex-1 truncate">{{ item.label }}</span>
-                          <span v-if="item.count" class="min-w-4 rounded-full bg-primary px-1 text-center text-[10px] leading-4 text-inverted">{{ item.count > 99 ? '99+' : item.count }}</span>
-                          <span v-else-if="item.dot" class="size-1.5 rounded-full bg-primary" />
+                          <span v-if="item.count" class="min-w-4 rounded-full bg-error px-1 text-center text-[10px] font-semibold leading-4 text-white">{{ item.count > 99 ? '99+' : item.count }}</span>
+                          <span v-else-if="item.dot" class="size-2 rounded-full bg-error" />
                         </NuxtLink>
                       </li>
                     </ul>

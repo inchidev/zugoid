@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { sectionLinkLabel, type ServerSectionLink } from '~/composables/useServerSectionViews'
+import { triggerHaptic } from '~/utils/haptics'
 import { serverNavigationSection, type ServerNavigationSection } from '~~/shared/server-navigation'
 
 const props = defineProps<{
@@ -30,7 +31,18 @@ function isActive(item: ServerSectionLink) {
   return displayedSection.value === serverNavigationSection(item.path)
 }
 
+function onToggleHub() {
+  triggerHaptic('light')
+  emit('toggleHub')
+}
+
+function onToggleRightPanel() {
+  triggerHaptic('light')
+  emit('toggleRightPanel')
+}
+
 function onItemClick(event: MouseEvent, item: ServerSectionLink) {
+  triggerHaptic('selection')
   const itemSection = serverNavigationSection(item.path)
   if (props.hubOpen) {
     event.preventDefault()
@@ -74,10 +86,10 @@ watch(displayedSection, async () => {
         :aria-expanded="hubOpen"
         :data-current="hubOpen || undefined"
         class="mobile-tab relative flex size-10 shrink-0 items-center justify-center rounded-[1.25rem] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
-        @click="emit('toggleHub')"
+        @click="onToggleHub"
       >
         <UIcon name="i-ph-list" class="size-5" aria-hidden="true" />
-        <span v-if="!hubOpen && anyOtherUnread" class="absolute end-2 top-2 size-1.5 rounded-full bg-primary" aria-hidden="true" />
+        <span v-if="!hubOpen && anyOtherUnread" class="absolute end-1.5 top-1.5 size-2 rounded-full bg-error ring-2 ring-default dark:ring-black" aria-hidden="true" />
       </button>
 
       <!-- Center: scrollable section strip (stays rock-steady whether menu is open or closed) -->
@@ -97,12 +109,12 @@ watch(displayedSection, async () => {
             <UIcon :name="item.icon" class="size-[20px] shrink-0" aria-hidden="true" />
             <span
               v-if="item.count"
-              class="absolute -top-0.5 end-0.5 min-w-3.5 rounded-full bg-primary px-1 text-center text-[9px] leading-3.5 text-inverted"
+              class="absolute -top-0.5 end-0.5 min-w-4 rounded-full bg-error px-1 text-center text-[10px] font-semibold leading-4 text-white ring-2 ring-default dark:ring-black"
               aria-hidden="true"
             >{{ item.count > 99 ? '99+' : item.count }}</span>
             <span
               v-else-if="item.dot"
-              class="absolute end-1.5 top-1.5 size-1.5 rounded-full bg-primary"
+              class="absolute end-1.5 top-1.5 size-2 rounded-full bg-error ring-2 ring-default dark:ring-black"
               aria-hidden="true"
             />
           </NuxtLink>
@@ -116,7 +128,7 @@ watch(displayedSection, async () => {
         :aria-label="rightPanelOpen ? 'Close right panel' : 'Open right panel'"
         class="mobile-tab relative flex size-10 shrink-0 items-center justify-center rounded-[1.25rem] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
         :data-current="rightPanelOpen || undefined"
-        @click="emit('toggleRightPanel')"
+        @click="onToggleRightPanel"
       >
         <UIcon
           :name="rightPanelOpen ? 'i-ph-sidebar-simple-fill' : 'i-ph-sidebar-simple'"

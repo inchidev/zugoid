@@ -1,10 +1,16 @@
 <script setup lang="ts">
 import { serverNavigationSection } from '~~/shared/server-navigation'
+import { triggerHaptic } from '~/utils/haptics'
 
 const ui = useUiStore()
 const route = useRouter().currentRoute
 const section = computed(() => serverNavigationSection(route.value.path))
 const chat = computed(() => section.value === 'chat')
+
+function openMenu() {
+  triggerHaptic('light')
+  ui.mobilePane = 'channels'
+}
 </script>
 
 <template>
@@ -19,6 +25,6 @@ const chat = computed(() => section.value === 'chat')
     :aria-label="chat ? 'Back to conversations' : 'Open section menu'"
     aria-controls="channel-navigation"
     :aria-expanded="ui.mobilePane === 'channels' || ui.mobilePane === 'sections'"
-    @click="ui.mobilePane = 'channels'"
+    @click="openMenu"
   />
 </template>
