@@ -25,7 +25,7 @@ export function useRightPanelContext() {
   const currentContext = computed<RightPanelPeek>(() => {
     if (peek.value) return peek.value
     const section = serverNavigationSection(route.value.path)
-    const sectionLabel = section ? SERVER_NAVIGATION_LABELS[section] : 'Workspace'
+    const sectionLabel = section ? SERVER_NAVIGATION_LABELS[section] : 'Server'
     const docTitle = import.meta.client && typeof document !== 'undefined'
       ? document.title.replace(/\s*[·—-]\s*Zugoid.*$/u, '').trim()
       : ''
