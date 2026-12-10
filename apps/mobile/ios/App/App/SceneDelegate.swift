@@ -112,7 +112,6 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
 
     private func finishLaunchingServer(_ webView: WKWebView) {
         guard webView === launchingServer else { return }
-        webView.navigationDelegate = nil
         launchingServer = nil
         dismissLaunchCoverIfReady()
     }
@@ -127,6 +126,12 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         showListAfterLaunchFailure(webView)
+    }
+
+    /// Recover automatically if iOS terminates a WebView's WebContent process under memory pressure
+    /// (for example while decoding a large photo), rather than leaving a solid black screen.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        webView.reload()
     }
 
     private func showListAfterLaunchFailure(_ webView: WKWebView) {
@@ -159,6 +164,12 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
             name: UIResponder.keyboardWillChangeFrameNotification,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(keyboardWillHide(_:)),
+            name: UIResponder.keyboardWillHideNotification,
+            object: nil
+        )
     }
 
     override func didReceiveMemoryWarning() {
@@ -173,7 +184,25 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
     /// Fits the active WebView above the keyboard in step with its animation, so a Client's header and focused input stay on screen.
     @objc private func keyboardWillChangeFrame(_ notification: Notification) {
         guard let end = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
-        keyboardTop = view.convert(end, from: nil).minY
+        let converted = view.convert(end, from: nil)
+        // Only shrink above an actual on-screen keyboard intersecting the bottom of our view.
+        // System modal sheets (such as PHPickerViewController) can emit empty/zero frames on dismiss.
+        if converted.isEmpty || converted.height < 44 || converted.minY <= 0 || converted.minY >= view.bounds.height - 1 {
+            keyboardTop = nil
+        } else {
+            keyboardTop = converted.minY
+        }
+        let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+        let curve = notification.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? 7
+        UIView.animate(withDuration: duration, delay: 0, options: [UIView.AnimationOptions(rawValue: curve << 16), .beginFromCurrentState]) {
+            self.layoutPages()
+            self.view.layoutIfNeeded()
+        }
+    }
+
+    @objc private func keyboardWillHide(_ notification: Notification) {
+        guard keyboardTop != nil else { return }
+        keyboardTop = nil
         let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
         let curve = notification.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? 7
         UIView.animate(withDuration: duration, delay: 0, options: [UIView.AnimationOptions(rawValue: curve << 16), .beginFromCurrentState]) {
@@ -231,6 +260,7 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
         )
         let webView = WKWebView(frame: view.bounds, configuration: configuration)
         webView.uiDelegate = self
+        webView.navigationDelegate = self
         webView.isOpaque = true
         webView.backgroundColor = .black
         webView.scrollView.backgroundColor = .black
@@ -258,7 +288,6 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
 
         if let cover = launchCover {
             launchingServer = webView
-            webView.navigationDelegate = self
             cover.superview?.bringSubviewToFront(cover)
         }
         webView.load(URLRequest(url: initialUrl))
@@ -302,6 +331,7 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
         if let view = serverViews.removeValue(forKey: origin) {
             finishLaunchingServer(view)
             view.uiDelegate = nil
+            view.navigationDelegate = nil
             view.configuration.userContentController.removeScriptMessageHandler(forName: "zugoidHost", contentWorld: .page)
         }
         if let child = serverControllers.removeValue(forKey: origin) {

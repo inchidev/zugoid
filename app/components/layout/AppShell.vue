@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { ServerSectionLink } from '~/composables/useServerSectionViews'
-import { keepsHorizontalSwipe } from '~/composables/useSwipeToClose'
 import { hasServerNavigationMenu, serverNavigationSection, type ServerNavigationSection } from '~~/shared/server-navigation'
 import { useEventListener, useMounted } from '@vueuse/core'
 import { serverConnectionKey } from '../../composables/useServerSocket'
@@ -123,76 +122,15 @@ watch(() => liveRoute.value.fullPath, () => {
   ui.mobilePane = 'chat'
 })
 
-// Swipe right from the left edge to open the Arc navigation Hub.
-// Once the Hub is open, horizontal swipes belong natively to its scroll-snap section deck.
-const drawer = ref<HTMLElement | null>(null)
-const dragOffset = ref<number | null>(null)
-let gesture: { x: number, y: number, t: number, width: number, axis: 'x' | 'y' | null, fromOpen: boolean } | null = null
-
-const EDGE_PX = 24
-const AXIS_LOCK_PX = 10
-
-function onTouchStart(event: TouchEvent) {
-  if (!isMobile.value || !serverId.value || event.touches.length !== 1) return
-  if (open.value || ui.mobilePane === 'members' || ui.mobilePane === 'assistant' || keyboardOpen.value) return
-  const touch = event.touches[0]!
-  const target = event.target
-  if (touch.clientX > EDGE_PX && keepsHorizontalSwipe(target)) return
-  if (target instanceof Element && target.closest('input[type="range"], [role="slider"], [contenteditable="true"] *')) return
-  gesture = {
-    x: touch.clientX,
-    y: touch.clientY,
-    t: performance.now(),
-    width: drawer.value?.offsetWidth || 300,
-    axis: null,
-    fromOpen: false,
-  }
-}
-
-function onTouchMove(event: TouchEvent) {
-  if (!gesture) return
-  const touch = event.touches[0]!
-  const dx = touch.clientX - gesture.x
-  const dy = touch.clientY - gesture.y
-  if (!gesture.axis) {
-    if (Math.abs(dx) < AXIS_LOCK_PX && Math.abs(dy) < AXIS_LOCK_PX) return
-    gesture.axis = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'x' : 'y'
-    if (gesture.axis === 'y' || (gesture.fromOpen ? dx > 0 : dx < 0)) {
-      gesture = null
-      return
-    }
-  }
-  const base = gesture.fromOpen ? gesture.width : 0
-  dragOffset.value = Math.min(gesture.width, Math.max(0, base + dx))
-}
-
-function onTouchEnd(event: TouchEvent) {
-  if (!gesture) return
-  const current = gesture
-  gesture = null
-  if (dragOffset.value === null) return
-  const dx = (event.changedTouches[0]?.clientX ?? current.x) - current.x
-  const velocity = dx / Math.max(1, performance.now() - current.t)
-  const shouldOpen = Math.abs(velocity) > 0.4
-    ? velocity > 0
-    : dragOffset.value > current.width / 2
-  dragOffset.value = null
-  if (!shouldOpen) hubSection.value = null
-  if (shouldOpen) openHub(section.value)
-  else ui.mobilePane = 'chat'
-}
-
 // The phone/desktop split lives in CSS (see .channel-drawer) so the first paint is
-// right before hydration; script only adds the open state and finger tracking.
+// right before hydration. Mobile navigation opens and closes via the persistent bottom bar.
+const drawer = ref<HTMLElement | null>(null)
 const mounted = useMounted()
 const drawerStyle = computed(() => {
   // The saved width lives in localStorage, which the server cannot see; apply it
   // after mount so hydration matches and the CSS default covers the first paint.
   if (!mounted.value) return {}
   if (!isMobile.value) return { '--channel-pane-width': `${ui.channelPaneWidth}px` }
-  if (dragOffset.value !== null) {
-    return { transform: `translateX(calc(${dragOffset.value}px - 100%))`, transition: 'none' }
-  }
   return { transform: open.value ? 'translateX(0)' : 'translateX(-100%)' }
 })
 
@@ -218,10 +156,7 @@ watch(isMobile, (mobile) => {
   if (!mobile) closeNavigation()
 })
 
-const backdropOpacity = computed(() => {
-  if (dragOffset.value !== null) return dragOffset.value / (drawer.value?.offsetWidth || 300)
-  return open.value ? 1 : 0
-})
+const backdropOpacity = computed(() => (open.value ? 1 : 0))
 
 function onKeydown(event: KeyboardEvent) {
   if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key === '.') {
@@ -261,13 +196,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
     class="flex h-full min-h-0 flex-col overflow-hidden bg-default dark:bg-black"
     :style="keyboardHeight ? { height: `${keyboardHeight}px` } : undefined"
   >
-    <div
-      class="relative flex min-h-0 flex-1 overflow-clip"
-      @touchstart.passive="onTouchStart"
-      @touchmove.passive="onTouchMove"
-      @touchend.passive="onTouchEnd"
-      @touchcancel.passive="onTouchEnd"
-    >
+    <div class="relative flex min-h-0 flex-1 overflow-clip">
       <aside
         v-if="serverId"
         id="channel-navigation"
@@ -302,8 +231,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         v-if="serverId"
         type="button"
         class="channel-backdrop absolute inset-0 z-20 bg-black/60 md:hidden"
-        :class="open || dragOffset !== null ? '' : 'pointer-events-none'"
-        :style="{ opacity: backdropOpacity, transition: dragOffset !== null ? 'none' : undefined }"
+        :class="open ? '' : 'pointer-events-none'"
+        :style="{ opacity: backdropOpacity }"
         tabindex="-1"
         aria-label="Close navigation"
         @click="closeNavigation"
