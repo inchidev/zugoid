@@ -43,6 +43,11 @@ public class ZugoidSharePlugin: CAPPlugin, CAPBridgedPlugin {
         return "\(scheme)://\(host)" + (url.port.map { ":\($0)" } ?? "")
     }
 
+    private var rootController: ZugoidRootViewController? {
+        bridge?.viewController?.parent as? ZugoidRootViewController
+            ?? bridge?.viewController?.view.window?.rootViewController as? ZugoidRootViewController
+    }
+
     @objc func syncServers(_ call: CAPPluginCall) {
         onPage(call) { url in
             guard self.isBundledList(url) else { return call.reject("Only the Server list can do this") }
@@ -52,7 +57,7 @@ public class ZugoidSharePlugin: CAPPlugin, CAPBridgedPlugin {
                 return ZugoidShareServer(id: id, origin: origin, name: name)
             }
             ZugoidShareStore.setServers(servers)
-            (self.bridge?.viewController as? ZugoidBridgeViewController)?.evictRemovedServers(keeping: Set(servers.map { $0.origin }))
+            self.rootController?.evictRemovedServers(keeping: Set(servers.map { $0.origin }))
             call.resolve()
         }
     }
@@ -87,7 +92,7 @@ public class ZugoidSharePlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func initialRouteDidResolve(_ call: CAPPluginCall) {
         onPage(call) { url in
             guard self.isBundledList(url) else { return call.reject("Only the Server list can do this") }
-            (self.bridge?.viewController as? ZugoidBridgeViewController)?.initialRouteDidResolve()
+            self.rootController?.initialRouteDidResolve()
             call.resolve()
         }
     }
@@ -147,7 +152,7 @@ public class ZugoidSharePlugin: CAPPlugin, CAPBridgedPlugin {
             }
             let marks = folder.appendingPathComponent("\(UUID().uuidString).marks")
             guard (try? body.write(to: marks)) != nil else { return call.reject("Could not save the marks.") }
-            (self.bridge?.viewController as? ZugoidBridgeViewController)?.send(file: folder.appendingPathComponent(upload.file), name: upload.name, server: server, token: token, marks: (marks, contentType))
+            self.rootController?.send(file: folder.appendingPathComponent(upload.file), name: upload.name, server: server, token: token, marks: (marks, contentType))
             ZugoidShareStore.clearPendingUpload()
             call.resolve()
         }
@@ -155,7 +160,7 @@ public class ZugoidSharePlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func showServers(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            (self.bridge?.viewController as? ZugoidBridgeViewController)?.showServers()
+            self.rootController?.showServers()
             call.resolve()
         }
     }
@@ -165,21 +170,21 @@ public class ZugoidSharePlugin: CAPPlugin, CAPBridgedPlugin {
             guard self.isBundledList(url), let origin = call.getString("origin") else {
                 return call.reject("Only the Server list can open a Server")
             }
-            (self.bridge?.viewController as? ZugoidBridgeViewController)?.openServer(origin: origin)
+            self.rootController?.openServer(origin: origin)
             call.resolve()
         }
     }
 
     @objc func openSwitcher(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            (self.bridge?.viewController as? ZugoidBridgeViewController)?.openSwitcher()
+            self.rootController?.openSwitcher()
             call.resolve()
         }
     }
 
     @objc func setRail(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            (self.bridge?.viewController as? ZugoidBridgeViewController)?.setRail(wanted: call.getBool("visible") ?? false)
+            self.rootController?.setRail(wanted: call.getBool("visible") ?? false)
             call.resolve()
         }
     }

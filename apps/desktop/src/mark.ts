@@ -2,6 +2,10 @@ import { invoke } from '@tauri-apps/api/core'
 import { mountMarker, toBase64 } from '../../../packages/native-shell/mark'
 import type { RecordingLimitsDTO, RecordingSaid } from '../../../shared/task-recordings'
 
+document.body.dataset.layout = 'desktop'
+const tip = document.getElementById('tip')
+if (tip) tip.textContent = 'Drag to mark an area'
+
 void mountMarker({
   async share() {
     const pending = await invoke<{ name: string; origin: string | null; servers: { origin: string; name: string }[] } | null>('pending_share')
