@@ -152,7 +152,7 @@ function closePanel() {
     id="global-right-panel"
     class="flex min-h-0 shrink-0 flex-col overflow-hidden bg-muted dark:bg-black"
     :class="isOverlay
-      ? 'absolute inset-0 z-30 flex w-full pb-[var(--df-safe-area-bottom)]'
+      ? 'absolute inset-0 z-30 flex w-full'
       : 'relative hidden border-s border-default md:flex'"
     :style="!isOverlay ? { width: `${ui.rightPanelWidth}px` } : undefined"
     aria-label="Assistant and context panel"

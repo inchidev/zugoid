@@ -3,7 +3,7 @@ import ServerAvatar from '../../../packages/client-ui/ServerAvatar.vue'
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { Permission } from '~~/shared/permissions'
 import { serverNavigationSection, type ServerNavigationSection } from '~~/shared/server-navigation'
-import { sectionLinkLabel, type ServerSectionLink, type useServerSectionViews } from '~/composables/useServerSectionViews'
+import type { ServerSectionLink, useServerSectionViews } from '~/composables/useServerSectionViews'
 
 const props = defineProps<{
   serverId: string
@@ -13,12 +13,13 @@ const props = defineProps<{
   serverItems: DropdownMenuItem[][]
   canOpenServerSettings: boolean
   open: boolean
-  initialSection: ServerNavigationSection | null
+  activeSection: ServerNavigationSection | null
 }>()
 
 const emit = defineEmits<{
   close: []
   selectResource: [navigates: boolean]
+  'update:activeSection': [section: ServerNavigationSection]
 }>()
 
 const session = useSessionStore()
@@ -30,13 +31,12 @@ const hasNativeSwitcher = import.meta.client ? Boolean(window.__ZUGOID_NATIVE_SH
 
 const { views, can, showsTasks, showsFactory } = props.navigation
 const deckEl = ref<HTMLElement | null>(null)
-const tocEl = ref<HTMLElement | null>(null)
 const activeIndex = ref(0)
 let scrollFrame = 0
 let programmaticTarget: number | null = null
 let programmaticTimer: ReturnType<typeof setTimeout> | null = null
 
-// Swipe down on the header or bottom TOC bar to dismiss the Hub smoothly.
+// Swipe down on the header to dismiss the menu smoothly.
 let dismissTouch: { x: number; y: number } | null = null
 const dismissOffsetY = ref(0)
 
@@ -83,11 +83,6 @@ function indexForSection(target: ServerNavigationSection | null) {
   return idx >= 0 ? idx : 0
 }
 
-function centerTocItem(index: number, behavior: ScrollBehavior = 'smooth') {
-  const button = tocEl.value?.querySelector<HTMLElement>(`[data-toc-index="${index}"]`)
-  button?.scrollIntoView({ behavior, inline: 'center', block: 'nearest' })
-}
-
 function clearProgrammaticTarget() {
   programmaticTarget = null
   if (programmaticTimer) {
@@ -111,7 +106,6 @@ function scrollToSlide(index: number, behavior: ScrollBehavior = 'smooth') {
     }
     deck.scrollTo({ left: clamped * deck.clientWidth, behavior })
   }
-  centerTocItem(clamped, behavior)
 }
 
 function onDeckScroll() {
@@ -131,21 +125,13 @@ function onDeckScroll() {
     const clamped = Math.max(0, Math.min(next, Math.max(0, views.value.length - 1)))
     if (clamped !== activeIndex.value) {
       activeIndex.value = clamped
-      centerTocItem(clamped, 'smooth')
+      const item = views.value[clamped]
+      const nextSection = item ? sectionOf(item) : null
+      if (nextSection && nextSection !== props.activeSection) {
+        emit('update:activeSection', nextSection)
+      }
     }
   })
-}
-
-function onTocClick(index: number, item: ServerSectionLink) {
-  if (index === activeIndex.value) {
-    emit('close')
-    // Stay on the exact open channel/thread/task if already inside this section.
-    if (sectionOf(item) !== props.initialSection) {
-      void navigateTo(item.to)
-    }
-    return
-  }
-  scrollToSlide(index, 'smooth')
 }
 
 function onSlideClick(event: MouseEvent) {
@@ -174,11 +160,19 @@ watch(() => props.open, async (isOpen) => {
     dismissOffsetY.value = 0
     return
   }
-  const targetIndex = indexForSection(props.initialSection)
+  const targetIndex = indexForSection(props.activeSection)
   activeIndex.value = targetIndex
   await nextTick()
   scrollToSlide(targetIndex, 'instant')
 }, { immediate: true })
+
+watch(() => props.activeSection, (nextSection) => {
+  if (!props.open || !nextSection) return
+  const targetIndex = indexForSection(nextSection)
+  if (targetIndex !== activeIndex.value) {
+    scrollToSlide(targetIndex, 'smooth')
+  }
+})
 
 watch(() => views.value.length, (length) => {
   if (length > 0 && activeIndex.value >= length) activeIndex.value = length - 1
@@ -257,7 +251,7 @@ onBeforeUnmount(() => {
 
     <LayoutSpaceSwitcher :server-id="serverId" />
 
-    <!-- Arc-style horizontal swipeable section menus -->
+    <!-- Horizontal swipeable section menus synced with the single bottom navigation bar -->
     <div
       ref="deckEl"
       class="flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden [scrollbar-width:none]"
@@ -315,7 +309,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Active Live call return banner if connected -->
-    <div v-if="live.connection === 'connected' && live.currentChannelId" class="shrink-0 px-3 pt-1.5">
+    <div v-if="live.connection === 'connected' && live.currentChannelId" class="shrink-0 px-3 pb-2 pt-1.5">
       <UButton
         :icon="live.currentKind === 'call' ? 'i-ph-phone' : 'i-ph-waveform'"
         :label="live.currentTitle || 'Return to live'"
@@ -326,47 +320,5 @@ onBeforeUnmount(() => {
         @click="emit('close'); navigateTo(`/channels/${live.currentChannelId}`)"
       />
     </div>
-
-    <!-- Bottom Arc-style icon TOC: fixed-width slots prevent layout shift while swiping; swipe down to close -->
-    <nav
-      aria-label="Section switcher"
-      class="shrink-0 border-t border-default/70 bg-default/95 px-3 pb-[max(0.5rem,var(--df-safe-area-bottom))] pt-2 backdrop-blur-md dark:bg-black/95"
-      @touchstart.passive="onDismissTouchStart"
-      @touchmove.passive="onDismissTouchMove"
-      @touchend.passive="onDismissTouchEnd"
-      @touchcancel.passive="onDismissTouchEnd"
-    >
-      <div
-        ref="tocEl"
-        class="mx-auto flex max-w-[30rem] items-center gap-1 overflow-x-auto rounded-[1.5rem] border border-default bg-elevated/80 p-1 [scrollbar-width:none]"
-      >
-        <button
-          v-for="(item, index) in views"
-          :key="item.path"
-          type="button"
-          :data-toc-index="index"
-          :aria-current="index === activeIndex ? 'true' : undefined"
-          :aria-label="sectionLinkLabel(item)"
-          :title="item.label"
-          class="relative flex size-10 shrink-0 items-center justify-center rounded-[1.125rem] transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
-          :class="index === activeIndex
-            ? 'bg-inverted text-inverted shadow-xs'
-            : 'text-muted hover:text-default'"
-          @click="onTocClick(index, item)"
-        >
-          <UIcon :name="item.icon" class="size-[20px] shrink-0" aria-hidden="true" />
-          <span
-            v-if="item.count"
-            class="absolute -top-0.5 end-0.5 min-w-3.5 rounded-full bg-primary px-1 text-center text-[9px] leading-3.5 text-inverted"
-            aria-hidden="true"
-          >{{ item.count > 99 ? '99+' : item.count }}</span>
-          <span
-            v-else-if="item.dot"
-            class="absolute end-1.5 top-1.5 size-1.5 rounded-full bg-primary"
-            aria-hidden="true"
-          />
-        </button>
-      </div>
-    </nav>
   </div>
 </template>

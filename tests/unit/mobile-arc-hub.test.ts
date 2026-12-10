@@ -3,6 +3,7 @@ import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import MobileArcHub from '../../app/components/layout/MobileArcHub.vue'
+import MobileNavigation from '../../app/components/layout/MobileNavigation.vue'
 import type { ServerSectionLink } from '../../app/composables/useServerSectionViews'
 
 const openServerSettings = vi.fn()
@@ -37,7 +38,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('renders Arc swipeable section slides, Mail & Customers heading, and direct Server/Account settings buttons', async () => {
+it('renders swipeable section slides without a duplicate bottom bar and exposes Server/Account settings', async () => {
   const wrapper = mount(MobileArcHub, {
     props: {
       serverId: 'srv-1',
@@ -51,7 +52,7 @@ it('renders Arc swipeable section slides, Mail & Customers heading, and direct S
       serverItems: [[{ label: 'Server settings' }]],
       canOpenServerSettings: true,
       open: true,
-      initialSection: 'chat',
+      activeSection: 'chat',
     },
     global: {
       stubs: {
@@ -81,13 +82,9 @@ it('renders Arc swipeable section slides, Mail & Customers heading, and direct S
 
   expect(wrapper.text()).toContain('inchi')
   expect(wrapper.text()).toContain('Mail & Customers')
-  const tocButtons = wrapper.findAll('[data-toc-index]')
-  expect(tocButtons).toHaveLength(4)
-  expect(tocButtons[1]!.attributes('aria-current')).toBe('true')
-
-  // Tapping an inactive section in the bottom TOC jumps the deck to that slide.
-  await tocButtons[3]!.trigger('click')
-  expect(tocButtons[3]!.attributes('aria-current')).toBe('true')
+  // No second bottom bar inside the Hub; the single MobileNavigation bar controls it.
+  expect(wrapper.find('nav[aria-label="Section switcher"]').exists()).toBe(false)
+  expect(wrapper.findAll('section')).toHaveLength(4)
 
   // Swiping down on the Hub header closes the Hub cleanly.
   const header = wrapper.get('header')
@@ -104,6 +101,47 @@ it('renders Arc swipeable section slides, Mail & Customers heading, and direct S
   await wrapper.get('button[aria-label="Account settings"]').trigger('click')
   await nextTick()
   expect(openUserSettings).toHaveBeenCalledOnce()
+
+  wrapper.unmount()
+})
+
+it('keeps one persistent bottom bar that toggles the menu, switches slides, and toggles the right panel', async () => {
+  const wrapper = mount(MobileNavigation, {
+    props: {
+      views,
+      section: 'chat',
+      hubOpen: true,
+      hubSection: 'chat',
+      rightPanelOpen: false,
+    },
+    global: {
+      stubs: {
+        UIcon: true,
+        NuxtLink: { props: ['to'], template: '<a :href="to"><slot /></a>' },
+      },
+    },
+  })
+  await nextTick()
+
+  // Left button toggles the menu; highlighted when open.
+  const menuButton = wrapper.get('button[aria-controls="channel-navigation"]')
+  expect(menuButton.attributes('data-current')).toBe('true')
+  await menuButton.trigger('click')
+  expect(wrapper.emitted('toggleHub')).toHaveLength(1)
+
+  // While open, tapping an inactive section switches the Hub slide instead of closing.
+  const links = wrapper.findAll('a')
+  expect(links[1]!.attributes('aria-current')).toBe('page')
+  await links[3]!.trigger('click')
+  expect(wrapper.emitted('selectHubSection')?.[0]).toEqual(['customers'])
+
+  // Tapping the active section confirms/closes the Hub.
+  await links[1]!.trigger('click')
+  expect(wrapper.emitted('confirmHubSection')?.[0]?.[0]).toMatchObject({ path: '/channels' })
+
+  // Right button toggles the right panel.
+  await wrapper.get('button[aria-label="Open right panel"]').trigger('click')
+  expect(wrapper.emitted('toggleRightPanel')).toHaveLength(1)
 
   wrapper.unmount()
 })

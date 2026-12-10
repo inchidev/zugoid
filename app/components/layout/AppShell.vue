@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ServerSectionLink } from '~/composables/useServerSectionViews'
 import { keepsHorizontalSwipe } from '~/composables/useSwipeToClose'
 import { hasServerNavigationMenu, serverNavigationSection, type ServerNavigationSection } from '~~/shared/server-navigation'
 import { useEventListener, useMounted } from '@vueuse/core'
@@ -83,6 +84,20 @@ function openHub(targetSection?: ServerNavigationSection | null) {
   hubSection.value = targetSection ?? section.value
   ui.mobilePane = 'channels'
 }
+function toggleHub() {
+  if (open.value) closeNavigation()
+  else openHub(section.value)
+}
+function selectHubSection(targetSection: ServerNavigationSection) {
+  hubSection.value = targetSection
+}
+function confirmHubSection(item: ServerSectionLink) {
+  const targetSection = serverNavigationSection(item.path)
+  closeNavigation()
+  if (targetSection !== section.value) {
+    void navigateTo(item.to)
+  }
+}
 function selectSection(_path: string) {
   if (!isMobile.value) return
   hubSection.value = null
@@ -94,6 +109,7 @@ function selectResource(navigates: boolean) {
   if (isMobile.value && navigates) ui.mobilePane = 'chat'
 }
 function toggleMobileRightPanel() {
+  hubSection.value = null
   if (hasOwnRightPanel.value) {
     ui.mobilePane = ui.mobilePane === 'members' ? 'chat' : 'members'
   }
@@ -271,6 +287,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           @select-section="selectSection"
           @select-resource="selectResource"
           @close-mobile-hub="closeNavigation"
+          @update-mobile-hub-section="hubSection = $event"
         />
         <LayoutResizeHandle
           v-if="!isMobile && hasMenu"
@@ -305,14 +322,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       />
     </div>
     <LayoutMobileNavigation
-      v-if="serverId && !keyboardOpen && !open && ui.mobilePane !== 'assistant'"
+      v-if="serverId && !keyboardOpen"
       :views="navigation.views.value"
       :section="section"
-      :show-sections="open"
+      :hub-open="open"
+      :hub-section="hubSection ?? section"
       :right-panel-open="mobileRightPanelOpen"
       class="md:hidden"
       @select-section="selectSection"
+      @toggle-hub="toggleHub"
       @open-hub="openHub"
+      @select-hub-section="selectHubSection"
+      @confirm-hub-section="confirmHubSection"
       @toggle-right-panel="toggleMobileRightPanel"
     />
   </div>
