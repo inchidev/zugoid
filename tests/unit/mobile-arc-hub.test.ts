@@ -89,6 +89,13 @@ it('renders Arc swipeable section slides, Mail & Customers heading, and direct S
   await tocButtons[3]!.trigger('click')
   expect(tocButtons[3]!.attributes('aria-current')).toBe('true')
 
+  // Swiping down on the Hub header closes the Hub cleanly.
+  const header = wrapper.get('header')
+  await header.trigger('touchstart', { touches: [{ clientX: 160, clientY: 60 }] })
+  await header.trigger('touchmove', { touches: [{ clientX: 162, clientY: 130 }] })
+  await header.trigger('touchend')
+  expect(wrapper.emitted('close')).toBeTruthy()
+
   // Server settings and Account settings are one tap away in the Hub header.
   await wrapper.get('button[aria-label="Server settings"]').trigger('click')
   await nextTick()

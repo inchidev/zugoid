@@ -33,6 +33,39 @@ const deckEl = ref<HTMLElement | null>(null)
 const tocEl = ref<HTMLElement | null>(null)
 const activeIndex = ref(0)
 let scrollFrame = 0
+let programmaticTarget: number | null = null
+let programmaticTimer: ReturnType<typeof setTimeout> | null = null
+
+// Swipe down on the header or bottom TOC bar to dismiss the Hub smoothly.
+let dismissTouch: { x: number; y: number } | null = null
+const dismissOffsetY = ref(0)
+
+function onDismissTouchStart(event: TouchEvent) {
+  if (event.touches.length !== 1) return
+  const touch = event.touches[0]!
+  dismissTouch = { x: touch.clientX, y: touch.clientY }
+}
+
+function onDismissTouchMove(event: TouchEvent) {
+  if (!dismissTouch || event.touches.length !== 1) return
+  const touch = event.touches[0]!
+  const dy = touch.clientY - dismissTouch.y
+  const dx = Math.abs(touch.clientX - dismissTouch.x)
+  if (dy > 8 && dy > dx * 1.2) {
+    dismissOffsetY.value = Math.min(140, dy)
+  }
+  else if (dx > 16 && dismissOffsetY.value === 0) {
+    dismissTouch = null
+  }
+}
+
+function onDismissTouchEnd() {
+  if (!dismissTouch) return
+  const shouldClose = dismissOffsetY.value >= 48
+  dismissTouch = null
+  dismissOffsetY.value = 0
+  if (shouldClose) emit('close')
+}
 
 function slideTitle(item: ServerSectionLink) {
   const section = serverNavigationSection(item.path)
@@ -55,11 +88,27 @@ function centerTocItem(index: number, behavior: ScrollBehavior = 'smooth') {
   button?.scrollIntoView({ behavior, inline: 'center', block: 'nearest' })
 }
 
+function clearProgrammaticTarget() {
+  programmaticTarget = null
+  if (programmaticTimer) {
+    clearTimeout(programmaticTimer)
+    programmaticTimer = null
+  }
+}
+
 function scrollToSlide(index: number, behavior: ScrollBehavior = 'smooth') {
   const clamped = Math.max(0, Math.min(index, Math.max(0, views.value.length - 1)))
   activeIndex.value = clamped
   const deck = deckEl.value
   if (deck && deck.clientWidth > 0) {
+    if (behavior === 'smooth') {
+      clearProgrammaticTarget()
+      programmaticTarget = clamped
+      programmaticTimer = setTimeout(clearProgrammaticTarget, 450)
+    }
+    else {
+      clearProgrammaticTarget()
+    }
     deck.scrollTo({ left: clamped * deck.clientWidth, behavior })
   }
   centerTocItem(clamped, behavior)
@@ -71,6 +120,13 @@ function onDeckScroll() {
     scrollFrame = 0
     const deck = deckEl.value
     if (!deck || !deck.clientWidth) return
+    if (programmaticTarget !== null) {
+      const targetLeft = programmaticTarget * deck.clientWidth
+      if (Math.abs(deck.scrollLeft - targetLeft) < 2) {
+        clearProgrammaticTarget()
+      }
+      return
+    }
     const next = Math.round(deck.scrollLeft / deck.clientWidth)
     const clamped = Math.max(0, Math.min(next, Math.max(0, views.value.length - 1)))
     if (clamped !== activeIndex.value) {
@@ -83,7 +139,10 @@ function onDeckScroll() {
 function onTocClick(index: number, item: ServerSectionLink) {
   if (index === activeIndex.value) {
     emit('close')
-    void navigateTo(item.to)
+    // Stay on the exact open channel/thread/task if already inside this section.
+    if (sectionOf(item) !== props.initialSection) {
+      void navigateTo(item.to)
+    }
     return
   }
   scrollToSlide(index, 'smooth')
@@ -109,7 +168,12 @@ function openServerSettings() {
 }
 
 watch(() => props.open, async (isOpen) => {
-  if (!isOpen) return
+  if (!isOpen) {
+    clearProgrammaticTarget()
+    dismissTouch = null
+    dismissOffsetY.value = 0
+    return
+  }
   const targetIndex = indexForSection(props.initialSection)
   activeIndex.value = targetIndex
   await nextTick()
@@ -122,13 +186,23 @@ watch(() => views.value.length, (length) => {
 
 onBeforeUnmount(() => {
   if (scrollFrame) cancelAnimationFrame(scrollFrame)
+  clearProgrammaticTarget()
 })
 </script>
 
 <template>
-  <div class="flex h-full min-h-0 w-full select-none flex-col bg-default pt-[var(--df-safe-area-top)] dark:bg-black">
-    <!-- Top bar: clear Server switcher/settings + Search + Account + Close -->
-    <header class="df-top-row flex shrink-0 items-center gap-1.5 border-b border-default px-3">
+  <div
+    class="flex h-full min-h-0 w-full select-none flex-col bg-default dark:bg-black"
+    :style="dismissOffsetY ? { transform: `translateY(${dismissOffsetY}px)`, transition: 'none' } : { transition: 'transform 180ms ease' }"
+  >
+    <!-- Top bar: .df-top-row already handles --df-safe-area-top cleanly. Swipe down here to close. -->
+    <header
+      class="df-top-row flex shrink-0 items-center gap-1.5 border-b border-default px-3"
+      @touchstart.passive="onDismissTouchStart"
+      @touchmove.passive="onDismissTouchMove"
+      @touchend.passive="onDismissTouchEnd"
+      @touchcancel.passive="onDismissTouchEnd"
+    >
       <UDropdownMenu :items="serverItems" :ui="{ content: 'w-60' }">
         <button
           type="button"
@@ -189,6 +263,7 @@ onBeforeUnmount(() => {
       class="flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden [scrollbar-width:none]"
       aria-label="Section menus"
       @scroll.passive="onDeckScroll"
+      @scrollend="clearProgrammaticTarget"
     >
       <section
         v-for="item in views"
@@ -252,10 +327,14 @@ onBeforeUnmount(() => {
       />
     </div>
 
-    <!-- Bottom Arc-style icon TOC synced 1:1 with horizontal swipe -->
+    <!-- Bottom Arc-style icon TOC: fixed-width slots prevent layout shift while swiping; swipe down to close -->
     <nav
       aria-label="Section switcher"
       class="shrink-0 border-t border-default/70 bg-default/95 px-3 pb-[max(0.5rem,var(--df-safe-area-bottom))] pt-2 backdrop-blur-md dark:bg-black/95"
+      @touchstart.passive="onDismissTouchStart"
+      @touchmove.passive="onDismissTouchMove"
+      @touchend.passive="onDismissTouchEnd"
+      @touchcancel.passive="onDismissTouchEnd"
     >
       <div
         ref="tocEl"
@@ -268,14 +347,14 @@ onBeforeUnmount(() => {
           :data-toc-index="index"
           :aria-current="index === activeIndex ? 'true' : undefined"
           :aria-label="sectionLinkLabel(item)"
-          class="relative flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[1.125rem] transition-all focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+          :title="item.label"
+          class="relative flex size-10 shrink-0 items-center justify-center rounded-[1.125rem] transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
           :class="index === activeIndex
-            ? 'bg-inverted px-3.5 text-inverted font-semibold shadow-xs'
-            : 'w-10 text-muted hover:text-default'"
+            ? 'bg-inverted text-inverted shadow-xs'
+            : 'text-muted hover:text-default'"
           @click="onTocClick(index, item)"
         >
-          <UIcon :name="item.icon" class="size-[19px] shrink-0" aria-hidden="true" />
-          <span v-if="index === activeIndex" class="whitespace-nowrap text-xs leading-none">{{ item.label }}</span>
+          <UIcon :name="item.icon" class="size-[20px] shrink-0" aria-hidden="true" />
           <span
             v-if="item.count"
             class="absolute -top-0.5 end-0.5 min-w-3.5 rounded-full bg-primary px-1 text-center text-[9px] leading-3.5 text-inverted"
