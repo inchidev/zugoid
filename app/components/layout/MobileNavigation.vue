@@ -66,12 +66,11 @@ watch(() => props.section, async () => {
             :to="item.to"
             :aria-current="isActive(item) ? 'page' : undefined"
             :aria-label="sectionLinkLabel(item)"
-            class="mobile-tab relative flex h-10 items-center justify-center gap-1.5 rounded-[1.25rem] transition-all focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
-            :class="isActive(item) ? 'px-3' : 'w-10'"
+            :title="item.label"
+            class="mobile-tab relative flex size-10 items-center justify-center rounded-[1.25rem] transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
             @click="onItemClick($event, item)"
           >
-            <UIcon :name="item.icon" class="size-[19px] shrink-0" aria-hidden="true" />
-            <span v-if="isActive(item)" class="whitespace-nowrap text-xs font-semibold leading-none">{{ item.label }}</span>
+            <UIcon :name="item.icon" class="size-[20px] shrink-0" aria-hidden="true" />
             <span
               v-if="item.count"
               class="absolute -top-0.5 end-0.5 min-w-3.5 rounded-full bg-primary px-1 text-center text-[9px] leading-3.5 text-inverted"
