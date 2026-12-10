@@ -21,7 +21,12 @@ const props = defineProps<{
   mobileHubOpen?: boolean
   mobileHubSection?: ServerNavigationSection | null
 }>()
-const emit = defineEmits<{ selectSection: [path: string]; selectResource: [navigates: boolean]; closeMobileHub: [] }>()
+const emit = defineEmits<{
+  selectSection: [path: string]
+  selectResource: [navigates: boolean]
+  closeMobileHub: []
+  updateMobileHubSection: [section: ServerNavigationSection]
+}>()
 const ui = useUiStore()
 const isMobile = useIsMobile()
 const route = useRouter().currentRoute
@@ -261,7 +266,7 @@ watch(nav.inviteOpen, (open) => {
 
 <template>
   <div class="relative flex h-full min-h-0 w-full select-none flex-col">
-    <!-- Mobile: Arc-style swipeable section menus + bottom icon TOC -->
+    <!-- Mobile: swipeable section menus controlled by the single bottom bar -->
     <LayoutMobileArcHub
       v-if="isMobile"
       :server-id="serverId"
@@ -271,9 +276,10 @@ watch(nav.inviteOpen, (open) => {
       :server-items="serverItems"
       :can-open-server-settings="canOpenServerSettings"
       :open="Boolean(mobileHubOpen)"
-      :initial-section="mobileHubSection ?? section"
+      :active-section="mobileHubSection ?? section"
       @close="emit('closeMobileHub')"
       @select-resource="emit('selectResource', $event)"
+      @update:active-section="emit('updateMobileHubSection', $event)"
     />
 
     <!-- Desktop: clean 2-column sidebar (section rail + resource menu), no duplicate server icon -->

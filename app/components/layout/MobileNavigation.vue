@@ -5,35 +5,58 @@ import { serverNavigationSection, type ServerNavigationSection } from '~~/shared
 const props = defineProps<{
   views: ServerSectionLink[]
   section: ServerNavigationSection | null
-  showSections: boolean
+  hubOpen: boolean
+  hubSection?: ServerNavigationSection | null
   rightPanelOpen?: boolean
 }>()
 const emit = defineEmits<{
   selectSection: [path: string]
+  toggleHub: []
   openHub: [section?: ServerNavigationSection | null]
+  selectHubSection: [section: ServerNavigationSection]
+  confirmHubSection: [item: ServerSectionLink]
   toggleRightPanel: []
 }>()
 
 const stripEl = ref<HTMLElement | null>(null)
+const displayedSection = computed(() => (
+  props.hubOpen ? (props.hubSection ?? props.section) : props.section
+))
 const anyOtherUnread = computed(() => props.views.some(view => (
   serverNavigationSection(view.path) !== props.section && (view.dot || view.count)
 )))
 
 function isActive(item: ServerSectionLink) {
-  return !props.showSections && props.section === serverNavigationSection(item.path)
+  return displayedSection.value === serverNavigationSection(item.path)
 }
 
 function onItemClick(event: MouseEvent, item: ServerSectionLink) {
   const itemSection = serverNavigationSection(item.path)
-  if (isActive(item)) {
+  if (props.hubOpen) {
     event.preventDefault()
-    emit('openHub', itemSection)
+    if (!itemSection) return
+    if (itemSection === displayedSection.value) {
+      emit('confirmHubSection', item)
+    }
+    else {
+      emit('selectHubSection', itemSection)
+    }
+    return
+  }
+  if (itemSection === props.section) {
+    event.preventDefault()
+    if (props.rightPanelOpen) {
+      emit('selectSection', item.path)
+    }
+    else {
+      emit('openHub', itemSection)
+    }
     return
   }
   emit('selectSection', item.path)
 }
 
-watch(() => props.section, async () => {
+watch(displayedSection, async () => {
   await nextTick()
   const active = stripEl.value?.querySelector<HTMLElement>('[aria-current="page"]')
   active?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
@@ -41,22 +64,23 @@ watch(() => props.section, async () => {
 </script>
 
 <template>
-  <nav aria-label="Mobile navigation" class="shrink-0 px-3 pb-[max(0.5rem,var(--df-safe-area-bottom))] pt-1.5">
+  <nav aria-label="Mobile navigation" class="shrink-0 bg-default px-3 pb-[max(0.5rem,var(--df-safe-area-bottom))] pt-1.5 dark:bg-black">
     <div class="mobile-tab-bar mx-auto flex max-w-[32rem] items-center gap-1 rounded-[1.625rem] p-1">
-      <!-- Left: menu / navigation hub trigger -->
+      <!-- Left: menu / navigation hub toggle -->
       <button
         type="button"
         aria-controls="channel-navigation"
-        :aria-label="anyOtherUnread ? 'Open menu, unread' : 'Open menu'"
-        :aria-expanded="showSections"
+        :aria-label="hubOpen ? 'Close menu' : (anyOtherUnread ? 'Open menu, unread' : 'Open menu')"
+        :aria-expanded="hubOpen"
+        :data-current="hubOpen || undefined"
         class="mobile-tab relative flex size-10 shrink-0 items-center justify-center rounded-[1.25rem] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
-        @click="emit('openHub', section)"
+        @click="emit('toggleHub')"
       >
         <UIcon name="i-ph-list" class="size-5" aria-hidden="true" />
-        <span v-if="anyOtherUnread" class="absolute end-2 top-2 size-1.5 rounded-full bg-primary" aria-hidden="true" />
+        <span v-if="!hubOpen && anyOtherUnread" class="absolute end-2 top-2 size-1.5 rounded-full bg-primary" aria-hidden="true" />
       </button>
 
-      <!-- Center: scrollable section strip (active expands with label; tap active to open Hub) -->
+      <!-- Center: scrollable section strip (stays rock-steady whether menu is open or closed) -->
       <ul
         ref="stripEl"
         class="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]"
@@ -85,7 +109,7 @@ watch(() => props.section, async () => {
         </li>
       </ul>
 
-      <!-- Right: Global Right Side Panel trigger -->
+      <!-- Right: right panel toggle -->
       <button
         type="button"
         :aria-pressed="rightPanelOpen"
