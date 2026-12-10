@@ -980,16 +980,23 @@ function retryLoad() {
               </tr>
               <tr v-for="(row, index) in tableRows" :key="row.key" class="group">
                 <td class="sticky start-0 z-[2] w-12 border-b border-e border-default bg-default px-1 text-center text-xs text-dimmed group-hover:bg-elevated/40">
-                  <span class="flex h-9 items-center justify-center">
+                  <span class="grid h-9 place-items-center">
                     <UIcon v-if="row.kind === 'draft'" name="i-ph-plus" class="size-3.5" />
                     <UIcon v-else-if="row.kind === 'pending' && row.record.error" name="i-ph-warning-circle" class="size-4 text-error" aria-label="Record not created" />
                     <span v-else-if="row.kind === 'pending' || rowEdits.edits.get(row.item.id)?.saving" class="size-1.5 animate-pulse rounded-full bg-primary" aria-label="Saving" />
                     <template v-else-if="row.kind === 'saved'">
-                      <!-- Touch screens cannot hover, so they always get the row menu. -->
-                      <span :class="showArchived ? '' : 'group-hover:hidden pointer-coarse:hidden'">{{ (page - 1) * pageSize + index + 1 }}</span>
-                      <UDropdownMenu v-if="!showArchived && can(Permission.manageDatabases)" :items="rowMenu(row.item)">
-                        <UButton class="hidden group-hover:inline-flex pointer-coarse:inline-flex" color="neutral" variant="ghost" size="xs" icon="i-ph-dots-three" :aria-label="`${row.title} actions`" />
+                      <!-- Opening the menu can clear hover. Keep its trigger in the layout so the menu stays anchored. -->
+                      <UDropdownMenu v-if="!showArchived && can(Permission.manageDatabases)" :items="rowMenu(row.item)" :content="{ align: 'start' }">
+                        <UButton
+                          class="peer col-start-1 row-start-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100"
+                          color="neutral"
+                          variant="ghost"
+                          size="xs"
+                          icon="i-ph-dots-three"
+                          :aria-label="`${row.title} actions`"
+                        />
                       </UDropdownMenu>
+                      <span class="pointer-events-none col-start-1 row-start-1 group-hover:peer-enabled:invisible peer-focus-visible:invisible peer-data-[state=open]:invisible pointer-coarse:peer-enabled:invisible">{{ (page - 1) * pageSize + index + 1 }}</span>
                     </template>
                   </span>
                 </td>
