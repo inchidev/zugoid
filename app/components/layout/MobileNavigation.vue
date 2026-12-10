@@ -43,16 +43,16 @@ watch(() => props.section, async () => {
 <template>
   <nav aria-label="Mobile navigation" class="shrink-0 px-3 pb-[max(0.5rem,var(--df-safe-area-bottom))] pt-1.5">
     <div class="mobile-tab-bar mx-auto flex max-w-[32rem] items-center gap-1 rounded-[1.625rem] p-1">
-      <!-- Left: Arc Hub trigger -->
+      <!-- Left: menu / navigation hub trigger -->
       <button
         type="button"
         aria-controls="channel-navigation"
-        :aria-label="anyOtherUnread ? 'Open navigation hub, unread' : 'Open navigation hub'"
+        :aria-label="anyOtherUnread ? 'Open menu, unread' : 'Open menu'"
         :aria-expanded="showSections"
         class="mobile-tab relative flex size-10 shrink-0 items-center justify-center rounded-[1.25rem] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
         @click="emit('openHub', section)"
       >
-        <UIcon name="i-ph-squares-four" class="size-5" aria-hidden="true" />
+        <UIcon name="i-ph-list" class="size-5" aria-hidden="true" />
         <span v-if="anyOtherUnread" class="absolute end-2 top-2 size-1.5 rounded-full bg-primary" aria-hidden="true" />
       </button>
 
@@ -85,16 +85,20 @@ watch(() => props.section, async () => {
         </li>
       </ul>
 
-      <!-- Right: Global Right Side Panel / Agent sheet trigger -->
+      <!-- Right: Global Right Side Panel trigger -->
       <button
         type="button"
         :aria-pressed="rightPanelOpen"
-        aria-label="Open assistant and details panel"
+        :aria-label="rightPanelOpen ? 'Close right panel' : 'Open right panel'"
         class="mobile-tab relative flex size-10 shrink-0 items-center justify-center rounded-[1.25rem] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
         :data-current="rightPanelOpen || undefined"
         @click="emit('toggleRightPanel')"
       >
-        <UIcon name="i-ph-sparkle" class="size-5" aria-hidden="true" />
+        <UIcon
+          :name="rightPanelOpen ? 'i-ph-sidebar-simple-fill' : 'i-ph-sidebar-simple'"
+          class="size-5 -scale-x-100"
+          aria-hidden="true"
+        />
       </button>
     </div>
   </nav>

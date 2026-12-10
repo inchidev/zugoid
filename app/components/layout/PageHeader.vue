@@ -52,7 +52,8 @@ function togglePanel() {
       <slot name="actions" />
       <UTooltip v-if="showsGlobalPanelButton" :text="panelOpen ? 'Close side panel (⌘.)' : 'Open My agent & context (⌘.)'">
         <UButton
-          :icon="panelOpen ? 'i-ph-sidebar-simple-fill' : 'i-ph-sparkle'"
+          :icon="panelOpen ? 'i-ph-sidebar-simple-fill' : 'i-ph-sidebar-simple'"
+          :ui="{ leadingIcon: '-scale-x-100' }"
           color="neutral"
           :variant="panelOpen ? 'soft' : 'ghost'"
           size="sm"
