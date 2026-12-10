@@ -11,7 +11,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
 
         window = UIWindow(windowScene: windowScene)
-        window?.rootViewController = ZugoidBridgeViewController()
+        window?.rootViewController = ZugoidRootViewController()
         window?.makeKeyAndVisible()
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
@@ -20,7 +20,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     // A file just shared opens the app's own marking page. At launch the Server list asks for it
     // instead, so it can't race the list reopening the last Server.
     func sceneDidBecomeActive(_ scene: UIScene) {
-        guard ZugoidSharePlugin.listIsUp, let controller = window?.rootViewController as? ZugoidBridgeViewController else { return }
+        guard ZugoidSharePlugin.listIsUp, let controller = window?.rootViewController as? ZugoidRootViewController else { return }
         if controller.openPendingShare() { return }
         if let editor = ZugoidShareStore.takePendingEditor() {
             controller.openServer(url: editor)
@@ -36,11 +36,29 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 }
 
-/// Manages a live LRU pool of Server WKWebViews beside Capacitor's bundled Server list,
-/// plus a bottom-sheet Server switcher in its own isolated WebView. Switching between
-/// Servers is instant (no cold reload) and no Server page ever sees the device Server list.
+/// Capacitor's own bridge controller, hosted as a child inside `ZugoidRootViewController`
+/// so the bundled Server list and every pooled Server WKWebView each sit inside a proper
+/// UIViewController responder chain (required by WebKit to present file/photo pickers).
 class ZugoidBridgeViewController: CAPBridgeViewController {
+    override func capacitorDidLoad() {
+        super.capacitorDidLoad()
+        bridge?.registerPluginInstance(ZugoidSharePlugin())
+        if let url = Bundle.main.url(forResource: "native-bridge", withExtension: "js", subdirectory: "public"),
+           let source = try? String(contentsOf: url, encoding: .utf8) {
+            webView?.configuration.userContentController.addUserScript(
+                WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+            )
+        }
+    }
+}
+
+/// Hosts Capacitor's bundled Server list alongside a live LRU pool of Server WKWebViews
+/// (each owned by a child UIViewController so `<input type="file">`, photo pickers,
+/// alerts, and media permissions present natively), plus an isolated bottom-sheet switcher.
+class ZugoidRootViewController: UIViewController, WKUIDelegate {
     private let maxLiveServers = 3
+    private let bridgeController = ZugoidBridgeViewController()
+    private var serverControllers: [String: UIViewController] = [:]
     private var serverViews: [String: WKWebView] = [:]
     private var serverObservations: [String: NSKeyValueObservation] = [:]
     private var serverOrder: [String] = []
@@ -49,24 +67,29 @@ class ZugoidBridgeViewController: CAPBridgeViewController {
 
     private var switcherView: WKWebView?
     private var switcherOpen = false
-    private var bridgeScriptSource: String?
+    private lazy var bridgeScriptSource: String? = {
+        guard let url = Bundle.main.url(forResource: "native-bridge", withExtension: "js", subdirectory: "public") else { return nil }
+        return try? String(contentsOf: url, encoding: .utf8)
+    }()
 
-    override func capacitorDidLoad() {
-        super.capacitorDidLoad()
-        bridge?.registerPluginInstance(ZugoidSharePlugin())
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+
+        addChild(bridgeController)
+        bridgeController.view.frame = view.bounds
+        bridgeController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(bridgeController.view)
+        bridgeController.didMove(toParent: self)
+
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(keyboardWillChangeFrame(_:)),
             name: UIResponder.keyboardWillChangeFrameNotification,
             object: nil
         )
-        if let url = Bundle.main.url(forResource: "native-bridge", withExtension: "js", subdirectory: "public"),
-           let source = try? String(contentsOf: url, encoding: .utf8) {
-            bridgeScriptSource = source
-            webView?.configuration.userContentController.addUserScript(
-                WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
-            )
-        }
     }
 
     override func didReceiveMemoryWarning() {
@@ -80,32 +103,33 @@ class ZugoidBridgeViewController: CAPBridgeViewController {
 
     /// Fits the active WebView above the keyboard in step with its animation, so a Client's header and focused input stay on screen.
     @objc private func keyboardWillChangeFrame(_ notification: Notification) {
-        guard let container = webView?.superview,
-              let end = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
-        keyboardTop = container.convert(end, from: nil).minY
+        guard let end = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
+        keyboardTop = view.convert(end, from: nil).minY
         let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
         let curve = notification.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? 7
         UIView.animate(withDuration: duration, delay: 0, options: [UIView.AnimationOptions(rawValue: curve << 16), .beginFromCurrentState]) {
             self.layoutPages()
-            container.layoutIfNeeded()
+            self.view.layoutIfNeeded()
         }
     }
 
     private func installSwitcher() {
-        guard switcherView == nil, let listView = webView, let container = listView.superview,
-              let start = bridge?.config.appStartServerURL, let scheme = start.scheme else { return }
+        guard switcherView == nil,
+              let listView = bridgeController.webView,
+              let start = bridgeController.bridge?.config.appStartServerURL,
+              let scheme = start.scheme else { return }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = listView.configuration.websiteDataStore
         configuration.setURLSchemeHandler(listView.configuration.urlSchemeHandler(forURLScheme: scheme), forURLScheme: scheme)
         configuration.userContentController.add(ZugoidRailMessages(controller: self), name: "zugoidRail")
-        let sheet = WKWebView(frame: .zero, configuration: configuration)
+        let sheet = WKWebView(frame: view.bounds, configuration: configuration)
         sheet.isOpaque = false
         sheet.backgroundColor = .clear
         sheet.scrollView.backgroundColor = .clear
         sheet.scrollView.isScrollEnabled = false
         sheet.scrollView.contentInsetAdjustmentBehavior = .never
         sheet.isHidden = true
-        container.addSubview(sheet)
+        view.addSubview(sheet)
         var components = URLComponents(url: start.appendingPathComponent("rail.html"), resolvingAgainstBaseURL: false)
         components?.queryItems = [URLQueryItem(name: "mode", value: "sheet")]
         if let url = components?.url {
@@ -122,7 +146,7 @@ class ZugoidBridgeViewController: CAPBridgeViewController {
     }
 
     private func makeServerWebView(origin: String, initialUrl: URL) -> WKWebView? {
-        guard let listView = webView, let container = listView.superview else { return nil }
+        guard let listView = bridgeController.webView else { return nil }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = listView.configuration.websiteDataStore
         configuration.allowsInlineMediaPlayback = true
@@ -136,25 +160,35 @@ class ZugoidBridgeViewController: CAPBridgeViewController {
             contentWorld: .page,
             name: "zugoidHost"
         )
-        let view = WKWebView(frame: container.bounds, configuration: configuration)
-        view.isOpaque = true
-        view.backgroundColor = .black
-        view.scrollView.backgroundColor = .black
-        view.scrollView.contentInsetAdjustmentBehavior = .never
-        view.allowsBackForwardNavigationGestures = false
+        let webView = WKWebView(frame: view.bounds, configuration: configuration)
+        webView.uiDelegate = self
+        webView.isOpaque = true
+        webView.backgroundColor = .black
+        webView.scrollView.backgroundColor = .black
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.allowsBackForwardNavigationGestures = false
         // WebKit scrolls the page up to show a focused input before the Client has laid out at its new height.
-        let observation = view.scrollView.observe(\.contentOffset) { [weak view] scrollView, _ in
-            guard scrollView.contentOffset != .zero, view?.url?.scheme?.hasPrefix("http") == true else { return }
+        let observation = webView.scrollView.observe(\.contentOffset) { [weak webView] scrollView, _ in
+            guard scrollView.contentOffset != .zero, webView?.url?.scheme?.hasPrefix("http") == true else { return }
             scrollView.contentOffset = .zero
         }
         serverObservations[origin] = observation
+
+        // Host each pooled WKWebView in its own child UIViewController so iOS file/photo pickers
+        // (`<input type="file">`), sheets, and alerts find a live presenter in the responder chain.
+        let child = UIViewController()
+        child.view = webView
+        addChild(child)
         if let sheet = switcherView {
-            container.insertSubview(view, belowSubview: sheet)
+            view.insertSubview(child.view, belowSubview: sheet)
         } else {
-            container.addSubview(view)
+            view.addSubview(child.view)
         }
-        view.load(URLRequest(url: initialUrl))
-        return view
+        child.didMove(toParent: self)
+        serverControllers[origin] = child
+
+        webView.load(URLRequest(url: initialUrl))
+        return webView
     }
 
     func openServer(origin rawOrigin: String) {
@@ -192,8 +226,13 @@ class ZugoidBridgeViewController: CAPBridgeViewController {
         serverObservations.removeValue(forKey: origin)
         serverOrder.removeAll { $0 == origin }
         if let view = serverViews.removeValue(forKey: origin) {
+            view.uiDelegate = nil
             view.configuration.userContentController.removeScriptMessageHandler(forName: "zugoidHost", contentWorld: .page)
-            view.removeFromSuperview()
+        }
+        if let child = serverControllers.removeValue(forKey: origin) {
+            child.willMove(toParent: nil)
+            child.view.removeFromSuperview()
+            child.removeFromParent()
         }
         if activeOrigin == origin {
             activeOrigin = nil
@@ -249,26 +288,25 @@ class ZugoidBridgeViewController: CAPBridgeViewController {
     }
 
     private func layoutPages() {
-        guard let listView = webView, let container = listView.superview else { return }
         installSwitcher()
-        let bounds = container.bounds
+        let bounds = view.bounds
         let height = min(bounds.height, max(0, keyboardTop ?? bounds.height))
         let contentFrame = CGRect(x: 0, y: 0, width: bounds.width, height: height)
 
-        if listView.frame != contentFrame { listView.frame = contentFrame }
-        listView.isHidden = activeOrigin != nil
+        if bridgeController.view.frame != contentFrame { bridgeController.view.frame = contentFrame }
+        bridgeController.view.isHidden = activeOrigin != nil
 
-        for (origin, view) in serverViews {
+        for (origin, webView) in serverViews {
             let isCurrent = origin == activeOrigin
-            if view.frame != contentFrame { view.frame = contentFrame }
-            view.isHidden = !isCurrent
+            if webView.frame != contentFrame { webView.frame = contentFrame }
+            webView.isHidden = !isCurrent
         }
 
         if let sheet = switcherView {
             sheet.frame = bounds
             sheet.isHidden = !switcherOpen || activeOrigin == nil
             if !sheet.isHidden {
-                container.bringSubviewToFront(sheet)
+                view.bringSubviewToFront(sheet)
             }
         }
     }
@@ -289,13 +327,13 @@ class ZugoidBridgeViewController: CAPBridgeViewController {
 
     /// False when no file is waiting, or the page already shows it.
     func openPendingShare() -> Bool {
-        guard let upload = ZugoidShareStore.pendingUpload, let start = bridge?.config.appStartServerURL else { return false }
+        guard let upload = ZugoidShareStore.pendingUpload, let start = bridgeController.bridge?.config.appStartServerURL else { return false }
         activeOrigin = nil
         switcherOpen = false
         layoutPages()
-        if shownShare == upload.file, webView?.url?.lastPathComponent == "mark.html" { return true }
+        if shownShare == upload.file, bridgeController.webView?.url?.lastPathComponent == "mark.html" { return true }
         shownShare = upload.file
-        webView?.load(URLRequest(url: start.appendingPathComponent("mark.html")))
+        bridgeController.webView?.load(URLRequest(url: start.appendingPathComponent("mark.html")))
         return true
     }
     private var shownShare: String?
@@ -304,7 +342,7 @@ class ZugoidBridgeViewController: CAPBridgeViewController {
         activeOrigin = nil
         switcherOpen = false
         layoutPages()
-        guard let listView = webView, let list = bridge?.config.appStartServerURL else { return }
+        guard let listView = bridgeController.webView, let list = bridgeController.bridge?.config.appStartServerURL else { return }
         if listView.url?.scheme != list.scheme || listView.url?.lastPathComponent == "mark.html" {
             var components = URLComponents(url: list, resolvingAgainstBaseURL: false)
             components?.fragment = "servers"
@@ -316,6 +354,50 @@ class ZugoidBridgeViewController: CAPBridgeViewController {
         let safari = SFSafariViewController(url: url)
         present(safari, animated: true)
     }
+
+    // MARK: - WKUIDelegate
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if navigationAction.targetFrame == nil, let url = navigationAction.request.url,
+           url.scheme == "https" || url.scheme == "http" {
+            openExternal(url)
+        }
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
+        present(alert, animated: true)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(false) })
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
+        present(alert, animated: true)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        let alert = UIAlertController(title: nil, message: prompt, preferredStyle: .alert)
+        alert.addTextField { $0.text = defaultText }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(nil) })
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(alert.textFields?.first?.text) })
+        present(alert, animated: true)
+    }
+
+    @available(iOS 15.0, *)
+    func webView(
+        _ webView: WKWebView,
+        requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+        initiatedByFrame frame: WKFrameInfo,
+        type: WKMediaCaptureType,
+        decisionHandler: @escaping (WKPermissionDecision) -> Void
+    ) {
+        decisionHandler(.prompt)
+    }
+
+    // MARK: - Pooled Server Host Bridge
 
     private func setAppBadge(_ count: Int) {
         let clamped = max(0, count)
@@ -398,8 +480,8 @@ class ZugoidBridgeViewController: CAPBridgeViewController {
 
 /// Holds the controller weakly: a content controller keeps its handlers for as long as it lives.
 private class ZugoidRailMessages: NSObject, WKScriptMessageHandler {
-    private weak var controller: ZugoidBridgeViewController?
-    init(controller: ZugoidBridgeViewController) { self.controller = controller }
+    private weak var controller: ZugoidRootViewController?
+    init(controller: ZugoidRootViewController) { self.controller = controller }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, let body = message.body as? String else { return }
         controller?.railMessage(body)
@@ -408,9 +490,9 @@ private class ZugoidRailMessages: NSObject, WKScriptMessageHandler {
 
 /// Scoped bridge handler for one pooled Server WKWebView; verifies origin on every call.
 private class ZugoidHostMessages: NSObject, WKScriptMessageHandlerWithReply {
-    private weak var controller: ZugoidBridgeViewController?
+    private weak var controller: ZugoidRootViewController?
     private let expectedOrigin: String
-    init(controller: ZugoidBridgeViewController, expectedOrigin: String) {
+    init(controller: ZugoidRootViewController, expectedOrigin: String) {
         self.controller = controller
         self.expectedOrigin = expectedOrigin
     }
