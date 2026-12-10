@@ -157,7 +157,9 @@ fn open_pooled_server<R: Runtime>(app: &AppHandle<R>, origin: &str) -> Result<()
         let size = window.inner_size().map_err(|error| error.to_string())?.to_logical::<f64>(scale);
         let left = if rail_visible { RAIL_WIDTH } else { 0.0 };
         let app_handle = app.clone();
-        let builder = WebviewBuilder::new(&label, WebviewUrl::External(root_url)).on_page_load(move |view, payload| {
+        let builder = WebviewBuilder::new(&label, WebviewUrl::External(root_url))
+            .disable_drag_drop_handler()
+            .on_page_load(move |view, payload| {
             if matches!(payload.event(), PageLoadEvent::Finished) {
                 let visible = app_handle.state::<ServerPool>().0.lock().map(|state| state.rail_visible).unwrap_or(false);
                 let _ = view.eval(format!(

@@ -6,6 +6,7 @@
 	<string>$(CAPACITOR_DEBUG)</string>
 <key>NSMicrophoneUsageDescription</key><string>Use your microphone for calls and audio messages.</string>
 <key>NSCameraUsageDescription</key><string>Use your camera for video calls, attachments and scanning a Server's code.</string>
+<key>NSPhotoLibraryUsageDescription</key><string>Choose photos and videos for avatars, icons and attachments.</string>
 <key>CFBundleURLTypes</key>
 	<array>
 		<dict>
