@@ -16,6 +16,7 @@ const views: ServerSectionLink[] = [
   { label: 'Chat', icon: 'i-ph-chat-circle', to: '/channels', path: '/channels', count: 0, dot: true },
   { label: 'Tasks', icon: 'i-ph-kanban', to: '/projects/board', path: '/projects/board', count: 0, dot: false },
   { label: 'Customers', icon: 'i-ph-address-book', to: '/mail/mb/inbox', path: '/customers', count: 0, dot: true },
+  { label: 'Browser', icon: 'i-ph-globe', to: '/browser', path: '/browser', count: 0, dot: false },
 ]
 
 beforeEach(() => {
@@ -84,7 +85,9 @@ it('renders swipeable section slides without a duplicate bottom bar and exposes 
   expect(wrapper.text()).toContain('Mail & Customers')
   // No second bottom bar inside the Hub; the single MobileNavigation bar controls it.
   expect(wrapper.find('nav[aria-label="Section switcher"]').exists()).toBe(false)
-  expect(wrapper.findAll('section')).toHaveLength(4)
+  expect(wrapper.findAll('section')).toHaveLength(5)
+  // Browser page teleports its bookmarks and profiles nav into #browser-section-nav.
+  expect(wrapper.find('#browser-section-nav').exists()).toBe(true)
 
   // Swiping down on the Hub header closes the Hub cleanly.
   const header = wrapper.get('header')
