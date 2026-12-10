@@ -308,6 +308,7 @@ onBeforeUnmount(() => {
           <LayoutGadgetsNav v-else-if="sectionOf(item) === 'apps' && (can(Permission.useGadgets) || can(Permission.manageGadgets))" :server-id="serverId" />
           <LayoutCustomersNav v-else-if="sectionOf(item) === 'customers'" />
           <LayoutMediaNav v-else-if="sectionOf(item) === 'media'" />
+          <div v-else-if="sectionOf(item) === 'browser'" id="browser-section-nav" />
           <div v-else class="px-4 py-3">
             <NuxtLink
               :to="item.to"

@@ -11,6 +11,20 @@ const session = useSessionStore()
 const queryClient = useQueryClient()
 const route = useRoute()
 const ui = useUiStore()
+const isMobile = useIsMobile()
+const navTarget = ref<HTMLElement | null>(null)
+function syncNavTarget() {
+  navTarget.value = import.meta.client ? document.getElementById('browser-section-nav') : null
+}
+onMounted(() => {
+  syncNavTarget()
+  void nextTick(syncNavTarget)
+})
+watch([isMobile, serverId], async () => {
+  navTarget.value = null
+  await nextTick()
+  syncNavTarget()
+})
 const modes = [
   { value: 'cloud', label: 'Cloud', title: 'Cloud browser', icon: 'i-ph-cloud', to: '/browser' },
   { value: 'local', label: 'Local', title: 'Local browser', icon: 'i-ph-app-window', to: '/browser?mode=local' },
@@ -167,7 +181,7 @@ async function save(remove = false) {
         />
       </template>
     </LayoutPageHeader>
-    <Teleport v-if="serverId" defer to="#browser-section-nav">
+    <Teleport v-if="serverId && navTarget" :to="navTarget">
       <nav aria-label="Browser views" class="space-y-4">
         <ul class="px-2">
           <li v-for="option in modes" :key="option.value">
