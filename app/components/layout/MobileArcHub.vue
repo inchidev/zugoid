@@ -4,6 +4,7 @@ import type { DropdownMenuItem } from '@nuxt/ui'
 import { Permission } from '~~/shared/permissions'
 import { serverNavigationSection, type ServerNavigationSection } from '~~/shared/server-navigation'
 import type { ServerSectionLink, useServerSectionViews } from '~/composables/useServerSectionViews'
+import { triggerHaptic } from '~/utils/haptics'
 
 const props = defineProps<{
   serverId: string
@@ -64,7 +65,10 @@ function onDismissTouchEnd() {
   const shouldClose = dismissOffsetY.value >= 48
   dismissTouch = null
   dismissOffsetY.value = 0
-  if (shouldClose) emit('close')
+  if (shouldClose) {
+    triggerHaptic('light')
+    emit('close')
+  }
 }
 
 function slideTitle(item: ServerSectionLink) {
@@ -125,6 +129,7 @@ function onDeckScroll() {
     const clamped = Math.max(0, Math.min(next, Math.max(0, views.value.length - 1)))
     if (clamped !== activeIndex.value) {
       activeIndex.value = clamped
+      triggerHaptic('selection')
       const item = views.value[clamped]
       const nextSection = item ? sectionOf(item) : null
       if (nextSection && nextSection !== props.activeSection) {
@@ -135,20 +140,30 @@ function onDeckScroll() {
 }
 
 function onSlideClick(event: MouseEvent) {
-  emit('selectResource', event.target instanceof Element && Boolean(event.target.closest('a[href]')))
+  const navigates = event.target instanceof Element && Boolean(event.target.closest('a[href]'))
+  if (navigates) triggerHaptic('selection')
+  emit('selectResource', navigates)
+}
+
+function closeHub() {
+  triggerHaptic('light')
+  emit('close')
 }
 
 function openSearch() {
+  triggerHaptic('selection')
   emit('close')
   void nextTick(() => commands.show())
 }
 
 function openAccountSettings() {
+  triggerHaptic('selection')
   emit('close')
   void nextTick(() => nav.openUserSettings())
 }
 
 function openServerSettings() {
+  triggerHaptic('selection')
   emit('close')
   void nextTick(() => nav.openServerSettings())
 }
@@ -244,7 +259,7 @@ onBeforeUnmount(() => {
           variant="ghost"
           class="size-10 justify-center"
           aria-label="Close navigation"
-          @click="emit('close')"
+          @click="closeHub"
         />
       </div>
     </header>

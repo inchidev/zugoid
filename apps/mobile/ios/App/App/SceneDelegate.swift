@@ -76,6 +76,9 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
 
     private var switcherView: WKWebView?
     private var switcherOpen = false
+    private let selectionFeedback = UISelectionFeedbackGenerator()
+    private let lightImpact = UIImpactFeedbackGenerator(style: .light)
+    private let mediumImpact = UIImpactFeedbackGenerator(style: .medium)
     private lazy var bridgeScriptSource: String? = {
         guard let url = Bundle.main.url(forResource: "native-bridge", withExtension: "js", subdirectory: "public") else { return nil }
         return try? String(contentsOf: url, encoding: .utf8)
@@ -330,6 +333,7 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
     func openSwitcher() {
         installSwitcher()
         guard activeOrigin != nil else { return }
+        triggerHaptic("light")
         switcherOpen = true
         switcherView?.evaluateJavaScript("window.__ZUGOID_RAIL__?.refresh?.()")
         tellSwitcherActive()
@@ -345,10 +349,13 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
         guard let data = body.data(using: .utf8), let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         switch message["type"] as? String {
         case "ready": tellSwitcherActive()
-        case "list": showServers()
+        case "list":
+            triggerHaptic("selection")
+            showServers()
         case "close": closeSwitcher()
         case "open":
             guard let origin = message["origin"] as? String, ZugoidShareStore.servers.contains(where: { $0.origin == origin }) else { return }
+            triggerHaptic("selection")
             openServer(origin: origin)
         default: break
         }
@@ -472,6 +479,20 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
 
     // MARK: - Pooled Server Host Bridge
 
+    private func triggerHaptic(_ style: String) {
+        switch style {
+        case "light":
+            lightImpact.impactOccurred()
+            lightImpact.prepare()
+        case "medium":
+            mediumImpact.impactOccurred()
+            mediumImpact.prepare()
+        default:
+            selectionFeedback.selectionChanged()
+            selectionFeedback.prepare()
+        }
+    }
+
     private func setAppBadge(_ count: Int) {
         let clamped = max(0, count)
         if #available(iOS 16.0, *) {
@@ -489,6 +510,10 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
             reply(nil, nil)
         case "openSwitcher":
             openSwitcher()
+            reply(nil, nil)
+        case "haptic":
+            let style = (payload["style"] as? String) ?? "selection"
+            triggerHaptic(style)
             reply(nil, nil)
         case "openExternal":
             if let raw = payload["url"] as? String, let url = URL(string: raw),

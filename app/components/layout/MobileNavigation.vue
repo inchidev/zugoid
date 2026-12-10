@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { sectionLinkLabel, type ServerSectionLink } from '~/composables/useServerSectionViews'
+import { triggerHaptic } from '~/utils/haptics'
 import { serverNavigationSection, type ServerNavigationSection } from '~~/shared/server-navigation'
 
 const props = defineProps<{
@@ -30,7 +31,18 @@ function isActive(item: ServerSectionLink) {
   return displayedSection.value === serverNavigationSection(item.path)
 }
 
+function onToggleHub() {
+  triggerHaptic('light')
+  emit('toggleHub')
+}
+
+function onToggleRightPanel() {
+  triggerHaptic('light')
+  emit('toggleRightPanel')
+}
+
 function onItemClick(event: MouseEvent, item: ServerSectionLink) {
+  triggerHaptic('selection')
   const itemSection = serverNavigationSection(item.path)
   if (props.hubOpen) {
     event.preventDefault()
@@ -74,7 +86,7 @@ watch(displayedSection, async () => {
         :aria-expanded="hubOpen"
         :data-current="hubOpen || undefined"
         class="mobile-tab relative flex size-10 shrink-0 items-center justify-center rounded-[1.25rem] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
-        @click="emit('toggleHub')"
+        @click="onToggleHub"
       >
         <UIcon name="i-ph-list" class="size-5" aria-hidden="true" />
         <span v-if="!hubOpen && anyOtherUnread" class="absolute end-2 top-2 size-1.5 rounded-full bg-primary" aria-hidden="true" />
@@ -116,7 +128,7 @@ watch(displayedSection, async () => {
         :aria-label="rightPanelOpen ? 'Close right panel' : 'Open right panel'"
         class="mobile-tab relative flex size-10 shrink-0 items-center justify-center rounded-[1.25rem] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
         :data-current="rightPanelOpen || undefined"
-        @click="emit('toggleRightPanel')"
+        @click="onToggleRightPanel"
       >
         <UIcon
           :name="rightPanelOpen ? 'i-ph-sidebar-simple-fill' : 'i-ph-sidebar-simple'"
