@@ -12,6 +12,7 @@ export const ZugoidShare = registerPlugin<{
   saveKey: (options: { token: string }) => Promise<void>
   /** Only the bundled Server list may call this. */
   takePendingEditor: () => Promise<{ url?: string }>
+  initialRouteDidResolve: () => Promise<void>
   /** The rest are for the bundled marking page only. */
   pendingShare: () => Promise<{ path?: string; name?: string; origin?: string; servers?: { origin: string; name: string }[] }>
   limits: (options: { origin: string }) => Promise<{ json: string }>

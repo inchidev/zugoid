@@ -10,9 +10,12 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
 
-        window = UIWindow(windowScene: windowScene)
-        window?.rootViewController = ZugoidBridgeViewController()
-        window?.makeKeyAndVisible()
+        let window = UIWindow(windowScene: windowScene)
+        let controller = ZugoidBridgeViewController()
+        window.rootViewController = controller
+        controller.installLaunchCover(in: window)
+        self.window = window
+        window.makeKeyAndVisible()
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
     }
@@ -39,7 +42,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 /// Manages a live LRU pool of Server WKWebViews beside Capacitor's bundled Server list,
 /// plus a bottom-sheet Server switcher in its own isolated WebView. Switching between
 /// Servers is instant (no cold reload) and no Server page ever sees the device Server list.
-class ZugoidBridgeViewController: CAPBridgeViewController {
+class ZugoidBridgeViewController: CAPBridgeViewController, WKNavigationDelegate {
     private let maxLiveServers = 3
     private var serverViews: [String: WKWebView] = [:]
     private var serverObservations: [String: NSKeyValueObservation] = [:]
@@ -50,6 +53,59 @@ class ZugoidBridgeViewController: CAPBridgeViewController {
     private var switcherView: WKWebView?
     private var switcherOpen = false
     private var bridgeScriptSource: String?
+    private var launchCover: UIView?
+    private weak var launchingServer: WKWebView?
+    private var initialRouteResolved = false
+
+    func installLaunchCover(in window: UIWindow) {
+        // Attach to the window so the cover stays visible when the list WebView is hidden.
+        guard let cover = UIStoryboard(name: "LaunchScreen", bundle: nil).instantiateInitialViewController()?.view else { return }
+        cover.frame = window.bounds
+        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        cover.accessibilityViewIsModal = true
+        window.addSubview(cover)
+        launchCover = cover
+    }
+
+    func initialRouteDidResolve() {
+        initialRouteResolved = true
+        dismissLaunchCoverIfReady()
+    }
+
+    private func dismissLaunchCoverIfReady() {
+        guard initialRouteResolved, launchingServer == nil else { return }
+        launchCover?.removeFromSuperview()
+        launchCover = nil
+    }
+
+    private func finishLaunchingServer(_ webView: WKWebView) {
+        guard webView === launchingServer else { return }
+        webView.navigationDelegate = nil
+        launchingServer = nil
+        dismissLaunchCoverIfReady()
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        finishLaunchingServer(webView)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        showListAfterLaunchFailure(webView)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        showListAfterLaunchFailure(webView)
+    }
+
+    private func showListAfterLaunchFailure(_ webView: WKWebView) {
+        guard webView === launchingServer else { return }
+        if let origin = activeOrigin, serverViews[origin] === webView {
+            evictServer(origin: origin)
+            showServers()
+        } else {
+            finishLaunchingServer(webView)
+        }
+    }
 
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
@@ -153,6 +209,11 @@ class ZugoidBridgeViewController: CAPBridgeViewController {
         } else {
             container.addSubview(view)
         }
+        if let cover = launchCover {
+            launchingServer = view
+            view.navigationDelegate = self
+            cover.superview?.bringSubviewToFront(cover)
+        }
         view.load(URLRequest(url: initialUrl))
         return view
     }
@@ -192,6 +253,7 @@ class ZugoidBridgeViewController: CAPBridgeViewController {
         serverObservations.removeValue(forKey: origin)
         serverOrder.removeAll { $0 == origin }
         if let view = serverViews.removeValue(forKey: origin) {
+            finishLaunchingServer(view)
             view.configuration.userContentController.removeScriptMessageHandler(forName: "zugoidHost", contentWorld: .page)
             view.removeFromSuperview()
         }
@@ -276,6 +338,7 @@ class ZugoidBridgeViewController: CAPBridgeViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         layoutPages()
+        if let cover = launchCover { cover.superview?.bringSubviewToFront(cover) }
     }
 
     private var shareUploaders: [ZugoidShareUploader] = []
