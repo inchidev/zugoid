@@ -65,7 +65,13 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
     private var serverViews: [String: WKWebView] = [:]
     private var serverObservations: [String: NSKeyValueObservation] = [:]
     private var serverOrder: [String] = []
-    private var activeOrigin: String?
+    private var activeOrigin: String? {
+        didSet {
+            if (oldValue == nil) != (activeOrigin == nil) {
+                setNeedsStatusBarAppearanceUpdate()
+            }
+        }
+    }
     private var keyboardTop: CGFloat?
 
     private var switcherView: WKWebView?
@@ -98,6 +104,7 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
         guard initialRouteResolved, launchingServer == nil else { return }
         launchCover?.removeFromSuperview()
         launchCover = nil
+        setNeedsStatusBarAppearanceUpdate()
     }
 
     private func finishLaunchingServer(_ webView: WKWebView) {
@@ -129,7 +136,9 @@ class ZugoidRootViewController: UIViewController, WKUIDelegate, WKNavigationDele
         }
     }
 
-    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        launchCover != nil || activeOrigin != nil ? .lightContent : .default
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
