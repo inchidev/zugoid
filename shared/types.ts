@@ -198,6 +198,8 @@ export type DatabaseFieldDTO = {
   name: string
   type: DatabaseFieldType
   options: string[]
+  /** Optional color token per select/multi-select option. */
+  optionColors?: Record<string, import('./database').DatabaseOptionColor>
   /** The database a relation field points at; null for every other type. */
   relation: { databaseId: string } | null
   position: number
@@ -216,6 +218,9 @@ export type DatabaseItemDTO = {
   id: string
   databaseId: string
   title: string
+  icon?: string | null
+  cover?: string | null
+  hasContent?: boolean
   position: number
   version: number
   createdBy: string
@@ -263,6 +268,8 @@ export type DatabasePageDTO = {
   groupCounts?: Record<string, number>
   /** Every record the loaded records' relation fields point at, by id. */
   linked: Record<string, LinkedRecordDTO>
+  /** Every attachment referenced by media fields of the loaded records, by attachment id. */
+  attachments?: Record<string, import('./data-items').ItemAttachmentDTO>
 }
 
 export type DocumentDTO = {
@@ -278,8 +285,44 @@ export type DocumentDTO = {
 
 export type DocumentSummaryDTO = Omit<DocumentDTO, 'content'>
 
-export type CanvasNodeKind = 'note' | 'text'
-export type CanvasNodeColor = 'neutral' | 'orange' | 'blue' | 'green' | 'red'
+export const CanvasNodeKinds = ['note', 'text', 'image', 'item', 'task', 'database', 'frame', 'draw'] as const
+export type CanvasNodeKind = (typeof CanvasNodeKinds)[number]
+export const CanvasNodeColors = ['neutral', 'orange', 'blue', 'green', 'red', 'purple', 'teal'] as const
+export type CanvasNodeColor = (typeof CanvasNodeColors)[number]
+
+export type CanvasNodeMeta = {
+  /** For image nodes */
+  attachmentId?: string
+  url?: string
+  thumbUrl?: string | null
+  filename?: string
+  alt?: string
+  /** For item (Page / Record / Canvas) nodes */
+  targetItemId?: string
+  /** For task nodes */
+  targetTaskId?: string
+  /** For embedded database / view nodes */
+  targetDatabaseId?: string
+  targetViewId?: string | null
+  /** For frame/group nodes */
+  label?: string
+  /** For freehand draw strokes (points relative to node x,y as [x, y, pressure?]) */
+  points?: Array<[number, number] | [number, number, number]>
+  strokeWidth?: number
+  strokeColor?: string
+  /** Resolved live preview metadata from the server (never persisted in DB) */
+  resolved?: {
+    title: string
+    subtitle?: string
+    icon?: string | null
+    cover?: string | null
+    status?: string
+    path: string
+    kind?: string
+    databaseId?: string
+    viewId?: string
+  } | null
+}
 
 export type CanvasNodeDTO = {
   id: string
@@ -291,6 +334,7 @@ export type CanvasNodeDTO = {
   width: number
   height: number
   color: CanvasNodeColor
+  meta: CanvasNodeMeta
   version: number
   createdBy: string
   createdAt: string
@@ -302,6 +346,9 @@ export type CanvasEdgeDTO = {
   canvasId: string
   fromNodeId: string
   toNodeId: string
+  label?: string | null
+  sourceHandle?: string | null
+  targetHandle?: string | null
   createdBy: string
   createdAt: string
 }

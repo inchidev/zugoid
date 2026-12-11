@@ -1,17 +1,19 @@
 import { liveItemSql, readableItemSql } from './item-access'
-import { DatabaseColumnWidth, DatabaseViewFilterOperators, DatabaseViewLayouts, defaultDatabaseViewConfig, filterOperatorsFor, isListFieldType, type DatabaseFieldType, type DatabaseScalarValue, type DatabaseViewConfig, type DatabaseViewFilter, type DatabaseViewFilterOperator, type DatabaseViewLayout } from '../../shared/database'
+import { DatabaseColumnSummaries, DatabaseColumnWidth, DatabaseViewFilterOperators, DatabaseViewLayouts, defaultDatabaseViewConfig, filterOperatorsFor, isListFieldType, isSystemSortField, type DatabaseColumnSummary, type DatabaseFieldType, type DatabaseScalarValue, type DatabaseViewConfig, type DatabaseViewFilter, type DatabaseViewFilterOperator, type DatabaseViewLayout } from '../../shared/database'
 import type { DatabasePageDTO, DatabaseViewDTO } from '../../shared/types'
 import { resourceAllowed, type AuthorizationContext } from '../../shared/authorization'
 import { spaceResourceDenied } from '../../shared/spaces'
 import type { ZugoidEnv } from '../../workers/env'
 import { fail } from './cf'
 import { databaseFieldDto, databaseFieldsFor, databaseItemDto, loadItemLinks, loadLinkedRecords, requireDatabase, type StoredDatabaseField } from './database-data'
+import { loadAttachmentsByIds } from './item-attachments'
 
 type ViewRow = Omit<DatabaseViewDTO, 'config'> & { configJson: string }
 type ItemRow = Parameters<typeof databaseItemDto>[0]
 
 const operators = new Set<string>(DatabaseViewFilterOperators)
 const layouts = new Set<string>(DatabaseViewLayouts)
+const summaryModes = new Set<string>(DatabaseColumnSummaries)
 
 export function validCalendarRange(from: string, to: string): boolean {
   const duration = Date.parse(to) - Date.parse(from)
@@ -92,20 +94,21 @@ export function normalizeDatabaseViewConfig(
     ? raw.sorts.slice(0, 3).flatMap((sort) => {
         if (!sort || typeof sort !== 'object') return []
         const candidate = sort as { fieldId?: unknown, direction?: unknown }
-        if (typeof candidate.fieldId !== 'string' || candidate.fieldId !== 'title' && !validFieldIds.has(candidate.fieldId)
+        if (typeof candidate.fieldId !== 'string' || (!isSystemSortField(candidate.fieldId) && !validFieldIds.has(candidate.fieldId))
           || candidate.direction !== 'asc' && candidate.direction !== 'desc') return []
         return [{ fieldId: candidate.fieldId, direction: candidate.direction as 'asc' | 'desc' }]
       })
     : defaults.sorts
   if (strict && Array.isArray(raw.sorts) && sorts.length !== raw.sorts.length) fail(400, 'bad_request', 'View sorts are invalid')
 
-  const groupFieldId = typeof raw.groupFieldId === 'string' && fieldFor(fields, raw.groupFieldId)?.type === 'select'
-    ? raw.groupFieldId
+  const groupField = typeof raw.groupFieldId === 'string' ? fieldFor(fields, raw.groupFieldId) : null
+  const groupFieldId = groupField && (groupField.type === 'select' || groupField.type === 'boolean' || groupField.type === 'person')
+    ? groupField.id
     : null
   const dateFieldId = typeof raw.dateFieldId === 'string' && fieldFor(fields, raw.dateFieldId)?.type === 'date'
     ? raw.dateFieldId
     : null
-  if (strict && layout === 'board' && !groupFieldId) fail(400, 'bad_request', 'Board views require a Select field')
+  if (strict && layout === 'board' && !groupFieldId) fail(400, 'bad_request', 'Board views require a Select, Checkbox, or Person field')
   if (strict && layout === 'calendar' && !dateFieldId) fail(400, 'bad_request', 'Calendar views require a Date field')
 
   // Widths are presentation only: keep known columns, clamp to the allowed range, drop the rest.
@@ -117,7 +120,19 @@ export function normalizeDatabaseViewConfig(
     }
   }
 
-  return { visibleFieldIds, filters, sorts, groupFieldId, dateFieldId, columnWidths }
+  const columnSummaries: Record<string, DatabaseColumnSummary> = {}
+  if (raw.columnSummaries && typeof raw.columnSummaries === 'object') {
+    for (const [key, mode] of Object.entries(raw.columnSummaries as Record<string, unknown>)) {
+      if ((key !== 'title' && !validFieldIds.has(key)) || typeof mode !== 'string' || !summaryModes.has(mode)) continue
+      if (mode !== 'none') columnSummaries[key] = mode as DatabaseColumnSummary
+    }
+  }
+
+  const cardCover = typeof raw.cardCover === 'string' && (raw.cardCover === 'auto' || raw.cardCover === 'none' || raw.cardCover === 'page_cover' || validFieldIds.has(raw.cardCover))
+    ? raw.cardCover
+    : 'auto'
+
+  return { visibleFieldIds, filters, sorts, groupFieldId, dateFieldId, columnWidths, columnSummaries, cardCover }
 }
 
 export function parseDatabaseView(row: ViewRow, fields: StoredDatabaseField[]): DatabaseViewDTO {
@@ -154,6 +169,8 @@ export async function requireDatabaseView(env: ZugoidEnv, id: string, authorizat
 /** The column holding a field's value; relation fields live in database_item_links and have none. */
 function columnFor(fields: StoredDatabaseField[], fieldId: string): string | null {
   if (fieldId === 'title') return 'title'
+  if (fieldId === 'createdAt') return 'created_at'
+  if (fieldId === 'updatedAt') return 'updated_at'
   const field = fieldFor(fields, fieldId)
   return field && field.type !== 'relation' ? field.slot : null
 }
@@ -242,7 +259,7 @@ export async function databaseItemMatchesView(
 export async function loadDatabasePage(
   env: ZugoidEnv,
   databaseId: string,
-  options: { viewId?: string | null, page: number, pageSize: number, search?: string, dateFrom?: string, dateTo?: string, authorization?: AuthorizationContext, groupPages?: Record<string, number> },
+  options: { viewId?: string | null, page: number, pageSize: number, search?: string, dateFrom?: string, dateTo?: string, authorization?: AuthorizationContext, groupPages?: Record<string, number>, adHocFilters?: DatabaseViewFilter[], adHocSorts?: DatabaseViewConfig['sorts'] },
 ): Promise<DatabasePageDTO> {
   const definition = await requireDatabase(env, databaseId, false, options.authorization)
   const fields = await databaseFieldsFor(env, databaseId)
@@ -252,24 +269,39 @@ export async function loadDatabasePage(
   const storedView = requestedView ?? views[0]
   const view = storedView && options.viewId === null ? { ...storedView, layout: 'table' as const, config: defaultDatabaseViewConfig() } : storedView
   if (!view) fail(500, 'missing_database_view', 'This database has no view')
+  const effectiveConfig = options.adHocFilters || options.adHocSorts
+    ? normalizeDatabaseViewConfig({
+        ...view.config,
+        ...(options.adHocFilters ? { filters: options.adHocFilters } : {}),
+        ...(options.adHocSorts ? { sorts: options.adHocSorts } : {}),
+      }, fields, view.layout)
+    : view.config
   const dateRange = view.layout === 'calendar' && options.dateFrom && options.dateTo
     ? { from: options.dateFrom, to: options.dateTo }
     : undefined
   if (options.groupPages !== undefined && view.layout === 'calendar' && (!dateRange || !validCalendarRange(dateRange.from, dateRange.to))) fail(400, 'calendar_range_required', 'Grouped Calendar pages require a visible range of at most 62 days')
-  const query = viewQuery(view.config, fields, options.search ?? '', dateRange)
+  const query = viewQuery(effectiveConfig, fields, options.search ?? '', dateRange)
   query.where += ` AND ${readableItemSql(options.authorization)}`
   const offset = (options.page - 1) * options.pageSize
-  const groupColumn = view.layout === 'board' && view.config.groupFieldId
-    ? columnFor(fields, view.config.groupFieldId)
+  const boardGroupField = view.layout === 'board' && view.config.groupFieldId ? fieldFor(fields, view.config.groupFieldId) : null
+  const groupColumn = boardGroupField
+    ? columnFor(fields, boardGroupField.id)
     : view.layout === 'calendar' && view.config.dateFieldId ? columnFor(fields, view.config.dateFieldId) : null
-  const grouped = groupColumn && options.groupPages !== undefined
+  const groupExpr = !groupColumn
+    ? null
+    : boardGroupField?.type === 'boolean'
+      ? `CASE WHEN COALESCE(${groupColumn}, 0) <> 0 THEN 'true' ELSE 'false' END`
+      : boardGroupField?.type === 'person'
+        ? `CASE WHEN ${groupColumn} IS NOT NULL AND ${groupColumn} LIKE '[%' THEN COALESCE(CAST(json_extract(${groupColumn}, '$[0]') AS TEXT), '') ELSE '' END`
+        : `COALESCE(CAST(${groupColumn} AS TEXT),'')`
+  const grouped = groupExpr && options.groupPages !== undefined
   const statements = [
     env.DB.prepare(`SELECT COUNT(*) as total FROM data_items WHERE ${query.where}`).bind(databaseId, ...query.values),
     grouped
       ? env.DB.prepare(`WITH ranked AS (
           SELECT *, database_id AS databaseId, created_by AS createdBy, created_at AS createdAt, updated_at AS updatedAt,
-            COALESCE(CAST(${groupColumn} AS TEXT),'') AS _groupKey,
-            ROW_NUMBER() OVER (PARTITION BY COALESCE(CAST(${groupColumn} AS TEXT),'') ORDER BY ${query.order}) AS _rank
+            ${groupExpr} AS _groupKey,
+            ROW_NUMBER() OVER (PARTITION BY ${groupExpr} ORDER BY ${query.order}) AS _rank
           FROM data_items WHERE ${query.where}
         ) SELECT ranked.* FROM ranked LEFT JOIN json_each(?) pages ON pages.key=ranked._groupKey
           WHERE _rank > (COALESCE(pages.value,1)-1)*10 AND _rank <= COALESCE(pages.value,1)*10 ORDER BY _groupKey,_rank`)
@@ -280,22 +312,35 @@ export async function loadDatabasePage(
          WHERE ${query.where} ORDER BY ${query.order} LIMIT ? OFFSET ?`,
       ).bind(databaseId, ...query.values, options.pageSize, offset),
   ]
-  if (groupColumn) {
+  if (groupExpr) {
     statements.push(env.DB.prepare(
-      `SELECT COALESCE(CAST(${groupColumn} AS TEXT), '') as groupKey, COUNT(*) as total
-       FROM data_items WHERE ${query.where} GROUP BY ${groupColumn}`,
+      `SELECT ${groupExpr} as groupKey, COUNT(*) as total
+       FROM data_items WHERE ${query.where} GROUP BY ${groupExpr}`,
     ).bind(databaseId, ...query.values))
   }
   const [countResult, itemsResult, groupResult] = await env.DB.batch(statements)
   const count = (countResult?.results?.[0] as { total?: number } | undefined)?.total ?? 0
   const items = (itemsResult?.results ?? []) as ItemRow[]
   const links = fields.some(field => field.type === 'relation') ? await loadItemLinks(env, items.map(item => item.id)) : new Map()
+  const dtoItems = items.map(item => databaseItemDto(item, fields, links.get(item.id)))
+  const mediaFieldIds = fields.filter(field => field.type === 'media').map(field => field.id)
+  const attachmentIds = mediaFieldIds.length
+    ? dtoItems.flatMap(item => mediaFieldIds.flatMap(fieldId => {
+        const val = item.values[fieldId]
+        return Array.isArray(val) ? val : []
+      }))
+    : []
+  const [linked, attachments] = await Promise.all([
+    loadLinkedRecords(env, links, databaseId => !options.authorization || resourceAllowed(options.authorization, 'databases', databaseId), options.authorization),
+    attachmentIds.length ? loadAttachmentsByIds(env, attachmentIds) : Promise.resolve({}),
+  ])
   return {
     database: { ...definition, fields: fields.map(databaseFieldDto) },
     views,
     view,
-    items: items.map(item => databaseItemDto(item, fields, links.get(item.id))),
-    linked: await loadLinkedRecords(env, links, databaseId => !options.authorization || resourceAllowed(options.authorization, 'databases', databaseId), options.authorization),
+    items: dtoItems,
+    linked,
+    attachments,
     total: Number(count),
     page: options.page,
     pageSize: grouped ? 10 : options.pageSize,

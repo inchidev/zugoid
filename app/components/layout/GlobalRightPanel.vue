@@ -167,17 +167,19 @@ function closePanel() {
       label="Resize right panel"
     />
 
-    <header class="df-top-row flex shrink-0 items-center gap-2 bg-muted px-3 shadow-[0_1px_0_var(--ui-border)] dark:bg-black">
-      <LayoutSegmentedTabs v-model="activeTab" :items="tabs" label="Side panel views" class="min-w-0 flex-1" />
-      <UButton
-        icon="i-ph-x"
-        color="neutral"
-        variant="ghost"
-        size="sm"
-        square
-        aria-label="Close side panel"
-        @click="closePanel"
-      />
+    <header class="df-top-row flex shrink-0 items-stretch border-b border-default bg-muted dark:bg-black">
+      <LayoutEdgeTabs v-model="activeTab" :items="tabs" label="Side panel views" class="h-full min-w-0 flex-1" />
+      <div class="flex shrink-0 items-center px-1.5">
+        <UButton
+          icon="i-ph-x"
+          color="neutral"
+          variant="ghost"
+          size="sm"
+          square
+          aria-label="Close side panel"
+          @click="closePanel"
+        />
+      </div>
     </header>
 
     <!-- Tab 1: My Agent companion with current-page context -->

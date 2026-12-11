@@ -12,9 +12,18 @@ const session = useSessionStore()
 const route = useRoute()
 const openSchedule = computed(() => typeof route.query.schedule === 'string' ? route.query.schedule : '')
 const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone
-const status = ref<ScheduleStatusFilter>('current')
 const statusItems = [{ label: 'Current', value: 'current' }, { label: 'Active', value: 'active' }, { label: 'Paused', value: 'paused' },
   { label: 'Blocked', value: 'blocked' }, { label: 'History', value: 'history' }]
+const validStatuses = new Set<ScheduleStatusFilter>(['current', 'active', 'paused', 'blocked', 'history'])
+const status = computed<ScheduleStatusFilter>({
+  get: () => {
+    const raw = typeof route.query.status === 'string' ? route.query.status as ScheduleStatusFilter : 'current'
+    return validStatuses.has(raw) ? raw : 'current'
+  },
+  set: (value) => {
+    void navigateTo(value === 'current' ? '/schedules' : `/schedules?status=${value}`, { replace: true })
+  },
+})
 const schedules = useInfiniteQuery({
   queryKey: computed(() => ['schedules', status.value]),
   queryFn: ({ pageParam }) => api<ScheduleListPage & { workAvailable: boolean }>('/api/schedules', { query: { status: status.value, ...(pageParam ? { cursor: pageParam } : {}) } }),
@@ -61,8 +70,8 @@ const history = ref<string | null>(null)
     <main class="mx-auto w-full max-w-3xl flex-1 space-y-6 overflow-auto p-4 sm:p-8">
       <UAlert v-if="!can(Permission.manageSchedules)" title="Your role does not allow schedules" color="neutral" />
       <template v-else>
-        <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <UTabs v-model="status" :items="statusItems" :content="false" variant="link" class="min-w-0 max-w-full overflow-x-auto" />
+        <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-default pb-2">
+          <p class="text-xs font-medium text-muted">{{ statusItems.find(item => item.value === status)?.label || 'Current' }}</p>
           <span v-if="firstPage" class="text-xs tabular-nums text-muted">{{ firstPage.activeCount }} of {{ firstPage.activeLimit }} active</span>
         </div>
         <LayoutLoadError v-if="schedules.error.value" message="Schedules did not load." :retry="schedules.refetch" />

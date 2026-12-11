@@ -221,8 +221,10 @@ it('creating a Canvas takes Manage data; a page takes only write access', async 
 })
 it('stores no external cover URL: the Client loads images from this Server only', async () => {
   const item = await createItem(env, auth, { title: 'Page' })
-  expect(item).not.toHaveProperty('cover')
-  expect(createItemSchema.parse({ cover: 'https://tracker.example/a.png' })).not.toHaveProperty('cover')
+  expect(item.cover).toBeNull()
+  expect(() => createItemSchema.parse({ cover: 'https://tracker.example/a.png' })).toThrow()
+  expect(createItemSchema.parse({ cover: '/api/item-files/att-1' }).cover).toBe('/api/item-files/att-1')
+  expect(createItemSchema.parse({ cover: 'gradient:dusk' }).cover).toBe('gradient:dusk')
   expect(serverContentSecurityPolicy("'self'")).toContain("img-src 'self' data: blob:;")
 })
 it('purges a large Database in a constant number of queries, children before parents', async () => {

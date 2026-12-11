@@ -2,7 +2,7 @@ import { spaceOfResource } from '../../../utils/space-access'
 import { insertDatabaseField } from '../../../utils/database-field-service'
 import { getServerId } from '../../../../shared/server-id'
 import { z } from 'zod'
-import { DatabaseFieldTypes, hasFieldOptions, normalizeDatabaseOptions } from '../../../../shared/database'
+import { DatabaseFieldTypes, DatabaseOptionColors, hasFieldOptions, normalizeDatabaseOptions } from '../../../../shared/database'
 import { newId, nowIso } from '../../../../shared/ids'
 import { Permission } from '../../../../shared/permissions'
 import { cf, fail } from '../../../utils/cf'
@@ -15,6 +15,7 @@ const bodySchema = z.object({
   name: z.string().trim().min(1).max(80),
   type: z.enum(DatabaseFieldTypes),
   options: z.array(z.string().max(80)).max(50).default([]),
+  optionColors: z.record(z.string(), z.enum(DatabaseOptionColors)).optional(),
   /** The database a relation field links to; it may be this one. */
   relation: z.object({ databaseId: z.string().min(1) }).optional(),
 }).refine(body => body.type !== 'relation' || body.relation, 'A relation field needs a target database')
@@ -37,7 +38,7 @@ export default defineEventHandler(async (event) => {
   const options = hasFieldOptions(body.type) ? normalizeDatabaseOptions(body.options) : []
   const relation = body.type === 'relation' && body.relation ? { databaseId: await requireDatabaseInSpace(env, body.relation.databaseId, (await spaceOfResource(env, 'database', databaseId))!) } : null
   const position = (positionRow?.position ?? 0) + 1024
-  const field = { id, databaseId, name: body.name, type: body.type, options, relation, position, createdAt: now, updatedAt: now }
+  const field = { id, databaseId, name: body.name, type: body.type, options, ...(body.optionColors ? { optionColors: body.optionColors } : {}), relation, position, createdAt: now, updatedAt: now }
   await insertDatabaseField(env, field, actor.user.id)
   await writeAudit(env, { serverId: (await getServerId(cf(event).env.DB)), actorId: actor.user.id, action: 'database_field.create', targetType: 'database_field', targetId: id, meta: { databaseId, name: body.name, type: body.type } })
   return { field }

@@ -496,8 +496,8 @@ async function confirmMutation() {
 function archiveBoard() {
   const board = activeBoard.value
   if (!board) return
-  askConfirm(board.archivedAt ? 'Restore board?' : 'Archive board?', async () => {
-    await mutate(() => api(`/api/boards/${board.id}`, { method: 'PATCH', body: { archived: !board.archivedAt } }), board.archivedAt ? 'Board restored' : 'Board archived')
+  askConfirm(board.archivedAt ? 'Restore board?' : 'Move board to Trash?', async () => {
+    await mutate(() => api(`/api/boards/${board.id}`, { method: 'PATCH', body: { archived: !board.archivedAt } }), board.archivedAt ? 'Board restored' : 'Board moved to Trash')
   })
 }
 
@@ -621,8 +621,8 @@ async function dropTask(status: TaskStatus, beforeTaskId: string | null = null) 
 function archiveTask() {
   const task = selectedTask.value
   if (!task) return
-  askConfirm(task.archivedAt ? 'Restore task?' : 'Archive task?', async () => {
-    const ok = await mutate(() => api(`/api/tasks/${task.id}`, { method: 'PATCH', body: { archived: !task.archivedAt } }), task.archivedAt ? 'Task restored' : 'Task archived')
+  askConfirm(task.archivedAt ? 'Restore task?' : 'Move task to Trash?', async () => {
+    const ok = await mutate(() => api(`/api/tasks/${task.id}`, { method: 'PATCH', body: { archived: !task.archivedAt } }), task.archivedAt ? 'Task restored' : 'Task moved to Trash')
     if (ok) selectedTaskId.value = null
   })
 }
@@ -708,11 +708,55 @@ async function recordingSent(taskId: string) {
   toast.add({ title: 'Task ready', description: 'Ask your agent to look at it, or start a Run from here.', color: 'success', actions: [{ label: 'Connect your agent', onClick: () => { void navigateTo('/settings?section=agent') } }] })
 }
 const taskFrames = computed(() => selectedTask.value?.attachments.filter(attachment => attachment.role === 'frame') ?? [])
-// On a phone a Task is three tabs under its picture: the few fields that matter, its discussion, and the rest.
-const phoneTabs = [{ label: 'Task', value: 'task' }, { label: 'Discussion', value: 'discussion' }, { label: 'More', value: 'more' }]
-const phoneTab = ref('task')
-watch(selectedTaskId, () => { phoneTab.value = 'task' })
-const onPhoneTab = (tab: string) => !isMobile.value || phoneTab.value === tab
+const taskPanelWidth = useSafeLocalStorage<number>('zugoid:task-panel-width', 580, { initOnMounted: true, writeDefaults: false })
+watchEffect(() => {
+  if (import.meta.client) document.documentElement.style.setProperty('--task-panel-w', `${taskPanelWidth.value}px`)
+})
+const taskTab = ref<'overview' | 'discussion' | 'files' | 'agent'>('overview')
+watch(selectedTaskId, () => { taskTab.value = 'overview' })
+const showAgentTab = computed(() => Boolean(
+  selectedTask.value
+  && (
+    (can(Permission.executeTasks, selectedTask.value.projectId) && can(Permission.useAgents, selectedTask.value.projectId))
+    || selectedTask.value.environmentId
+    || selectedTask.value.factoryState
+    || selectedTask.value.resultSummary
+    || selectedTask.value.resultDetails
+    || dependencyChoices.value.length
+  ),
+))
+const taskTabs = computed(() => [
+  { label: 'Overview', value: 'overview' as const },
+  { label: 'Discussion', value: 'discussion' as const },
+  { label: 'Files', value: 'files' as const, count: taskFiles.value.length || 0 },
+  ...(showAgentTab.value ? [{ label: 'Agent', value: 'agent' as const }] : []),
+])
+async function copyTaskLink(task: TaskDetailDTO) {
+  try {
+    await navigator.clipboard.writeText(`${window.location.origin}/tasks/${encodeURIComponent(task.id)}`)
+    toast.add({ title: 'Link copied' })
+  }
+  catch {
+    toast.add({ title: 'Could not copy link', color: 'error' })
+  }
+}
+const taskPanelMenu = computed<DropdownMenuItem[][]>(() => {
+  const task = selectedTask.value
+  if (!task) return []
+  const primary: DropdownMenuItem[] = [
+    { label: 'Open task page', icon: 'i-ph-arrow-square-out', onSelect: () => void navigateTo(`/tasks/${encodeURIComponent(task.id)}`) },
+    { label: 'Copy link', icon: 'i-ph-link', onSelect: () => void copyTaskLink(task) },
+    { label: 'Save for later', icon: 'i-ph-bookmark-simple', onSelect: () => void saveForLater({ kind: 'task', id: task.id }) },
+  ]
+  const groups: DropdownMenuItem[][] = [primary]
+  if (can(Permission.manageTasks)) {
+    groups.push([
+      { label: task.archivedAt ? 'Restore task' : 'Move to Trash', icon: task.archivedAt ? 'i-ph-arrow-counter-clockwise' : 'i-ph-trash', onSelect: archiveTask },
+      { label: 'Delete permanently', icon: 'i-ph-x-circle', color: 'error', onSelect: deleteTask },
+    ])
+  }
+  return groups
+})
 const taskRecording = computed(() => selectedTask.value?.attachments.find(attachment => attachment.role === 'recording') ?? null)
 const taskVideo = computed(() => taskRecording.value?.contentType.startsWith('video/') ? taskRecording.value : null)
 // The frames carry the box and the words, so the cover comes first; a screenshot not yet marked shows itself.
@@ -750,8 +794,8 @@ const boardMenu = computed(() => [[
   { label: 'Move up', icon: 'i-ph-arrow-up', disabled: showArchived.value || !activeBoard.value || !boardOrderAfterMove(allBoards.value, activeBoard.value.id, -1), onSelect: () => moveBoard(-1) },
   { label: 'Move down', icon: 'i-ph-arrow-down', disabled: showArchived.value || !activeBoard.value || !boardOrderAfterMove(allBoards.value, activeBoard.value.id, 1), onSelect: () => moveBoard(1) },
 ], [
-  { label: activeBoard.value?.archivedAt ? 'Restore' : 'Archive', icon: 'i-ph-archive', onSelect: archiveBoard },
-  { label: 'Delete', icon: 'i-ph-trash', color: 'error' as const, onSelect: deleteBoard },
+  { label: activeBoard.value?.archivedAt ? 'Restore' : 'Move to Trash', icon: activeBoard.value?.archivedAt ? 'i-ph-arrow-counter-clockwise' : 'i-ph-trash', onSelect: archiveBoard },
+  { label: 'Delete permanently', icon: 'i-ph-x-circle', color: 'error' as const, onSelect: deleteBoard },
 ]])
 const taskSwipe = useSwipeToClose(() => { selectedTaskId.value = null })
 const { saveForLater } = useSavedItems()
@@ -789,7 +833,7 @@ onBeforeUnmount(() => setPeek(null))
     <main class="flex-1 min-w-0 min-h-0 flex flex-col">
       <LayoutPageHeader icon="i-ph-kanban" :crumbs="boardCrumbs" :loading="boardsQ.isPending.value">
         <template #meta>
-          <UBadge v-if="showArchived" label="Archived" color="neutral" variant="subtle" size="sm" />
+          <UBadge v-if="showArchived" label="Trash" color="neutral" variant="subtle" size="sm" />
         </template>
         <template #actions>
           <UDropdownMenu v-if="activeBoard && can(Permission.manageTasks)" :items="boardMenu">
@@ -802,7 +846,7 @@ onBeforeUnmount(() => setPeek(null))
       <LayoutViewToolbar v-if="activeBoard" v-model="boardView" :items="boardViews" label="Task view">
         <template #actions>
           <UPopover v-if="isListView" :content="{ align: 'end' }">
-            <UButton color="neutral" variant="ghost" size="sm" icon="i-ph-sliders-horizontal" :label="isMobile ? undefined : 'Properties'" aria-label="Properties" />
+            <UButton color="neutral" variant="ghost" size="sm" icon="i-ph-columns" :label="isMobile ? undefined : 'Properties'" aria-label="Properties" />
             <template #content>
               <div class="w-64 p-2">
                 <p class="px-2 pb-1 text-xs font-medium text-muted">Shown in this view</p>
@@ -821,7 +865,7 @@ onBeforeUnmount(() => setPeek(null))
       </LayoutViewToolbar>
       <LayoutSkeleton v-if="boardsQ.isPending.value" variant="board" />
       <LayoutLoadError v-else-if="boardsQ.error.value" message="Task boards did not load." :retry="boardsQ.refetch" />
-      <LayoutEmptyState v-else-if="!activeBoard && showArchived" icon="i-ph-archive" title="Nothing archived" description="Boards you archive show up here." />
+      <LayoutEmptyState v-else-if="!activeBoard && showArchived" icon="i-ph-trash" title="Trash is empty" description="Boards and tasks you move to Trash show up here." />
       <LayoutEmptyState v-else-if="!activeBoard" icon="i-ph-kanban" title="No boards yet" description="A board collects the tasks for one team or project, in columns from to-do to done.">
         <UButton v-if="can(Permission.manageTasks)" icon="i-ph-plus" label="Create first board" @click="nav.openCreateBoard()" />
       </LayoutEmptyState>
@@ -831,11 +875,11 @@ onBeforeUnmount(() => setPeek(null))
           <p class="mt-1 text-muted">Add the Shortcut once. Anything you share from Photos then lands here, ready to mark.</p>
           <UButton class="mt-3" to="/settings?section=shortcut" label="Add the iPhone Shortcut" icon="i-ph-device-mobile" size="sm" />
         </div>
-        <div v-if="isListView" class="flex shrink-0 overflow-x-auto border-b border-default px-4 py-3 [scrollbar-width:none]">
-          <LayoutSegmentedTabs v-model="activeStatus" :items="statusTabs" label="Task status" size="md" />
+        <div v-if="isListView" class="shrink-0 border-b border-default">
+          <LayoutEdgeTabs v-model="activeStatus" :items="statusTabs" label="Task status" class="h-10" />
         </div>
-        <div v-else-if="isMobile" class="shrink-0 overflow-x-auto px-4 pb-2 pt-3 [scrollbar-width:none]">
-          <LayoutSegmentedTabs :model-value="activeStatus" :items="statusTabs" label="Column" @update:model-value="showColumn" />
+        <div v-else-if="isMobile" class="shrink-0 border-b border-default">
+          <LayoutEdgeTabs :model-value="activeStatus" :items="statusTabs" label="Column" class="h-10" @update:model-value="showColumn" />
         </div>
         <div
           :key="isListView ? 'list' : 'board'"
@@ -994,163 +1038,306 @@ onBeforeUnmount(() => setPeek(null))
       </template>
     </UModal>
 
-    <USlideover :open="Boolean(selectedTaskId)" :title="selectedTask ? taskLabel(selectedTask) : 'Task'" :description="selectedTask ? taskPlace.map(crumb => crumb.label).join(' / ') : undefined" :ui="{ content: 'w-full max-w-2xl' }" @update:open="value => { if (!value) selectedTaskId = null }">
+    <USlideover
+      :open="Boolean(selectedTaskId)"
+      :title="selectedTask ? taskLabel(selectedTask) : 'Task'"
+      :ui="{
+        content: isMobile
+          ? 'w-full max-w-none sm:max-w-none divide-y-0'
+          : 'w-[var(--task-panel-w,580px)] max-w-[94vw] sm:max-w-[94vw] min-w-[400px] divide-y-0',
+        header: 'sr-only',
+        body: 'relative flex min-h-0 flex-1 flex-col overflow-hidden p-0 sm:p-0',
+      }"
+      @update:open="value => { if (!value) selectedTaskId = null }"
+    >
       <template #body>
-        <div v-if="selectedTask" class="mb-3 flex justify-end">
-          <UButton label="Save for later" icon="i-ph-bookmark-simple" color="neutral" variant="ghost" size="sm" @click="saveForLater({ kind: 'task', id: selectedTask.id })" />
-        </div>
-        <div class="contents" v-on="taskSwipe">
-        <template v-if="isMobile && selectedTask">
-          <div v-if="taskVideo || taskPictures.length" class="-mx-4 -mt-4 mb-3 bg-black">
-            <video v-if="taskVideo" :src="serverUrl(taskVideo.url)" :poster="taskPictures[0] ? serverUrl(taskPictures[0].url) : undefined" controls playsinline preload="metadata" class="max-h-[50dvh] w-full" />
-            <a v-else-if="taskPictures[0]" :href="serverUrl(taskPictures[0].url)" target="_blank" rel="noopener noreferrer"><img :src="serverUrl(taskPictures[0].url)" :alt="`Picture ${taskPictures[0].filename}`" class="max-h-[50dvh] w-full object-contain"></a>
-            <ul v-if="taskPictures.length > (taskVideo ? 0 : 1)" class="flex gap-1 overflow-x-auto p-1" aria-label="Frames">
-              <li v-for="picture in taskPictures.slice(taskVideo ? 0 : 1)" :key="picture.id" class="shrink-0"><a :href="serverUrl(picture.url)" target="_blank" rel="noopener noreferrer"><img :src="serverUrl(picture.url)" :alt="`Frame ${picture.filename}`" loading="lazy" class="h-28 rounded object-contain"></a></li>
-            </ul>
+        <LayoutResizeHandle
+          v-if="!isMobile"
+          v-model="taskPanelWidth"
+          :min="400"
+          :max="1280"
+          side="start"
+          label="Resize task panel"
+        />
+
+        <div class="flex min-h-0 flex-1 flex-col" v-on="taskSwipe">
+          <header class="flex h-11 w-full shrink-0 items-center gap-2 px-4">
+            <span v-if="selectedTask" class="font-mono text-xs font-medium text-muted">#{{ selectedTask.number }}</span>
+            <span v-if="selectedTask && taskPlace.length" class="truncate text-xs text-dimmed">/ {{ taskPlace.map(crumb => crumb.label).join(' / ') }}</span>
+            <div class="ms-auto flex items-center gap-0.5">
+              <UTooltip v-if="selectedTask" text="Open task page">
+                <UButton
+                  :to="`/tasks/${encodeURIComponent(selectedTask.id)}`"
+                  icon="i-ph-arrow-square-out"
+                  size="xs"
+                  color="neutral"
+                  variant="ghost"
+                  aria-label="Open task page"
+                />
+              </UTooltip>
+              <UTooltip v-if="selectedTask" text="Save for later">
+                <UButton
+                  icon="i-ph-bookmark-simple"
+                  size="xs"
+                  color="neutral"
+                  variant="ghost"
+                  aria-label="Save for later"
+                  @click="saveForLater({ kind: 'task', id: selectedTask.id })"
+                />
+              </UTooltip>
+              <UDropdownMenu v-if="selectedTask && taskPanelMenu.length" :items="taskPanelMenu">
+                <UButton icon="i-ph-dots-three" size="xs" color="neutral" variant="ghost" aria-label="Task actions" />
+              </UDropdownMenu>
+              <UButton icon="i-ph-x" size="xs" color="neutral" variant="ghost" aria-label="Close panel" @click="selectedTaskId = null" />
+            </div>
+          </header>
+
+          <nav v-if="selectedTask" aria-label="Task sections" class="flex shrink-0 items-center gap-1 border-b border-default px-4">
+            <button
+              v-for="tab in taskTabs"
+              :key="tab.value"
+              type="button"
+              class="relative inline-flex shrink-0 items-center gap-1.5 px-2.5 py-2 text-xs font-medium transition-colors"
+              :class="taskTab === tab.value ? 'text-highlighted after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-inverted' : 'text-muted hover:text-default'"
+              @click="taskTab = tab.value"
+            >
+              <span>{{ tab.label }}</span>
+              <span v-if="'count' in tab && tab.count" class="rounded bg-elevated px-1 text-[10px] tabular-nums text-muted">{{ tab.count }}</span>
+            </button>
+          </nav>
+
+          <section
+            v-if="selectedTask && (taskTab === 'overview' || taskTab === 'agent') && can(Permission.executeTasks, selectedTask.projectId) && can(Permission.useAgents, selectedTask.projectId)"
+            class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-default px-4 py-2"
+            aria-label="Agent task execution"
+          >
+            <UButton
+              label="Run assigned agent"
+              icon="i-ph-play"
+              size="xs"
+              color="primary"
+              variant="soft"
+              :loading="startingRun"
+              :disabled="Boolean(taskRunProblem)"
+              :aria-describedby="taskRunProblem ? 'task-run-problem' : undefined"
+              @click="runSelectedTask"
+            />
+            <p v-if="taskRunProblem" id="task-run-problem" class="text-xs text-muted" role="status">{{ taskRunProblem }}</p>
+            <p v-else class="text-xs text-muted">Assignment does not start a run.</p>
+            <div v-if="taskRunFix" class="flex flex-wrap gap-2">
+              <UButton v-if="taskRunFix.grant" label="Give Developer access here" size="xs" :loading="granting" @click="grantProjectWork(taskRunFix.grant)" />
+              <UButton :to="taskRunFix.to" :label="taskRunFix.label" color="neutral" variant="outline" size="xs" />
+            </div>
+            <p v-if="!selectedTask.channelId" class="basis-full text-xs text-muted">The agent posts its report in the task’s discussion. A separate report channel is optional.</p>
+          </section>
+
+          <div v-if="taskQ.isPending.value" class="p-4"><LayoutSkeleton variant="form" /></div>
+          <div v-else-if="taskQ.error.value" class="p-4"><LayoutLoadError message="This task did not load." :retry="taskQ.refetch" /></div>
+
+          <!-- TAB: DISCUSSION (full-height chat, never inline!) -->
+          <div v-else-if="selectedTask && taskTab === 'discussion'" class="flex min-h-0 flex-1 flex-col">
+            <TasksDiscussion
+              :can-create="can(Permission.writeTasks, selectedTask.projectId)"
+              :task-id="selectedTask.id"
+              :channel-id="selectedTask.discussionChannelId"
+              :server-id="serverId"
+              :members="members"
+              full-height
+            />
           </div>
-          <UButton v-if="taskRecording && !taskRecording.marks && can(Permission.writeTasks, selectedTask.projectId)" class="mb-3 w-full justify-center" icon="i-ph-selection" label="Mark this recording" :to="`/projects/mark/${selectedTask.id}`" />
-          <UTabs v-model="phoneTab" :items="phoneTabs" :content="false" size="sm" class="mb-4 w-full" />
-        </template>
-        <section v-if="selectedTask && can(Permission.executeTasks, selectedTask.projectId) && can(Permission.useAgents, selectedTask.projectId)" v-show="onPhoneTab('more')" class="mb-6 space-y-2 border-b border-default pb-4" aria-label="Agent task execution">
-          <span :title="taskRunProblem || undefined"><UButton label="Run assigned agent" icon="i-ph-play" :loading="startingRun" :disabled="Boolean(taskRunProblem)" :aria-describedby="taskRunProblem ? 'task-run-problem' : undefined" @click="runSelectedTask" /></span>
-          <p v-if="taskRunProblem" id="task-run-problem" class="text-sm text-muted" role="status">{{ taskRunProblem }}</p>
-          <div v-if="taskRunFix" class="flex flex-wrap gap-2"><UButton v-if="taskRunFix.grant" label="Give Developer access here" size="sm" :loading="granting" @click="grantProjectWork(taskRunFix.grant)" /><UButton :to="taskRunFix.to" :label="taskRunFix.label" color="neutral" variant="outline" size="sm" /></div>
-          <p v-else class="text-sm text-muted">Assignment does not start a run. Use Run assigned agent when you are ready.</p>
-          <p v-if="!selectedTask.channelId" class="text-xs text-muted">The agent posts its report in this task’s discussion. A separate report channel is optional.</p>
-        </section>
-        <LayoutSkeleton v-if="taskQ.isPending.value" variant="form" />
-        <LayoutLoadError v-else-if="taskQ.error.value" message="This task did not load." :retry="taskQ.refetch" />
-        <TasksHierarchy v-if="selectedTask" v-show="onPhoneTab('task')" :key="selectedTask.id" :task="selectedTask" :tasks="allTasks" :dirty="taskDirty" @create="createSubtask" />
-        <fieldset v-if="selectedTask && !taskQ.isPending.value && !taskQ.error.value" v-show="!isMobile || phoneTab !== 'discussion' || taskDirty" :disabled="!can(Permission.writeTasks, selectedTask.projectId)" class="space-y-8 min-w-0">
-          <UAlert v-if="selectedTask.lastError && onPhoneTab('task')" color="error" title="Task error" :description="selectedTask.lastError" />
-          <section v-if="selectedTask.source" v-show="onPhoneTab('task')" class="rounded-lg border border-default p-3 text-sm" aria-label="Task source">
-            <template v-if="selectedTask.source.state === 'available'">
-              <p class="text-muted">Created from a message{{ selectedTask.source.authorName ? ` by ${selectedTask.source.authorName}` : '' }} in <ULink :to="selectedTask.source.path" class="text-primary">{{ selectedTask.source.channelName }}</ULink></p>
-              <p class="mt-1 line-clamp-3 text-default">{{ selectedTask.source.excerpt }}</p>
-            </template>
-            <p v-else-if="selectedTask.source.state === 'deleted'" class="text-muted">Created from a message in <ULink :to="selectedTask.source.path" class="text-primary">{{ selectedTask.source.channelName }}</ULink>. The message was deleted.</p>
-            <p v-else class="text-muted">Created from a message in a conversation you cannot open.</p>
-          </section>
-          <section class="grid gap-4 sm:grid-cols-2">
-            <UFormField v-if="onPhoneTab('task')" label="Title" class="sm:col-span-2"><UInput v-model="editTask.title" class="w-full" :disabled="Boolean(selectedTask.archivedAt)" /></UFormField>
-            <UFormField v-if="onPhoneTab('task')" label="Description" class="sm:col-span-2"><UTextarea v-model="editTask.description" :rows="5" autoresize class="w-full" :disabled="Boolean(selectedTask.archivedAt)" /></UFormField>
-            <UFormField v-if="onPhoneTab('task')" label="Status"><USelect v-model="editTask.status" :items="manualStatusOptions" class="w-full" /></UFormField>
-            <UFormField v-if="onPhoneTab('task')" label="Assignee"><USelect v-model="editTask.assigneeId" :items="assigneeOptions" class="w-full" /></UFormField>
-          <UFormField v-if="projectOptions.length > 1 && onPhoneTab('more')" label="Project" help="For agent work in a repository."><USelect v-model="editTask.projectId" :items="projectOptions" class="w-full" :disabled="Boolean(selectedTask.archivedAt)" /></UFormField>
-            <UFormField v-if="can(Permission.useComputer, editTask.projectId) && onPhoneTab('more')" label="Repository environment" help="Uses a dedicated branch in the repository, or an optional fork."><USelect v-model="editTask.environmentId" :items="environmentOptions" class="w-full" /></UFormField>
-            <UFormField v-if="onPhoneTab('more')" label="Priority"><USelect v-model="editTask.priority" :items="priorityOptions" class="w-full" /></UFormField>
-            <UFormField v-if="onPhoneTab('more')" label="Due"><UInput v-model="editTask.dueAt" type="datetime-local" class="w-full" /></UFormField>
-            <UFormField v-if="onPhoneTab('task')" label="Board"><USelect :model-value="editTask.boardId" :items="boardOptions" class="w-full" @update:model-value="changeEditBoard" /></UFormField>
-            <UFormField v-if="onPhoneTab('more')" label="Report channel" help="Optional. Without a separate channel, the agent reports in this task’s discussion."><USelect v-model="editTask.channelId" :items="channelOptions" class="w-full" /></UFormField>
-          </section>
 
-          <section v-if="allBoards.find(board => board.id === editTask.boardId)?.labels.length" v-show="onPhoneTab('more')">
-            <div class="mb-2 text-sm font-medium">Labels</div>
-            <div class="flex flex-wrap gap-3">
-              <UCheckbox
-                v-for="label in allBoards.find(board => board.id === editTask.boardId)?.labels ?? []"
-                :key="label.id"
-                :model-value="editTask.labelIds.includes(label.id)"
-                :label="label.name"
-                @update:model-value="value => toggleId(editTask.labelIds, label.id, Boolean(value))"
-              />
+          <!-- TAB: FILES & RECORDINGS -->
+          <div v-else-if="selectedTask && taskTab === 'files'" class="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+            <div v-if="taskVideo || taskPictures.length" class="overflow-hidden rounded-lg border border-default bg-black">
+              <video v-if="taskVideo" :src="serverUrl(taskVideo.url)" :poster="taskPictures[0] ? serverUrl(taskPictures[0].url) : undefined" controls playsinline preload="metadata" class="max-h-[45dvh] w-full" />
+              <a v-else-if="taskPictures[0]" :href="serverUrl(taskPictures[0].url)" target="_blank" rel="noopener noreferrer"><img :src="serverUrl(taskPictures[0].url)" :alt="`Picture ${taskPictures[0].filename}`" class="max-h-[45dvh] w-full object-contain"></a>
             </div>
-          </section>
 
-          <section v-if="dependencyChoices.length" v-show="onPhoneTab('more')">
-            <div class="mb-1 text-sm font-medium">Depends on</div>
-            <p class="mb-2 text-xs text-muted">Tasks on this board that must be finished first.</p>
-            <div class="max-h-36 space-y-1 overflow-y-auto">
-              <UCheckbox
-                v-for="task in dependencyChoices"
-                :key="task.id"
-                :model-value="editTask.dependencyIds.includes(task.id)"
-                :label="taskLabel(task)"
-                @update:model-value="value => toggleId(editTask.dependencyIds, task.id, Boolean(value))"
-              />
-            </div>
-          </section>
-
-          <section v-show="onPhoneTab('more')">
-            <div class="mb-2 text-sm font-medium">Checklist</div>
-            <div class="space-y-2">
-              <div v-for="item in selectedTask.checklist" :key="item.id" class="flex items-center gap-2">
-                <UCheckbox :model-value="item.completed" :label="item.title" @update:model-value="value => updateChecklistItem(item.id, Boolean(value))" />
-                <UButton class="ml-auto" color="neutral" variant="ghost" size="xs" icon="i-ph-x" aria-label="Remove checklist item" @click="deleteChecklistItem(item.id)" />
-              </div>
-              <UInput v-model="checklistTitle" placeholder="Add an item and press Enter" class="w-full" @keyup.enter="addChecklistItem" />
-            </div>
-          </section>
-
-          <section v-show="onPhoneTab('more')">
-            <div class="mb-2 flex items-center justify-between gap-2">
-              <span class="text-sm font-medium">Files</span>
-              <UButton size="xs" color="neutral" variant="soft" icon="i-ph-paperclip" label="Attach file" :disabled="(session.health?.bindings?.r2 === false && !session.health?.bindings?.kv)" :loading="saving" @click="fileInput?.click()" />
-              <label v-if="can(Permission.writeTasks, selectedTask.projectId)" class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md bg-elevated px-2 text-xs font-medium">
+            <div class="flex flex-wrap items-center gap-2">
+              <UButton size="xs" color="neutral" variant="soft" icon="i-ph-paperclip" label="Attach file" :disabled="!can(Permission.writeTasks, selectedTask.projectId) || (session.health?.bindings?.r2 === false && !session.health?.bindings?.kv)" :loading="saving" @click="fileInput?.click()" />
+              <label v-if="can(Permission.writeTasks, selectedTask.projectId)" class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md bg-elevated px-2.5 text-xs font-medium hover:bg-accented">
                 <input type="file" accept="video/*,image/*" class="sr-only" aria-label="Add a recording or screenshot" @change="chooseRecording($event, selectedTask!.id)">
-                <UIcon name="i-ph-record" class="size-4" />Add recording
+                <UIcon name="i-ph-record" class="size-3.5" />Add recording
               </label>
+              <UButton v-if="taskRecording && !taskRecording.marks && can(Permission.writeTasks, selectedTask.projectId)" size="xs" icon="i-ph-selection" label="Mark recording" :to="`/projects/mark/${selectedTask.id}`" />
               <input ref="fileInput" type="file" class="hidden" @change="uploadAttachment">
             </div>
-            <p v-if="!taskFiles.length" class="text-sm text-muted">No files yet.</p>
-            <div v-else class="space-y-3">
-              <div v-for="attachment in taskFiles" :key="attachment.id" class="space-y-1">
+
+            <p v-if="!taskFiles.length" class="text-xs text-muted">No files attached yet.</p>
+            <div v-else class="divide-y divide-default">
+              <div v-for="attachment in taskFiles" :key="attachment.id" class="space-y-1.5 py-2.5">
                 <div class="flex items-center gap-2 text-sm">
                   <UIcon :name="attachment.role === 'recording' ? 'i-ph-film-strip' : 'i-ph-paperclip'" class="size-4 shrink-0 text-muted" />
-                  <ULink :to="attachment.url" target="_blank" class="truncate">{{ attachment.filename }}</ULink>
-                  <UButton v-if="attachment.contentType.startsWith('image/') && selectedTask.coverAttachmentId !== attachment.id" class="ml-auto" color="neutral" variant="ghost" size="xs" label="Use as cover" @click="setCover(attachment.id)" />
-                  <UButton v-if="attachment.role === 'recording' && !attachment.marks" color="primary" variant="soft" size="xs" label="Mark" :to="`/projects/mark/${selectedTask.id}`" />
-                  <UButton :class="attachment.contentType.startsWith('image/') && selectedTask.coverAttachmentId !== attachment.id ? '' : 'ml-auto'" color="neutral" variant="ghost" size="xs" icon="i-ph-trash" :aria-label="attachment.role === 'recording' ? 'Delete the recording and its frames' : 'Delete file'" @click="deleteAttachment(attachment.id)" />
+                  <ULink :to="attachment.url" target="_blank" class="min-w-0 flex-1 truncate">{{ attachment.filename }}</ULink>
+                  <UButton v-if="attachment.contentType.startsWith('image/') && selectedTask.coverAttachmentId !== attachment.id && can(Permission.writeTasks, selectedTask.projectId)" color="neutral" variant="ghost" size="xs" label="Set cover" @click="setCover(attachment.id)" />
+                  <UButton v-if="attachment.role === 'recording' && !attachment.marks && can(Permission.writeTasks, selectedTask.projectId)" color="primary" variant="soft" size="xs" label="Mark" :to="`/projects/mark/${selectedTask.id}`" />
+                  <UButton v-if="can(Permission.writeTasks, selectedTask.projectId)" color="neutral" variant="ghost" size="xs" icon="i-ph-trash" :aria-label="attachment.role === 'recording' ? 'Delete the recording and its frames' : 'Delete file'" @click="deleteAttachment(attachment.id)" />
                 </div>
                 <video v-if="attachment.role === 'recording' && attachment.contentType.startsWith('video/')" :src="serverUrl(attachment.url)" controls playsinline preload="metadata" class="max-h-72 w-full rounded border border-default" />
                 <ol v-if="recordingClips(attachment).length" class="space-y-1 text-sm">
                   <li v-for="(clip, index) in recordingClips(attachment)" :key="index" class="flex gap-2"><span class="font-mono text-primary">{{ index + 1 }}</span><span class="min-w-0 break-words">{{ clip.comment || 'No comment' }}</span></li>
                 </ol>
               </div>
-              <ul v-if="taskFrames.length" class="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              <ul v-if="taskFrames.length" class="grid grid-cols-2 gap-2 pt-3 sm:grid-cols-3">
                 <li v-for="frame in taskFrames" :key="frame.id" class="relative">
                   <a :href="serverUrl(frame.url)" target="_blank" rel="noopener noreferrer"><img :src="serverUrl(frame.url)" :alt="`Frame ${frame.filename}`" loading="lazy" class="w-full rounded border border-default" :class="selectedTask.coverAttachmentId === frame.id ? 'ring-2 ring-primary' : ''"></a>
-                  <UButton v-if="selectedTask.coverAttachmentId !== frame.id" size="xs" color="neutral" variant="solid" label="Cover" class="absolute bottom-1 right-1" @click="setCover(frame.id)" />
+                  <UButton v-if="selectedTask.coverAttachmentId !== frame.id && can(Permission.writeTasks, selectedTask.projectId)" size="xs" color="neutral" variant="solid" label="Cover" class="absolute bottom-1 right-1" @click="setCover(frame.id)" />
                 </li>
               </ul>
-              <UButton v-if="selectedTask.coverAttachmentId" size="xs" color="neutral" variant="ghost" label="Remove cover" @click="setCover(null)" />
+              <UButton v-if="selectedTask.coverAttachmentId && can(Permission.writeTasks, selectedTask.projectId)" size="xs" color="neutral" variant="ghost" label="Remove cover" class="mt-2" @click="setCover(null)" />
             </div>
-          </section>
-
-          <section v-if="selectedTask.factoryState" v-show="onPhoneTab('more')" class="space-y-2">
-            <p class="text-sm">Code: {{ factoryStateLabel(selectedTask.factoryState) }}</p>
-            <AgentsTaskMerge :key="`merge-${selectedTask.id}-${selectedTask.factoryState}`" :task-id="selectedTask.id" />
-          </section>
-          <section v-if="selectedTask.resultSummary || selectedTask.resultDetails" v-show="onPhoneTab('more')">
-            <div class="mb-2 text-sm font-medium">Result</div>
-            <div class="space-y-2 rounded-lg border border-default p-3 text-sm">
-              <ChatMarkdownView v-if="selectedTask.resultSummary && !selectedTask.resultDetails" :content="selectedTask.resultSummary" />
-              <ChatMarkdownView v-if="selectedTask.resultDetails" :content="selectedTask.resultDetails" class="text-xs text-muted" />
-            </div>
-          </section>
-
-
-
-          <div v-if="can(Permission.manageTasks)" v-show="onPhoneTab('more')" class="flex items-center gap-2 border-t border-default pt-4">
-            <UButton color="neutral" variant="ghost" size="sm" :icon="selectedTask.archivedAt ? 'i-ph-arrow-counter-clockwise' : 'i-ph-archive'" :label="selectedTask.archivedAt ? 'Restore task' : 'Archive task'" @click="archiveTask" />
-            <UButton color="error" variant="ghost" size="sm" icon="i-ph-trash" label="Delete task" @click="deleteTask" />
           </div>
 
-          <LayoutSaveBar v-if="can(Permission.writeTasks, selectedTask?.projectId)" :dirty="taskDirty" :saving="saving" :disabled="!editTask.title.trim()" @save="saveTask" @reset="fillEditTask(selectedTask)" />
-        </fieldset>
+          <!-- TAB: AGENT -->
+          <div v-else-if="selectedTask && taskTab === 'agent'" class="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
+            <fieldset :disabled="!can(Permission.writeTasks, selectedTask.projectId)" class="space-y-2">
+              <div v-if="projectOptions.length > 1" class="grid grid-cols-[120px_1fr] items-center gap-2">
+                <span class="text-xs text-muted">Project</span>
+                <USelect v-model="editTask.projectId" :items="projectOptions" variant="ghost" size="sm" class="w-full" :disabled="Boolean(selectedTask.archivedAt)" />
+              </div>
+              <div v-if="can(Permission.useComputer, editTask.projectId)" class="grid grid-cols-[120px_1fr] items-center gap-2">
+                <span class="text-xs text-muted">Repository</span>
+                <USelect v-model="editTask.environmentId" :items="environmentOptions" variant="ghost" size="sm" class="w-full" />
+              </div>
+              <div class="grid grid-cols-[120px_1fr] items-center gap-2">
+                <span class="text-xs text-muted">Report channel</span>
+                <USelect v-model="editTask.channelId" :items="channelOptions" variant="ghost" size="sm" class="w-full" />
+              </div>
+            </fieldset>
 
-        <DataReferences v-if="selectedTask" :id="selectedTask.id" type="task" :writable="can(Permission.writeTasks, selectedTask.projectId) && !selectedTask.archivedAt" />
+            <section v-if="dependencyChoices.length" class="space-y-2 border-t border-default/60 pt-4">
+              <h3 class="text-xs font-medium text-muted">Depends on</h3>
+              <div class="max-h-40 space-y-1.5 overflow-y-auto">
+                <UCheckbox
+                  v-for="task in dependencyChoices"
+                  :key="task.id"
+                  size="sm"
+                  :disabled="!can(Permission.writeTasks, selectedTask.projectId)"
+                  :model-value="editTask.dependencyIds.includes(task.id)"
+                  :label="taskLabel(task)"
+                  @update:model-value="value => toggleId(editTask.dependencyIds, task.id, Boolean(value))"
+                />
+              </div>
+            </section>
 
-        <TasksDiscussion
-          v-if="selectedTask"
-          v-show="onPhoneTab('discussion')"
-            :can-create="can(Permission.writeTasks, selectedTask.projectId)"
-            :task-id="selectedTask.id"
-            :channel-id="selectedTask.discussionChannelId"
-            :server-id="serverId"
-            :members="members"
-          />
+            <section v-if="selectedTask.factoryState" class="space-y-2 border-t border-default/60 pt-4">
+              <p class="text-xs font-medium text-muted">Code: {{ factoryStateLabel(selectedTask.factoryState) }}</p>
+              <AgentsTaskMerge :key="`merge-${selectedTask.id}-${selectedTask.factoryState}`" :task-id="selectedTask.id" />
+            </section>
 
+            <section v-if="selectedTask.resultSummary || selectedTask.resultDetails" class="space-y-2 border-t border-default/60 pt-4">
+              <h3 class="text-xs font-medium text-muted">Result</h3>
+              <div class="space-y-2 text-sm">
+                <ChatMarkdownView v-if="selectedTask.resultSummary && !selectedTask.resultDetails" :content="selectedTask.resultSummary" />
+                <ChatMarkdownView v-if="selectedTask.resultDetails" :content="selectedTask.resultDetails" class="text-xs text-muted" />
+              </div>
+            </section>
+          </div>
+
+          <!-- TAB: OVERVIEW (Linear-inspired flat layout: Title + Description + clean property rows) -->
+          <div v-else-if="selectedTask" class="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
+            <UAlert v-if="selectedTask.lastError" color="error" title="Task error" :description="selectedTask.lastError" />
+
+            <fieldset :disabled="!can(Permission.writeTasks, selectedTask.projectId)" class="min-w-0 space-y-4">
+              <!-- Title & Description directly on canvas like Linear -->
+              <div class="space-y-1">
+                <UInput
+                  v-model="editTask.title"
+                  variant="none"
+                  size="xl"
+                  placeholder="Task title"
+                  aria-label="Title"
+                  :disabled="Boolean(selectedTask.archivedAt)"
+                  class="w-full"
+                  :ui="{ base: 'px-0 text-xl font-semibold text-highlighted' }"
+                />
+                <UTextarea
+                  v-model="editTask.description"
+                  variant="none"
+                  :rows="3"
+                  autoresize
+                  placeholder="Add description…"
+                  aria-label="Description"
+                  :disabled="Boolean(selectedTask.archivedAt)"
+                  class="w-full"
+                  :ui="{ base: 'px-0 text-sm text-default placeholder:text-dimmed' }"
+                />
+              </div>
+
+              <!-- Flat Linear-style Properties (zero nested box!) -->
+              <dl class="space-y-1 border-t border-default/60 pt-3">
+                <div class="grid grid-cols-[96px_1fr] items-center gap-2">
+                  <dt class="flex items-center gap-1.5 text-xs text-muted"><UIcon name="i-ph-circle-half" class="size-3.5 text-dimmed" />Status</dt>
+                  <dd><USelect v-model="editTask.status" :items="manualStatusOptions" variant="ghost" size="sm" class="w-full" /></dd>
+                </div>
+                <div class="grid grid-cols-[96px_1fr] items-center gap-2">
+                  <dt class="flex items-center gap-1.5 text-xs text-muted"><UIcon name="i-ph-user" class="size-3.5 text-dimmed" />Assignee</dt>
+                  <dd><USelect v-model="editTask.assigneeId" :items="assigneeOptions" variant="ghost" size="sm" class="w-full" /></dd>
+                </div>
+                <div class="grid grid-cols-[96px_1fr] items-center gap-2">
+                  <dt class="flex items-center gap-1.5 text-xs text-muted"><UIcon name="i-ph-flag" class="size-3.5 text-dimmed" />Priority</dt>
+                  <dd><USelect v-model="editTask.priority" :items="priorityOptions" variant="ghost" size="sm" class="w-full" /></dd>
+                </div>
+                <div class="grid grid-cols-[96px_1fr] items-center gap-2">
+                  <dt class="flex items-center gap-1.5 text-xs text-muted"><UIcon name="i-ph-calendar" class="size-3.5 text-dimmed" />Due</dt>
+                  <dd><UInput v-model="editTask.dueAt" type="datetime-local" variant="ghost" size="sm" class="w-full" /></dd>
+                </div>
+                <div class="grid grid-cols-[96px_1fr] items-center gap-2">
+                  <dt class="flex items-center gap-1.5 text-xs text-muted"><UIcon name="i-ph-kanban" class="size-3.5 text-dimmed" />Board</dt>
+                  <dd><USelect :model-value="editTask.boardId" :items="boardOptions" variant="ghost" size="sm" class="w-full" @update:model-value="changeEditBoard" /></dd>
+                </div>
+                <div v-if="allBoards.find(board => board.id === editTask.boardId)?.labels.length" class="grid grid-cols-[96px_1fr] items-start gap-2 pt-1">
+                  <dt class="flex items-center gap-1.5 pt-1 text-xs text-muted"><UIcon name="i-ph-tag" class="size-3.5 text-dimmed" />Labels</dt>
+                  <dd class="flex flex-wrap gap-1.5">
+                    <button
+                      v-for="label in allBoards.find(board => board.id === editTask.boardId)?.labels ?? []"
+                      :key="label.id"
+                      type="button"
+                      class="rounded-md border px-2 py-0.5 text-xs transition-colors"
+                      :class="editTask.labelIds.includes(label.id) ? 'border-primary/40 bg-primary/15 text-highlighted' : 'border-default text-muted hover:bg-elevated'"
+                      @click="toggleId(editTask.labelIds, label.id, !editTask.labelIds.includes(label.id))"
+                    >
+                      {{ label.name }}
+                    </button>
+                  </dd>
+                </div>
+              </dl>
+
+              <!-- Source message -->
+              <section v-if="selectedTask.source" class="border-t border-default/60 pt-3 text-xs text-muted" aria-label="Task source">
+                <template v-if="selectedTask.source.state === 'available'">
+                  <p>From {{ selectedTask.source.authorName || 'a message' }} in <ULink :to="selectedTask.source.path" class="text-primary">{{ selectedTask.source.channelName }}</ULink></p>
+                  <p class="mt-1 line-clamp-2 text-default">{{ selectedTask.source.excerpt }}</p>
+                </template>
+                <p v-else-if="selectedTask.source.state === 'deleted'">From a deleted message in <ULink :to="selectedTask.source.path" class="text-primary">{{ selectedTask.source.channelName }}</ULink>.</p>
+                <p v-else>Created from a private conversation.</p>
+              </section>
+
+              <!-- Checklist -->
+              <section class="space-y-1.5 border-t border-default/60 pt-4">
+                <h3 class="text-xs font-medium text-muted">Checklist</h3>
+                <div class="space-y-1">
+                  <div v-for="item in selectedTask.checklist" :key="item.id" class="flex items-center gap-2 py-0.5">
+                    <UCheckbox :model-value="item.completed" :label="item.title" @update:model-value="value => updateChecklistItem(item.id, Boolean(value))" />
+                    <UButton class="ml-auto" color="neutral" variant="ghost" size="xs" icon="i-ph-x" aria-label="Remove checklist item" @click="deleteChecklistItem(item.id)" />
+                  </div>
+                  <UInput v-model="checklistTitle" variant="none" size="sm" icon="i-ph-plus" placeholder="Add checklist item…" class="w-full" :ui="{ base: 'ps-7 text-sm' }" @keyup.enter="addChecklistItem" />
+                </div>
+              </section>
+            </fieldset>
+
+            <!-- Subtasks -->
+            <div class="border-t border-default/60 pt-4">
+              <TasksHierarchy :key="selectedTask.id" :task="selectedTask" :tasks="allTasks" :dirty="taskDirty" @create="createSubtask" />
+            </div>
+
+            <!-- Links -->
+            <DataReferences :id="selectedTask.id" type="task" :writable="can(Permission.writeTasks, selectedTask.projectId) && !selectedTask.archivedAt" borderless />
+          </div>
+
+          <div v-if="selectedTask && taskDirty && can(Permission.writeTasks, selectedTask.projectId)" class="shrink-0 border-t border-default bg-default px-4 py-2">
+            <LayoutSaveBar :dirty="taskDirty" :saving="saving" :disabled="!editTask.title.trim()" @save="saveTask" @reset="fillEditTask(selectedTask)" />
+          </div>
         </div>
       </template>
     </USlideover>

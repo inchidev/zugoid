@@ -1,6 +1,6 @@
 import { getServerId } from '../../../shared/server-id'
 import { z } from 'zod'
-import { decodeListValue, hasFieldOptions, normalizeDatabaseOptions } from '../../../shared/database'
+import { DatabaseOptionColors, decodeListValue, hasFieldOptions, normalizeDatabaseOptions } from '../../../shared/database'
 import { nowIso } from '../../../shared/ids'
 import { Permission } from '../../../shared/permissions'
 import { cf, fail } from '../../utils/cf'
@@ -12,6 +12,7 @@ import { parseBody } from '../../utils/validate'
 const bodySchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
   options: z.array(z.string().max(80)).max(50).optional(),
+  optionColors: z.record(z.string(), z.enum(DatabaseOptionColors)).optional(),
   position: z.number().int().min(0).optional(),
 }).refine(body => Object.keys(body).length > 0, 'No changes')
 
@@ -45,7 +46,11 @@ export default defineEventHandler(async (event) => {
   const values: Array<string | number> = [nowIso()]
   if (body.name !== undefined) { assignments.push('name = ?'); values.push(body.name) }
   if (body.position !== undefined) { assignments.push('position = ?'); values.push(body.position) }
-  if (body.options !== undefined) { assignments.push('config_json = ?'); values.push(databaseFieldConfig({ ...field, options })) }
+  if (body.options !== undefined || body.optionColors !== undefined) {
+    const nextColors = body.optionColors !== undefined ? body.optionColors : field.optionColors
+    assignments.push('config_json = ?')
+    values.push(databaseFieldConfig({ ...field, options, optionColors: nextColors }))
+  }
   await env.DB.prepare(`UPDATE database_fields SET ${assignments.join(', ')} WHERE id = ?`).bind(...values, id).run()
   await writeAudit(env, { serverId: (await getServerId(cf(event).env.DB)), actorId: actor.user.id, action: 'database_field.update', targetType: 'database_field', targetId: id, meta: { databaseId: field.databaseId, fields: Object.keys(body) } })
   return { field: databaseFieldDto(await requireDatabaseField(env, id)) }

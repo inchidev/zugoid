@@ -49,7 +49,7 @@ const mine = computed(() => {
     >
       <LayoutSkeleton v-if="boardsQ.isPending.value" variant="nav" :rows="3" />
       <LayoutLoadError v-else-if="boardsQ.error.value" inline message="Boards did not load." :retry="boardsQ.refetch" />
-      <p v-else-if="!boards.length" class="px-2 py-3 text-sm text-muted">{{ archived ? 'Nothing archived.' : 'No boards yet.' }}</p>
+      <p v-else-if="!boards.length" class="px-2 py-3 text-sm text-muted">{{ archived ? 'Trash is empty.' : 'No boards yet.' }}</p>
       <ul v-else>
         <li v-for="board in boards" :key="board.id">
           <LayoutNavRow :to="boardPath(board.id, archived)" :title="board.name" :active="onBoard && board.id === activeBoardId">
@@ -63,8 +63,8 @@ const mine = computed(() => {
 
     <div v-if="!boardsQ.isPending.value" class="px-2">
       <LayoutNavRow :to="boardPath(null, !archived)" :active="archived">
-        <template #leading><UIcon name="i-ph-archive" class="size-[18px] shrink-0 text-dimmed" /></template>
-        Archived
+        <template #leading><UIcon name="i-ph-trash" class="size-[18px] shrink-0 text-dimmed" /></template>
+        Trash
       </LayoutNavRow>
     </div>
   </div>

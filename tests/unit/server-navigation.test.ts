@@ -49,17 +49,17 @@ describe('Server rail destinations', () => {
     expect(apiModuleSection('/api/gadgets/app-id')).toBe('apps')
   })
 
-  it('opens Scheduled directly and assigns its page and API to its own module', () => {
+  it('opens Scheduled with a section menu and assigns its page and API to its own module', () => {
     expect(serverNavigationSection('/schedules')).toBe('schedules')
-    expect(hasServerNavigationMenu('/schedules')).toBe(false)
+    expect(hasServerNavigationMenu('/schedules')).toBe(true)
     expect(apiModuleSection('/api/schedules')).toBe('schedules')
     expect(apiModuleSection('/api/schedules/id/occurrences')).toBe('schedules')
     expect(apiModuleSection('/api/agents')).toBe('agents')
   })
 
-  it('opens Saved directly without a section menu', () => {
+  it('opens Saved with its own section menu', () => {
     expect(serverNavigationSection('/saved')).toBe('saved')
-    expect(hasServerNavigationMenu('/saved')).toBe(false)
+    expect(hasServerNavigationMenu('/saved')).toBe(true)
   })
 
   it('opens Browser as a workspace and applies its module switch to bookmarks and sessions', () => {

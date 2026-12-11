@@ -1,25 +1,37 @@
 import { reactive } from 'vue'
 import type { CanvasNodeDTO } from '../../shared/types'
 
-const editableKeys = ['content', 'x', 'y', 'width', 'height', 'color'] as const
+const editableKeys = ['content', 'x', 'y', 'width', 'height', 'color', 'meta'] as const
 export type CanvasNodePatch = Partial<Pick<CanvasNodeDTO, typeof editableKeys[number]>>
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (typeof a === 'object' && typeof b === 'object' && a !== null && b !== null) {
+    return JSON.stringify(a) === JSON.stringify(b)
+  }
+  return false
+}
 
 /** Keep one draft and one serialized writer for each item, even across canvas navigation. */
 export function createCanvasNodeEditor(initial: CanvasNodeDTO, write: (patch: CanvasNodePatch, version: number) => Promise<CanvasNodeDTO>) {
-  const state = reactive({ node: { ...initial }, saving: false, error: '' })
-  let saved = { ...initial }
+  const state = reactive({ node: { ...initial, meta: { ...initial.meta } }, saving: false, error: '' })
+  let saved: CanvasNodeDTO = { ...initial, meta: { ...initial.meta } }
   let pending: Promise<void> | undefined
 
   function changes(): CanvasNodePatch {
-    return Object.fromEntries(editableKeys.filter(key => state.node[key] !== saved[key]).map(key => [key, state.node[key]]))
+    const diff: Record<string, unknown> = {}
+    for (const key of editableKeys) {
+      if (!sameValue(state.node[key], saved[key])) diff[key] = state.node[key]
+    }
+    return diff as CanvasNodePatch
   }
 
   function receive(incoming: CanvasNodeDTO) {
     if (state.saving || incoming.version < saved.version) return
     const dirty = changes()
-    const conflicted = editableKeys.some(key => key in dirty && incoming[key] !== saved[key] && incoming[key] !== state.node[key])
+    const conflicted = editableKeys.some(key => key in dirty && !sameValue(incoming[key], saved[key]) && !sameValue(incoming[key], state.node[key]))
     Object.assign(state.node, incoming, dirty)
-    saved = { ...incoming }
+    saved = { ...incoming, meta: { ...incoming.meta } }
     if (conflicted) state.error = 'This item changed elsewhere. Your edits are kept here.'
   }
 
@@ -31,12 +43,14 @@ export function createCanvasNodeEditor(initial: CanvasNodeDTO, write: (patch: Ca
     pending = (async () => {
       try {
         while (Object.keys(changes()).length) {
-          const sent = { ...state.node }
+          const sent = { ...state.node, meta: { ...state.node.meta } }
           const result = await write(changes(), saved.version)
-          // An older response must never erase typing or movement made while it was pending.
-          const newer = Object.fromEntries(editableKeys.filter(key => state.node[key] !== sent[key]).map(key => [key, state.node[key]]))
+          const newer: Record<string, unknown> = {}
+          for (const key of editableKeys) {
+            if (!sameValue(state.node[key], sent[key])) newer[key] = state.node[key]
+          }
           Object.assign(state.node, result, newer)
-          saved = { ...result }
+          saved = { ...result, meta: { ...result.meta } }
         }
       }
       catch (error) {
@@ -50,8 +64,8 @@ export function createCanvasNodeEditor(initial: CanvasNodeDTO, write: (patch: Ca
   }
 
   function discard(incoming: CanvasNodeDTO) {
-    Object.assign(state.node, incoming)
-    saved = { ...incoming }
+    Object.assign(state.node, incoming, { meta: { ...incoming.meta } })
+    saved = { ...incoming, meta: { ...incoming.meta } }
     state.error = ''
   }
 

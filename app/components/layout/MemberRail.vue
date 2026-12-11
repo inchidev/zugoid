@@ -147,8 +147,7 @@ function roleLabel(name: string) {
       label="Resize right panel"
     />
     <header
-      class="df-top-row flex shrink-0 items-center gap-2 bg-muted shadow-[0_1px_0_var(--ui-border)] dark:bg-black"
-      :class="isOverlay && browser ? 'px-1' : 'px-3'"
+      class="df-top-row flex shrink-0 items-stretch border-b border-default bg-muted dark:bg-black"
     >
       <UButton
         v-if="isOverlay"
@@ -157,22 +156,32 @@ function roleLabel(name: string) {
         variant="ghost"
         size="md"
         square
-        class="size-11 shrink-0"
+        class="h-full w-11 shrink-0 rounded-none border-e border-default"
         aria-label="Back to channel"
         @click="ui.mobilePane = 'chat'"
       />
       <LayoutRightPanelTabs v-model="activeTab" :browser="browser" />
     </header>
-    <div v-if="activeTab === 'members'" class="flex-1 min-h-0 overflow-y-auto">
-      <div class="px-3 pt-3">
-        <LayoutSegmentedTabs v-model="ui.memberTab" :items="memberFilters" label="Member filter" />
+    <div v-if="activeTab === 'members'" class="flex min-h-0 flex-1 flex-col">
+      <div v-if="!isGroupDm" class="shrink-0 px-3 pt-3">
+        <UTabs
+          v-model="ui.memberTab"
+          :items="memberFilters"
+          :content="false"
+          variant="pill"
+          color="neutral"
+          size="xs"
+          aria-label="Member filter"
+          class="w-full"
+        />
       </div>
-      <div v-if="isPending && !channelMembers?.length" class="p-3">
-        <LayoutSkeleton variant="rows" />
-      </div>
-      <LayoutLoadError v-else-if="error && !channelMembers?.length" message="Members did not load." :retry="refetch" />
-      <p v-else-if="!list.length" class="p-3 text-sm text-muted">No members.</p>
-      <div v-else class="px-2 py-4 space-y-4">
+      <div class="min-h-0 flex-1 overflow-y-auto">
+        <div v-if="isPending && !channelMembers?.length" class="p-3">
+          <LayoutSkeleton variant="rows" />
+        </div>
+        <LayoutLoadError v-else-if="error && !channelMembers?.length" message="Members did not load." :retry="refetch" />
+        <p v-else-if="!list.length" class="p-3 text-sm text-muted">No members.</p>
+        <div v-else class="px-2 py-3 space-y-4">
       <p v-if="isGroupDm" class="text-xs font-semibold text-muted px-1">Participants — {{ list.length }}</p>
       <template v-if="!isGroupDm">
         <section v-for="[role, group] in grouped.roles" :key="role">
@@ -232,6 +241,7 @@ function roleLabel(name: string) {
           <span class="truncate text-sm">{{ m.nickname || m.user.displayName }}</span>
         </li>
         </ul>
+        </div>
       </div>
     </div>
     <slot v-else-if="activeTab === 'threads' && $slots.thread" name="thread" />

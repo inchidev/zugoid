@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import type { PresenceStatus, PublicUser } from '../shared/types'
-import type { ServerChatAttentionEvent, ServerChannelAccessChangedEvent, ServerChannelActivityEvent, ServerChannelsChangedEvent, ServerChannelReadEvent, ServerLiveChangedEvent, ServerMailChangedEvent, ServerMembersChangedEvent, ServerTasksChangedEvent } from '../shared/server-realtime'
+import type { ServerChatAttentionEvent, ServerChannelAccessChangedEvent, ServerChannelActivityEvent, ServerChannelsChangedEvent, ServerChannelReadEvent, ServerDataChangedEvent, ServerLiveChangedEvent, ServerMailChangedEvent, ServerMembersChangedEvent, ServerTasksChangedEvent } from '../shared/server-realtime'
 import type { ZugoidEnv } from './env'
 import { sessionFromTicket, socketSessionActive } from './ticket'
 import { sendServerEvent, type ServerSocketAttachment } from './server-events'
@@ -99,6 +99,10 @@ export class ServerDurableObject extends DurableObject<ZugoidEnv> {
   }
 
   async notifyTasksChanged(event: ServerTasksChangedEvent): Promise<void> {
+    await this.broadcastMessage(event)
+  }
+
+  async notifyDataChanged(event: ServerDataChangedEvent): Promise<void> {
     await this.broadcastMessage(event)
   }
 

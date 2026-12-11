@@ -48,8 +48,7 @@ export function serverNavigationSection(path: string): ServerNavigationSection |
 }
 
 export function hasServerNavigationMenu(path: string): boolean {
-  const section = serverNavigationSection(path)
-  return section !== null && section !== 'schedules' && section !== 'saved'
+  return serverNavigationSection(path) !== null
 }
 
 /** The API paths of each section, for the Server's module switches: a section left out answers 404. */

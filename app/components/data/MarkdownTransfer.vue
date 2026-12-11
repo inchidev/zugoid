@@ -5,7 +5,7 @@ import { documentPath } from '~~/shared/paths'
 import { DOCUMENT_CONTENT_MAX } from '~~/shared/documents'
 import { downloadDataFile } from '~/utils/data-download'
 
-const props = defineProps<{ documentId?: string; saveDraft?: () => Promise<boolean>; writable: boolean }>()
+const props = defineProps<{ documentId?: string; saveDraft?: () => Promise<boolean>; writable: boolean; hideTrigger?: boolean }>()
 const { api } = useApi()
 const { serverId } = useServer()
 const qc = useQueryClient()
@@ -39,10 +39,14 @@ async function download() {
   catch (cause) { error.value = errorMessage(cause) }
   finally { busy.value = false }
 }
+defineExpose({
+  openModal: () => { open.value = true },
+  download,
+})
 </script>
 
 <template>
-  <UButton label="Markdown" icon="i-ph-file-md" color="neutral" variant="ghost" @click="open = true" />
+  <UButton v-if="!hideTrigger" label="Markdown" icon="i-ph-file-md" color="neutral" variant="ghost" @click="open = true" />
   <UModal v-model:open="open" title="Markdown files" :dismissible="!busy">
     <template #body>
       <UAlert v-if="error" :description="error" color="error" class="mb-3" />

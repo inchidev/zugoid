@@ -44,6 +44,11 @@ export const TOOL_RULES: Readonly<Record<string, ToolRule>> = {
   list_data: { actions: [A.readDocuments] }, list_items: itemsRead, get_item: itemsRead, list_item_revisions: itemsRead,
   create_item: itemsWrite, update_item: itemsWrite, restore_item_revision: itemsWrite,
   move_item: { actions: [A.manageData] },
+  get_canvas: { actions: [A.readDocuments] },
+  add_canvas_node: { actions: [A.writeDocuments] },
+  update_canvas_node: { actions: [A.writeDocuments] },
+  delete_canvas_node: { actions: [A.writeDocuments] },
+  connect_canvas_nodes: { actions: [A.writeDocuments] },
   search_data: { anyOf: [A.readRecords, A.readDocuments, A.readTasks] },
   list_data_trash: { actions: [A.manageData] }, trash_data: { actions: [A.manageData] }, restore_data: { actions: [A.manageData] },
   // Apps.

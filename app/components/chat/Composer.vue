@@ -14,7 +14,7 @@ import AttachmentDraftPreview from '~/features/attachments/components/Attachment
 import { useAudioRecorder } from '~/features/attachments/composables/useAudioRecorder'
 import { createTypingActivity } from '~/utils/typing-activity'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   channelId: string
   serverId: string
   members: MemberDTO[]
@@ -30,8 +30,10 @@ const props = defineProps<{
   /** False where `@channel` and `@here` would reach nobody, as in a Direct Message. */
   groupMentions?: boolean
   /** In a Customer Conversation: true sends a reply through its Source, false a note for the team. */
-  deliver?: boolean
-}>()
+  deliver?: boolean | null
+}>(), {
+  deliver: null,
+})
 
 const MAX_LENGTH = 2000
 const MAX_FILES = 8
@@ -420,7 +422,7 @@ async function submit() {
     createdAt: nowIso(),
     clientId,
     deliveryState: submission.files.length ? 'uploading' : 'sending',
-    ...props.deliver === undefined ? {} : { customer: props.deliver ? { direction: 'outbound', status: 'pending' } : { direction: null, status: null } },
+    ...props.deliver == null ? {} : { customer: props.deliver ? { direction: 'outbound', status: 'pending' } : { direction: null, status: null } },
   }
   qc.setQueryData<InfiniteData<Page>>(['messages', channelId], (old) => {
     if (!old?.pages?.length) return { pages: [{ messages: [optimistic], nextCursor: null }], pageParams: [undefined] }
@@ -455,7 +457,7 @@ async function submit() {
     clientId,
     attachmentIds: attachmentIds.length ? attachmentIds : undefined,
     agentMode: props.agentId ? 'queue' : (props.agentBusy || toolbarBusy.value) ? agentMode.value : undefined,
-    ...props.deliver === undefined ? {} : { deliver: props.deliver },
+    ...props.deliver == null ? {} : { deliver: props.deliver },
   })
   agentMode.value = 'queue'
 }
@@ -497,7 +499,7 @@ defineExpose({ addFiles, appendQuote, focus })
 </script>
 
 <template>
-  <form class="relative px-2 pb-4 pt-2 sm:px-4 sm:pb-6" :data-update-blocked="recording" @submit.prevent="submit">
+  <form class="relative px-2 pb-4 pt-2 sm:px-4 sm:pb-6 md:pb-[var(--df-desktop-footer-gap)]" :data-update-blocked="recording" @submit.prevent="submit">
     <div
       v-if="suggestions.length"
       class="absolute inset-x-4 bottom-full z-30 mb-1 overflow-hidden rounded-lg bg-default shadow-xl ring ring-default"
@@ -536,7 +538,7 @@ defineExpose({ addFiles, appendQuote, focus })
         <UButton size="xs" color="neutral" variant="ghost" square icon="i-ph-x-circle-fill" aria-label="Cancel reply" @click="cancelReply" />
       </div>
       <AttachmentDraftPreview v-if="files.length" :files="files" @remove="removeFile" />
-      <div class="flex min-h-11 items-end gap-0.5 px-2">
+      <div class="flex min-h-[var(--df-footer-row-height)] items-end gap-0.5 px-2">
         <UTooltip text="Upload a file">
           <UButton
             icon="i-ph-plus"

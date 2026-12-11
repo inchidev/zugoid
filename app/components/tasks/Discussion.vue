@@ -7,13 +7,15 @@ import type { ClientMsg, MemberDTO } from '~~/shared/types'
  * so it reuses the chat message list, composer, reactions, files, and realtime.
  * The channel is created the first time someone opens the task.
  */
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   taskId: string
   channelId: string | null
   serverId: string
   members: MemberDTO[]
   canCreate: boolean
-}>()
+  fullHeight?: boolean
+  hideTitle?: boolean
+}>(), { fullHeight: false, hideTitle: false })
 
 const { api } = useApi()
 const qc = useQueryClient()
@@ -48,11 +50,11 @@ function onReply(id: string) {
 </script>
 
 <template>
-  <section>
-    <div class="mb-2 text-sm font-medium">Discussion</div>
+  <section :class="fullHeight ? 'flex h-full min-h-0 flex-1 flex-col' : ''">
+    <div v-if="!hideTitle && !fullHeight" class="mb-2 text-sm font-medium">Discussion</div>
     <LayoutLoadError v-if="failed" inline message="The discussion did not load." :retry="ensureChannel" />
-    <p v-else-if="!channelId && !canCreate" class="text-sm text-muted">No discussion yet. A task editor can start one.</p>
-    <div v-else class="flex h-[26rem] flex-col overflow-hidden rounded-lg border border-default">
+    <p v-else-if="!channelId && !canCreate" class="text-sm text-muted" :class="fullHeight ? 'p-4' : ''">No discussion yet. A task editor can start one.</p>
+    <div v-else class="flex flex-col overflow-hidden" :class="fullHeight ? 'min-h-0 flex-1' : 'h-[26rem] rounded-lg border border-default'">
       <LayoutSkeleton v-if="!channelId" variant="messages" :rows="3" class="flex-1" />
       <template v-else>
         <ChatMessageList

@@ -28,8 +28,52 @@ import {
   loadLinkedRecords,
 } from './database-data'
 import { documentInputHtml } from './document-content'
+import { visibleDataReference } from './data-references'
+import { listItemAttachments } from './item-attachments'
 import { writeAudit } from './messages'
+import { spaceOfResource } from './space-access'
+import { signalDataChanged } from '../../workers/data-events'
 import { fail } from './cf'
+
+const MENTION_TAG_RE = /<span\b[^>]*\bdata-type="mention"[^>]*>/giu
+const MENTION_ID_RE = /\bdata-id="(item|database|task):([^"]+)"/iu
+
+export function extractMentionTargets(html: string): Array<{ type: 'item' | 'database' | 'task'; id: string }> {
+  const seen = new Set<string>()
+  const targets: Array<{ type: 'item' | 'database' | 'task'; id: string }> = []
+  for (const match of html.matchAll(MENTION_TAG_RE)) {
+    const idMatch = match[0].match(MENTION_ID_RE)
+    if (!idMatch) continue
+    const type = idMatch[1]!.toLowerCase() as 'item' | 'database' | 'task'
+    const id = idMatch[2]!.trim()
+    if (!id) continue
+    const key = `${type}:${id}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    targets.push({ type, id })
+    if (targets.length >= 50) break
+  }
+  return targets
+}
+
+async function syncMentionReferences(env: ZugoidEnv, auth: AuthorizationContext, itemId: string, spaceId: string, html: string) {
+  const targets = extractMentionTargets(html).filter(t => !(t.type === 'item' && t.id === itemId))
+  if (!targets.length) return
+  for (const target of targets) {
+    try {
+      const hit = await visibleDataReference(env, auth, target.type, target.id)
+      if (!hit) continue
+      if (await spaceOfResource(env, target.type, hit.id) !== spaceId) continue
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO data_references(source_type,source_id,target_type,target_id,created_by)
+         SELECT 'item',?,?,?,? WHERE (SELECT COUNT(*) FROM data_references WHERE source_type='item' AND source_id=?)<100`,
+      ).bind(itemId, target.type, hit.id, auth.principal.id, itemId).run()
+    }
+    catch {
+      // Never block item saves on best-effort backlink sync.
+    }
+  }
+}
 
 export async function listItems(env: ZugoidEnv, auth: AuthorizationContext, parentId?: string): Promise<DataItemSummary[]> {
   const rows = (
@@ -39,17 +83,20 @@ export async function listItems(env: ZugoidEnv, auth: AuthorizationContext, pare
       .bind(...(parentId === undefined ? [] : [parentId]))
       .all<DataItemSummary>()
   ).results
-  return rows
+  return rows.map(row => ({ ...row, fullWidth: Boolean(row.fullWidth) }))
 }
 export async function getItem(env: ZugoidEnv, auth: AuthorizationContext, id: string): Promise<DataItemDetail> {
   const item = await requireItem(env, auth, id)
-  const fields = item.databaseId ? await databaseFieldsFor(env, item.databaseId) : []
-  const record = item.databaseId ? await loadDatabaseItem(env, id) : null
-  const children = await listItems(env, auth, id)
+  const [fields, record, children, attachments] = await Promise.all([
+    item.databaseId ? databaseFieldsFor(env, item.databaseId) : Promise.resolve([]),
+    item.databaseId ? loadDatabaseItem(env, id) : Promise.resolve(null),
+    listItems(env, auth, id),
+    listItemAttachments(env, id),
+  ])
   const linked = item.databaseId
     ? await loadLinkedRecords(env, await loadItemLinks(env, [id]), (db) => resourceAllowed(auth, 'databases', db), auth)
     : {}
-  return { ...item, linked, fields: fields.map(databaseFieldDto), values: record?.values ?? {}, children }
+  return { ...item, linked, fields: fields.map(databaseFieldDto), values: record?.values ?? {}, children, attachments }
 }
 async function destination(
   env: ZugoidEnv,
@@ -96,8 +143,8 @@ export async function createItem(
   authorizeItem(auth, { id, kind: body.kind, databaseId })
   const content = documentInputHtml(body.content ?? '', body.format)
   await env.DB.prepare(
-    `INSERT INTO data_items(id,space_id,kind,parent_id,database_id,title,content,icon,position,created_by,created_at,updated_at)
-    VALUES(?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(position),0)+1024 FROM data_items WHERE space_id=?),?,?,?)`,
+    `INSERT INTO data_items(id,space_id,kind,parent_id,database_id,title,content,icon,cover,full_width,position,created_by,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(position),0)+1024 FROM data_items WHERE space_id=?),?,?,?)`,
   )
     .bind(
       id,
@@ -108,12 +155,15 @@ export async function createItem(
       body.title ?? 'Untitled',
       content,
       body.icon ?? null,
+      body.cover ?? null,
+      body.fullWidth ? 1 : 0,
       spaceId,
       auth.principal.id,
       now,
       now,
     )
     .run()
+  await syncMentionReferences(env, auth, id, spaceId, content)
   await writeAudit(env, {
     serverId: auth.serverId,
     actorId: auth.principal.id,
@@ -123,6 +173,7 @@ export async function createItem(
     meta: { kind: body.kind },
     authorization: auth,
   })
+  void signalDataChanged(env, body.kind === 'canvas' ? 'canvas' : 'item', id, databaseId)
   return getItem(env, auth, id)
 }
 export async function updateItem(
@@ -135,10 +186,17 @@ export async function updateItem(
   await requireItem(env, auth, id, true)
   const assignments = ['version=version+1', 'updated_at=?'],
     values: (string | number | null)[] = [nowIso()]
-  for (const key of ['title', 'content', 'icon'] as const)
+  for (const key of ['title', 'content', 'icon', 'cover', 'fullWidth'] as const)
     if (body[key] !== undefined) {
-      assignments.push(`${key}=?`)
-      values.push(key === 'content' ? documentInputHtml(body.content!, body.format) : body[key]!)
+      const column = key === 'fullWidth' ? 'full_width' : key
+      assignments.push(`${column}=?`)
+      values.push(
+        key === 'content'
+          ? documentInputHtml(body.content!, body.format)
+          : key === 'fullWidth'
+            ? (body.fullWidth ? 1 : 0)
+            : (body[key] ?? null),
+      )
     }
   const updated = await env.DB.prepare(
     `UPDATE data_items SET ${assignments.join(',')} WHERE id=? AND version=? AND ${liveItemSql()} RETURNING ${ITEM_COLUMNS}`,
@@ -146,6 +204,7 @@ export async function updateItem(
     .bind(...values, id, body.version)
     .first<DataItem>()
   if (!updated) fail(409, 'stale_item', 'This page changed elsewhere. Reload and try again.')
+  if (body.content !== undefined) await syncMentionReferences(env, auth, id, updated.spaceId, updated.content)
   await writeAudit(env, {
     serverId: auth.serverId,
     actorId: auth.principal.id,
@@ -155,7 +214,8 @@ export async function updateItem(
     meta: { fields: Object.keys(body).filter((key) => key !== 'version') },
     authorization: auth,
   })
-  return updated
+  void signalDataChanged(env, updated.kind === 'canvas' ? 'canvas' : 'item', id, updated.databaseId)
+  return { ...updated, fullWidth: Boolean(updated.fullWidth) }
 }
 export async function moveItem(
   env: ZugoidEnv,
@@ -213,5 +273,6 @@ export async function moveItem(
     meta: { parentId, databaseId },
     authorization: auth,
   })
+  void signalDataChanged(env, item.kind === 'canvas' ? 'canvas' : 'item', id, databaseId ?? item.databaseId)
   return getItem(env, auth, id)
 }

@@ -77,7 +77,7 @@ export function useServerSectionViews(serverId: MaybeRefOrGetter<string>) {
     ...(can(Permission.readData) ? [{ label: SERVER_NAVIGATION_LABELS.data, icon: 'i-ph-stack', to: '/data', path: '/data', count: 0, dot: false }] : []),
     { label: SERVER_NAVIGATION_LABELS.media, icon: 'i-ph-images', to: '/media', path: '/media', count: 0, dot: false },
     { label: SERVER_NAVIGATION_LABELS.browser, icon: 'i-ph-globe', to: '/browser', path: '/browser', count: 0, dot: false },
-    ...(can(Permission.useGadgets) || can(Permission.manageGadgets) ? [{ label: SERVER_NAVIGATION_LABELS.apps, icon: 'i-ph-squares-four', to: '/apps', path: '/apps', count: 0, dot: false }] : []),
+    ...(can(Permission.useGadgets) || can(Permission.manageGadgets) ? [{ label: SERVER_NAVIGATION_LABELS.apps, icon: 'i-ph-puzzle-piece', to: '/apps', path: '/apps', count: 0, dot: false }] : []),
   ].filter((view) => {
     const section = serverNavigationSection(view.path)!
     return !pausedSections.has(section) && !hiddenSections.value.has(section)

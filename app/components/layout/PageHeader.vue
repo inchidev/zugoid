@@ -37,7 +37,7 @@ function togglePanel() {
 </script>
 
 <template>
-  <header class="df-top-row z-10 flex shrink-0 items-center gap-2 bg-default px-3 shadow-[0_1px_0_var(--ui-border)] md:px-4">
+  <header class="df-top-row z-10 flex shrink-0 items-center gap-2 border-b border-default bg-default px-3 md:px-4">
     <LayoutMobileMenuButton />
     <slot name="leading">
       <UIcon v-if="icon" :name="icon" class="size-5 shrink-0 text-muted" :class="{ 'hidden md:block': crumbs }" />

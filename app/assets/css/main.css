@@ -9,6 +9,8 @@
   --df-safe-area-top: env(safe-area-inset-top, 0px);
   --df-safe-area-bottom: env(safe-area-inset-bottom, 0px);
   --df-server-rail-width: 4rem;
+  --df-footer-row-height: 2.75rem;
+  --df-desktop-footer-gap: max(1.5rem, var(--df-safe-area-bottom));
 }
 
 /* A column's top row: every column runs to the top of the screen, and each keeps its own row clear of the system bar. */
@@ -109,4 +111,195 @@ html, body {
   padding: 8px;
   overflow: auto;
   margin: 6px 0;
+}
+
+/* Notion-style Data page editor blocks */
+.notion-page-editor .tiptap,
+.notion-page-editor .ProseMirror {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.notion-page-editor .tiptap:focus,
+.notion-page-editor .ProseMirror:focus,
+.notion-page-editor .tiptap:focus-visible,
+.notion-page-editor .ProseMirror:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.notion-page-editor .tiptap img:not([data-notion-image]) {
+  display: block;
+  max-width: 100%;
+  max-height: 70vh;
+  margin: 1rem auto;
+  border-radius: 0.5rem;
+  border: 1px solid var(--ui-border);
+  cursor: zoom-in;
+  object-fit: contain;
+}
+
+.notion-page-editor .tiptap img.ProseMirror-selectednode {
+  outline: 2px solid var(--ui-primary);
+  outline-offset: 2px;
+}
+
+.notion-page-editor .tiptap ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0;
+  margin: 0.5rem 0;
+}
+
+.notion-page-editor .tiptap ul[data-type="taskList"] > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin: 0.3rem 0;
+}
+
+.notion-page-editor .tiptap ul[data-type="taskList"] > li > label {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-top: 0.2rem;
+  user-select: none;
+}
+
+.notion-page-editor .tiptap ul[data-type="taskList"] > li > label input[type="checkbox"] {
+  accent-color: var(--ui-primary);
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  cursor: pointer;
+}
+
+.notion-page-editor .tiptap ul[data-type="taskList"] > li > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.notion-page-editor .tiptap ul[data-type="taskList"] > li > div > p {
+  margin: 0;
+}
+
+.notion-page-editor .tiptap ul[data-type="taskList"] > li[data-checked="true"] > div {
+  text-decoration: line-through;
+  color: var(--ui-text-muted);
+}
+
+.notion-page-editor .tiptap div[data-callout] {
+  margin: 0.75rem 0;
+  padding: 0.875rem 1rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--ui-border);
+  border-left: 3px solid var(--ui-primary);
+  background: color-mix(in oklab, var(--ui-bg-elevated) 85%, var(--ui-primary) 6%);
+}
+
+.notion-page-editor .tiptap details[data-toggle] {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--ui-border);
+  background: color-mix(in oklab, var(--ui-bg-muted) 40%, transparent);
+}
+
+.notion-page-editor .tiptap details[data-toggle] > summary {
+  cursor: pointer;
+  font-weight: 500;
+  color: var(--ui-text-highlighted);
+}
+
+.notion-page-editor .tiptap details[data-toggle] > div[data-toggle-body] {
+  margin-top: 0.5rem;
+  padding-left: 1rem;
+}
+
+.notion-page-editor .tiptap table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1rem 0;
+  font-size: 0.875rem;
+}
+
+.notion-page-editor .tiptap th,
+.notion-page-editor .tiptap td {
+  border: 1px solid var(--ui-border);
+  padding: 0.45rem 0.65rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.notion-page-editor .tiptap th {
+  background: var(--ui-bg-elevated);
+  font-weight: 600;
+}
+
+.notion-page-editor .tiptap mark {
+  background: color-mix(in oklab, var(--ui-warning) 35%, transparent);
+  color: inherit;
+  border-radius: 0.2rem;
+  padding: 0 0.15rem;
+}
+
+.notion-page-editor .tiptap span[data-type="mention"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.05rem 0.4rem;
+  border-radius: 0.35rem;
+  background: color-mix(in oklab, var(--ui-primary) 14%, transparent);
+  color: var(--ui-primary);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.notion-page-editor .tiptap span[data-type="mention"]:hover {
+  background: color-mix(in oklab, var(--ui-primary) 24%, transparent);
+}
+
+/* Theme-aware Vue Flow Controls & MiniMap (overrides library hardcoded white styling) */
+.vue-flow__controls {
+  border-radius: 0.625rem;
+  overflow: hidden;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-bg);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.16);
+}
+
+.vue-flow__controls-button {
+  background: var(--ui-bg) !important;
+  color: var(--ui-text-muted) !important;
+  border-bottom: 1px solid var(--ui-border) !important;
+  fill: currentColor !important;
+}
+
+.vue-flow__controls-button:last-child {
+  border-bottom: none !important;
+}
+
+.vue-flow__controls-button:hover {
+  background: var(--ui-bg-elevated) !important;
+  color: var(--ui-text-highlighted) !important;
+}
+
+.vue-flow__controls-button svg {
+  fill: currentColor !important;
+}
+
+.vue-flow__minimap {
+  border-radius: 0.75rem;
+  overflow: hidden;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-bg-elevated) !important;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.2);
+}
+
+.vue-flow__minimap-mask {
+  fill: color-mix(in oklab, var(--ui-bg) 72%, transparent) !important;
+}
+
+.vue-flow__minimap-node {
+  fill: color-mix(in oklab, var(--ui-text-muted) 35%, var(--ui-bg-accented)) !important;
+  stroke: var(--ui-border-accented) !important;
 }

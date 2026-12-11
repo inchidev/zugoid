@@ -14,10 +14,11 @@ const tabs = computed<Array<{ value: RightPanelTab; label: string }>>(() => [
 </script>
 
 <template>
-  <LayoutSegmentedTabs
+  <LayoutEdgeTabs
     v-model="model"
     :items="tabs"
     label="Right panel views"
+    class="h-full min-w-0 flex-1"
     :class="{ '[&_[role=tab]]:px-1 md:[&_[role=tab]]:px-1.5': browser }"
   />
 </template>

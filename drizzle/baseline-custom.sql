@@ -95,6 +95,8 @@ CREATE TRIGGER data_references_task_delete AFTER DELETE ON tasks BEGIN DELETE FR
 --> statement-breakpoint
 CREATE TRIGGER database_view_bookmarks_after_delete AFTER DELETE ON database_views BEGIN DELETE FROM data_bookmarks WHERE target_type='database_view' AND target_id=OLD.id; END;
 --> statement-breakpoint
+CREATE TRIGGER item_attachments_cleanup_after_delete AFTER DELETE ON item_attachments BEGIN INSERT OR IGNORE INTO file_deletions(key, scope_id, created_at) VALUES (OLD.r2_key, OLD.space_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')); INSERT OR IGNORE INTO file_deletions(key, scope_id, created_at) SELECT OLD.thumb_r2_key, OLD.space_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE OLD.thumb_r2_key IS NOT NULL; END;
+--> statement-breakpoint
 INSERT INTO `server_schema` (`id`, `version`) VALUES (1, 'server-v2');
 --> statement-breakpoint
 INSERT INTO `spaces` (`id`, `name`, `description`, `is_default`, `storage_limit_bytes`, `member_limit`, `agent_limit`, `monthly_run_limit`, `monthly_email_limit`, `action_limits_json`, `created_by`, `created_at`, `updated_at`, `monthly_voice_limit`, `suspended_at`) VALUES ('00000000-0000-4000-8000-00000000000d', 'General', '', 1, NULL, NULL, NULL, NULL, NULL, '{}', NULL, '2026-11-17T12:41:58.490Z', '2026-11-17T12:41:58.490Z', NULL, NULL);
