@@ -36,10 +36,21 @@ async function render() {
   view = mount(Tasks, { global: { mocks: { useSessionStore: () => ({ health: { bindings: {} } }) }, plugins: [[VueQueryPlugin, { queryClient: client }]], stubs: { UButton: Button, UModal: Modal, USlideover: Slideover, UFormField: { props: ['label'], template: '<label>{{ label }}<slot /></label>' }, USelect: Select, UInput: Input, UTextarea: true, UCheckbox: true, UBadge: true, UserAvatar: true, UIcon: true, UDropdownMenu: { template: '<div><slot /></div>' }, TasksDiscussion: true, TasksHierarchy: { emits: ['create'], template: '<button aria-label="Create fixture subtask" @click="$emit(\'create\')">Create subtask</button>' }, LayoutSaveBar: true, LayoutSkeleton: true, LayoutLoadError: true, LayoutPageHeader: { template: '<header><slot name="actions" /></header>' }, LayoutEmptyState: true, UAlert: true, ULink: true } } })
   await flushPromises(); await flushPromises()
 }
-it('explains that agent assignment waits for an explicit start rather than looking queued', async () => {
+async function selectTaskTab(label: string) {
+  const tabs = view.get('[aria-label="Task sections"]')
+  await tabs.findAll('button').find(button => button.text() === label)!.trigger('click')
+}
+it('shows explicit agent execution only on the Agent tab', async () => {
   await render()
+  const execution = '[aria-label="Agent task execution"]'
+  expect(view.find(execution).exists()).toBe(false)
+  for (const tab of ['Discussion', 'Files']) {
+    await selectTaskTab(tab)
+    expect(view.find(execution).exists()).toBe(false)
+  }
+  await selectTaskTab('Agent')
   expect(view.text()).toContain('Assignment does not start a run')
-  expect(view.findAll('button').some(b => b.text() === 'Run assigned agent')).toBe(true)
+  expect(view.get(execution).get('button').text()).toBe('Run assigned agent')
 })
 
 it('offers In progress between Ready and Review and moves tasks there from the board', async () => {
@@ -74,6 +85,7 @@ it('creates and starts an assigned task only through the explicit Create and run
 it.each([false, true])('runs without a report channel using the task discussion (already exists: %s)', async exists => {
   task.channelId = null; task.discussionChannelId = exists ? 'existing-discussion' : null
   await render()
+  await selectTaskTab('Agent')
   const button = view.findAll('button').find(item => item.text() === 'Run assigned agent')!
   expect(button.attributes('disabled')).toBeUndefined()
   expect(view.text()).toContain('A separate report channel is optional')
@@ -82,8 +94,9 @@ it.each([false, true])('runs without a report channel using the task discussion 
   expect(api.mock.calls.filter(([url]) => url.endsWith('/discussion'))).toHaveLength(exists ? 0 : 1)
   expect(api.mock.calls.some(([url, options]) => url === '/api/tasks/task' && options?.method === 'PATCH')).toBe(false)
 })
-it('explains a paused agent beside the disabled action at the top of the dialog', async () => {
+it('explains a paused agent beside the disabled action on the Agent tab', async () => {
   agentStatus = 'paused'; await render()
+  await selectTaskTab('Agent')
   const section = view.get('[aria-label="Agent task execution"]')
   expect(section.text()).toContain('Resume the assigned agent')
   expect(section.get('button').attributes('disabled')).toBeDefined()
@@ -94,7 +107,9 @@ it('does not launch if creating the default discussion fails', async () => {
   task.channelId = null
   const original = api.getMockImplementation()!
   api.mockImplementation(async (url: string) => { if (url.endsWith('/discussion')) throw Error('Discussion denied'); return original(url) })
-  await render(); await view.findAll('button').find(item => item.text() === 'Run assigned agent')!.trigger('click'); await flushPromises()
+  await render()
+  await selectTaskTab('Agent')
+  await view.findAll('button').find(item => item.text() === 'Run assigned agent')!.trigger('click'); await flushPromises()
   expect(api.mock.calls.some(([url]) => url === '/api/agent-runs')).toBe(false)
 })
 it('allows Create and run without selecting a separate report channel', async () => {
@@ -109,6 +124,7 @@ it('allows Create and run without selecting a separate report channel', async ()
 })
 it('requires unsaved task edits to be saved before starting the persisted assignment', async () => {
   await render(); await view.get('fieldset input').setValue('Unsaved title')
+  await selectTaskTab('Agent')
   const section = view.get('[aria-label="Agent task execution"]')
   expect(section.text()).toContain('Save your task changes')
   expect(section.get('button').attributes('disabled')).toBeDefined()
@@ -117,6 +133,7 @@ it('requires unsaved task edits to be saved before starting the persisted assign
 it('explains why an archived task cannot start an agent', async () => {
   task.archivedAt = '2026-10-24'
   await render()
+  await selectTaskTab('Agent')
   const section = view.get('[aria-label="Agent task execution"]')
   expect(section.text()).toContain('Restore this task')
   expect(section.get('button').attributes('disabled')).toBeDefined()
@@ -141,6 +158,7 @@ it('stays on the board when the dialog closes while its run is being started', a
   vi.stubGlobal('useToast', () => ({ add }))
   vi.stubGlobal('navigateTo', vi.fn((to: { query?: Record<string, string | undefined> }) => { if (typeof to === 'object' && to.query) route.query = to.query }))
   await render()
+  await selectTaskTab('Agent')
   await view.findAll('button').find(item => item.text() === 'Run assigned agent')!.trigger('click')
   await flushPromises()
   await view.get('[aria-label="Press Escape"]').trigger('click')
