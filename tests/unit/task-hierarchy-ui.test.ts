@@ -22,14 +22,16 @@ function render(extra: Partial<TaskDetailDTO> = {}, tasks: TaskDTO[] = [], dirty
 }
 it('creates work and links a top-level task using the saved parent ID', async () => {
   render({}, [task('existing')])
-  await view.findAll('button').find(b => b.text() === 'Create subtask')!.trigger('click')
+  await view.findAll('button').find(b => b.text() === 'Add subtask')!.trigger('click')
   expect(view.emitted('create')).toHaveLength(1)
+  await view.get('[aria-label="Link tasks"]').trigger('click')
   await view.findAll('select')[1]!.setValue('existing')
   await view.findAll('button').find(b => b.text() === 'Link subtask')!.trigger('click'); await flushPromises()
   expect(api).toHaveBeenCalledWith('/api/tasks/existing', { method: 'PATCH', body: { parentTaskId: 'parent' } })
 })
-it('excludes descendants from parent choices and ancestors from child choices', () => {
+it('excludes descendants from parent choices and ancestors from child choices', async () => {
   render({ parentTaskId: 'ancestor' }, [task('ancestor'), task('parent', { parentTaskId: 'ancestor' }), task('child', { parentTaskId: 'parent' }), task('grandchild', { parentTaskId: 'child' }), task('peer'), task('other', { projectId: 'other-project' })])
+  await view.get('[aria-label="Link tasks"]').trigger('click')
   const selects = view.findAll('select')
   expect(selects[0]!.findAll('option').map(o => o.attributes('value'))).toEqual(['', 'peer'])
   expect(selects[1]!.findAll('option').map(o => o.attributes('value'))).toEqual(['', 'peer'])

@@ -68,6 +68,9 @@ async function setParent(taskId: string, parentTaskId: string | null) {
             color="neutral"
             variant="ghost"
             size="xs"
+            aria-label="Link tasks"
+            :aria-expanded="showLinkControls"
+            :disabled="disabled"
             @click="showLinkControls = !showLinkControls"
           />
           <UButton v-if="writable" label="Add subtask" icon="i-ph-plus" color="neutral" variant="ghost" size="xs" :disabled="disabled" @click="emit('create')" />
@@ -90,13 +93,13 @@ async function setParent(taskId: string, parentTaskId: string | null) {
           <UFormField :label="task.parent ? 'Change parent' : 'Parent task'" class="min-w-0 flex-1">
             <USelectMenu v-model="parentChoice" aria-label="Choose parent task" :items="parentChoices" value-key="value" placeholder="Choose a task" size="xs" :disabled="disabled" class="w-full" />
           </UFormField>
-          <UButton label="Set" size="xs" color="neutral" variant="outline" :disabled="disabled || !parentChoice" @click="setParent(task.id, parentChoice ?? null)" />
+          <UButton label="Set parent" size="xs" color="neutral" variant="outline" :disabled="disabled || !parentChoice" @click="setParent(task.id, parentChoice ?? null)" />
         </div>
         <div v-if="childChoices.length" class="flex items-end gap-2">
           <UFormField label="Link existing subtask" class="min-w-0 flex-1">
             <USelectMenu v-model="childChoice" aria-label="Choose existing subtask" :items="childChoices" value-key="value" placeholder="Choose a task" size="xs" :disabled="disabled" class="w-full" />
           </UFormField>
-          <UButton label="Link" size="xs" color="neutral" variant="outline" :disabled="disabled || !childChoice" @click="setParent(childChoice!, task.id)" />
+          <UButton label="Link subtask" size="xs" color="neutral" variant="outline" :disabled="disabled || !childChoice" @click="setParent(childChoice!, task.id)" />
         </div>
       </div>
 
