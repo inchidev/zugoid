@@ -1106,31 +1106,6 @@ onBeforeUnmount(() => setPeek(null))
             </button>
           </nav>
 
-          <section
-            v-if="selectedTask && (taskTab === 'overview' || taskTab === 'agent') && can(Permission.executeTasks, selectedTask.projectId) && can(Permission.useAgents, selectedTask.projectId)"
-            class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-default px-4 py-2"
-            aria-label="Agent task execution"
-          >
-            <UButton
-              label="Run assigned agent"
-              icon="i-ph-play"
-              size="xs"
-              color="primary"
-              variant="soft"
-              :loading="startingRun"
-              :disabled="Boolean(taskRunProblem)"
-              :aria-describedby="taskRunProblem ? 'task-run-problem' : undefined"
-              @click="runSelectedTask"
-            />
-            <p v-if="taskRunProblem" id="task-run-problem" class="text-xs text-muted" role="status">{{ taskRunProblem }}</p>
-            <p v-else class="text-xs text-muted">Assignment does not start a run.</p>
-            <div v-if="taskRunFix" class="flex flex-wrap gap-2">
-              <UButton v-if="taskRunFix.grant" label="Give Developer access here" size="xs" :loading="granting" @click="grantProjectWork(taskRunFix.grant)" />
-              <UButton :to="taskRunFix.to" :label="taskRunFix.label" color="neutral" variant="outline" size="xs" />
-            </div>
-            <p v-if="!selectedTask.channelId" class="basis-full text-xs text-muted">The agent posts its report in the task’s discussion. A separate report channel is optional.</p>
-          </section>
-
           <div v-if="taskQ.isPending.value" class="p-4"><LayoutSkeleton variant="form" /></div>
           <div v-else-if="taskQ.error.value" class="p-4"><LayoutLoadError message="This task did not load." :retry="taskQ.refetch" /></div>
 
@@ -1190,6 +1165,31 @@ onBeforeUnmount(() => setPeek(null))
 
           <!-- TAB: AGENT -->
           <div v-else-if="selectedTask && taskTab === 'agent'" class="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
+            <section
+              v-if="can(Permission.executeTasks, selectedTask.projectId) && can(Permission.useAgents, selectedTask.projectId)"
+              class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-default/60 pb-4"
+              aria-label="Agent task execution"
+            >
+              <UButton
+                label="Run assigned agent"
+                icon="i-ph-play"
+                size="xs"
+                color="primary"
+                variant="soft"
+                :loading="startingRun"
+                :disabled="Boolean(taskRunProblem)"
+                :aria-describedby="taskRunProblem ? 'task-run-problem' : undefined"
+                @click="runSelectedTask"
+              />
+              <p v-if="taskRunProblem" id="task-run-problem" class="text-xs text-muted" role="status">{{ taskRunProblem }}</p>
+              <p v-else class="text-xs text-muted">Assignment does not start a run.</p>
+              <div v-if="taskRunFix" class="flex flex-wrap gap-2">
+                <UButton v-if="taskRunFix.grant" label="Give Developer access here" size="xs" :loading="granting" @click="grantProjectWork(taskRunFix.grant)" />
+                <UButton :to="taskRunFix.to" :label="taskRunFix.label" color="neutral" variant="outline" size="xs" />
+              </div>
+              <p v-if="!selectedTask.channelId" class="basis-full text-xs text-muted">The agent posts its report in the task’s discussion. A separate report channel is optional.</p>
+            </section>
+
             <fieldset :disabled="!can(Permission.writeTasks, selectedTask.projectId)" class="space-y-2">
               <div v-if="projectOptions.length > 1" class="grid grid-cols-[120px_1fr] items-center gap-2">
                 <span class="text-xs text-muted">Project</span>
