@@ -754,18 +754,38 @@ async function goToResult(hit: MessageSearchHitDTO) {
 const linkedTarget = computed(() => String(route.value.params.threadId || route.value.params.channel || route.value.params.channelId || ''))
 watch(() => [route.value.query.message, q.isSuccess.value] as const, async ([messageId, ready]) => {
   if (typeof messageId !== 'string' || !ready || linkedTarget.value !== props.channelId) return
+  const target = route.value
   // Let the loaded page render first, so a message already in it needs no extra fetch.
   await nextTick()
   await focusMessage(messageId)
-  const { message: _message, ...query } = route.value.query
-  void navigateTo({ path: route.value.path, query }, { replace: true })
+  if (route.value.fullPath !== target.fullPath) return
+  const { message: _message, ...query } = target.query
+  void navigateTo({ path: target.path, query }, { replace: true })
 }, { immediate: true })
 
 watch(() => ui.searchOpen, (open) => {
   if (!open) ui.searchQuery = ''
 })
 
-defineExpose({ focusMessage })
+function rememberScroll() {
+  const element = scroller.value
+  if (!element) return
+  const scrollTop = element.scrollTop
+  const viewportTop = element.getBoundingClientRect().top
+  const row = [...element.querySelectorAll<HTMLElement>('[data-message-id]')].find(row => row.getBoundingClientRect().bottom > viewportTop)
+  const anchor = row?.dataset.messageId
+  const offset = row ? row.getBoundingClientRect().top - viewportTop : 0
+  return () => {
+    if (scroller.value !== element) return
+    element.scrollTop = scrollTop
+    if (!anchor) return
+    requestAnimationFrame(() => {
+      const current = element.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(anchor)}"]`)
+      if (current) element.scrollTop += current.getBoundingClientRect().top - element.getBoundingClientRect().top - offset
+    })
+  }
+}
+defineExpose({ focusMessage, rememberScroll })
 </script>
 
 <template>

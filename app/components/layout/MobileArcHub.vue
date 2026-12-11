@@ -15,6 +15,7 @@ const props = defineProps<{
   canOpenServerSettings: boolean
   open: boolean
   activeSection: ServerNavigationSection | null
+  compactMenu?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -31,6 +32,9 @@ const showZugoid = useShowZugoid()
 const hasNativeSwitcher = import.meta.client ? Boolean(window.__ZUGOID_NATIVE_SHOW_SERVERS__) : false
 
 const { views, can, showsTasks, showsFactory } = props.navigation
+const visibleMenus = computed(() => props.compactMenu
+  ? views.value.filter(item => serverNavigationSection(item.path) === props.activeSection)
+  : views.value)
 const deckEl = ref<HTMLElement | null>(null)
 const activeIndex = ref(0)
 let scrollFrame = 0
@@ -113,7 +117,7 @@ function scrollToSlide(index: number, behavior: ScrollBehavior = 'smooth') {
 }
 
 function onDeckScroll() {
-  if (scrollFrame) return
+  if (props.compactMenu || scrollFrame) return
   scrollFrame = requestAnimationFrame(() => {
     scrollFrame = 0
     const deck = deckEl.value
@@ -168,13 +172,14 @@ function openServerSettings() {
   void nextTick(() => nav.openServerSettings())
 }
 
-watch(() => props.open, async (isOpen) => {
+watch([() => props.open, () => props.compactMenu], async ([isOpen, compactMenu]) => {
   if (!isOpen) {
     clearProgrammaticTarget()
     dismissTouch = null
     dismissOffsetY.value = 0
     return
   }
+  if (compactMenu) return
   const targetIndex = indexForSection(props.activeSection)
   activeIndex.value = targetIndex
   await nextTick()
@@ -182,7 +187,7 @@ watch(() => props.open, async (isOpen) => {
 }, { immediate: true })
 
 watch(() => props.activeSection, (nextSection) => {
-  if (!props.open || !nextSection) return
+  if (!props.open || props.compactMenu || !nextSection) return
   const targetIndex = indexForSection(nextSection)
   if (targetIndex !== activeIndex.value) {
     scrollToSlide(targetIndex, 'smooth')
@@ -212,6 +217,15 @@ onBeforeUnmount(() => {
       @touchend.passive="onDismissTouchEnd"
       @touchcancel.passive="onDismissTouchEnd"
     >
+      <UButton
+        v-if="compactMenu"
+        icon="i-ph-x"
+        color="neutral"
+        variant="ghost"
+        class="size-10 shrink-0 justify-center"
+        aria-label="Close navigation"
+        @click="closeHub"
+      />
       <UDropdownMenu :items="serverItems" :ui="{ content: 'w-60' }">
         <button
           type="button"
@@ -254,6 +268,7 @@ onBeforeUnmount(() => {
           <UIcon v-else name="i-ph-user" class="size-5 text-muted" />
         </button>
         <UButton
+          v-if="!compactMenu"
           icon="i-ph-x"
           color="neutral"
           variant="ghost"
@@ -266,26 +281,50 @@ onBeforeUnmount(() => {
 
     <LayoutSpaceSwitcher :server-id="serverId" />
 
+    <nav
+      v-if="compactMenu"
+      aria-label="Sections"
+      tabindex="-1"
+      data-nav-heading
+      class="grid max-h-[40dvh] shrink-0 grid-cols-3 gap-1 overflow-y-auto overscroll-contain border-b border-default p-2 outline-none"
+    >
+      <NuxtLink
+        v-for="item in views"
+        :key="item.path"
+        :to="item.to"
+        :aria-current="sectionOf(item) === activeSection ? 'page' : undefined"
+        class="flex min-h-12 items-center gap-1.5 rounded-lg px-2 text-xs font-medium focus-visible:outline-2 focus-visible:outline-primary"
+        :class="sectionOf(item) === activeSection ? 'bg-accented text-highlighted' : 'text-default hover:bg-elevated'"
+        @click="triggerHaptic('selection'); emit('close')"
+      >
+        <UIcon :name="item.icon" class="size-4 shrink-0" aria-hidden="true" />
+        <span class="min-w-0 flex-1 break-words">{{ item.label }}</span>
+        <span v-if="item.count || item.dot" class="size-1.5 shrink-0 rounded-full bg-error" aria-hidden="true" />
+      </NuxtLink>
+    </nav>
+
     <!-- Horizontal swipeable section menus synced with the single bottom navigation bar -->
     <div
       ref="deckEl"
-      class="flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden [scrollbar-width:none]"
+      class="flex min-h-0 flex-1"
+      :class="compactMenu ? 'overflow-hidden' : 'snap-x snap-mandatory overflow-x-auto overflow-y-hidden [scrollbar-width:none]'"
       aria-label="Section menus"
       @scroll.passive="onDeckScroll"
       @scrollend="clearProgrammaticTarget"
     >
       <section
-        v-for="item in views"
+        v-for="item in visibleMenus"
         :key="item.path"
         class="flex h-full w-full shrink-0 snap-start flex-col overflow-hidden"
         :aria-label="slideTitle(item)"
       >
         <div class="flex shrink-0 items-center gap-2 px-4 pb-2 pt-3">
           <UIcon :name="item.icon" class="size-5 shrink-0 text-muted" aria-hidden="true" />
-          <h2 tabindex="-1" data-nav-heading class="min-w-0 flex-1 truncate text-base font-semibold text-highlighted outline-none">
+          <h2 :tabindex="compactMenu ? undefined : -1" :data-nav-heading="compactMenu ? undefined : ''" class="min-w-0 flex-1 truncate text-base font-semibold text-highlighted outline-none">
             {{ slideTitle(item) }}
           </h2>
           <NuxtLink
+            v-if="!compactMenu"
             :to="item.to"
             class="inline-flex h-8 items-center gap-1 rounded-lg bg-elevated px-2.5 text-xs font-medium text-default hover:bg-accented"
             @click="emit('close')"

@@ -4,6 +4,7 @@ import { ref } from 'vue'
 import type { RightPanelTab } from '~~/shared/types'
 
 type LastChannel = { serverId: string; channelId: string }
+export type MobileNavigationMode = 'bar' | 'floating' | 'header'
 
 /** Marks `threadId` while a new thread is being created and has no id yet. */
 export const PENDING_THREAD_PREFIX = 'pending:'
@@ -63,6 +64,7 @@ export const useUiStore = defineStore('ui', () => {
   const liveSetupOpen = ref(false)
   const threadId = ref<string | null>(null)
   const threadParentId = ref<string | null>(null)
+  const threadReturn = ref<'channel' | 'threads'>('threads')
   const pendingThreadTitle = ref('')
   const dmFrozen = ref(false)
   const searchQuery = ref('')
@@ -73,6 +75,12 @@ export const useUiStore = defineStore('ui', () => {
   const sectionIconsOnly = import.meta.client
     ? useSafeLocalStorage('zugoid:section-icons-only', false)
     : ref(false)
+  const mobileNavigationMode = import.meta.client
+    ? useSafeLocalStorage<MobileNavigationMode>('zugoid:mobile-navigation', 'bar')
+    : ref<MobileNavigationMode>('bar')
+  const floatingNavigationSide = import.meta.client
+    ? useSafeLocalStorage<'left' | 'right'>('zugoid:floating-navigation-side', 'right')
+    : ref<'left' | 'right'>('right')
   const channelPaneWidth = import.meta.client
     ? useSafeLocalStorage('df:channel-pane-width', 240)
     : ref(240)
@@ -179,6 +187,7 @@ export const useUiStore = defineStore('ui', () => {
     liveSetupOpen,
     threadId,
     threadParentId,
+    threadReturn,
     pendingThreadTitle,
     dmFrozen,
     searchQuery,
@@ -186,6 +195,8 @@ export const useUiStore = defineStore('ui', () => {
     searchScope,
     memberTab,
     sectionIconsOnly,
+    mobileNavigationMode,
+    floatingNavigationSide,
     channelPaneWidth,
     rightPanelWidth,
     mailListWidth,

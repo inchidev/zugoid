@@ -245,10 +245,12 @@ function roleLabel(name: string) {
         </div>
       </div>
     </div>
-    <slot v-else-if="activeTab === 'threads' && $slots.thread" name="thread" />
-    <div v-else-if="activeTab === 'threads'" class="flex-1 min-h-0 overflow-y-auto">
-      <ChannelThreadsPanel :channel-id="channelId" />
-    </div>
+    <template v-else-if="activeTab === 'threads'">
+      <slot v-if="$slots.thread" name="thread" />
+      <div v-if="!$slots.thread || ui.threadReturn === 'threads'" v-show="!$slots.thread" class="flex-1 min-h-0 overflow-y-auto">
+        <ChannelThreadsPanel :channel-id="channelId" :overlay="isOverlay" />
+      </div>
+    </template>
     <div v-else-if="activeTab === 'pins'" class="flex-1 min-h-0 overflow-y-auto">
       <ChannelPinsPanel :channel-id="channelId" :can-pin="canPin" />
     </div>

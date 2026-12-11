@@ -7,21 +7,32 @@ import AppShell from '../../app/components/layout/AppShell.vue'
 const viewport = Object.assign(new EventTarget(), { height: 714, scale: 1 })
 const scrollTo = vi.fn(() => vi.stubGlobal('scrollY', 0))
 let shell: VueWrapper | undefined
+const ui = reactive({
+  mobilePane: 'chat',
+  mobileNavigationMode: 'bar',
+  floatingNavigationSide: 'right',
+  last: () => undefined,
+})
 
 beforeEach(() => {
   viewport.height = 714
   viewport.scale = 1
   scrollTo.mockClear()
+  ui.mobilePane = 'chat'
+  ui.mobileNavigationMode = 'bar'
   const autoImports = {
     computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch,
-    useUiStore: () => reactive({ mobilePane: 'chat', last: () => undefined }),
+    useUiStore: () => ui,
     useServer: () => ({ serverId: ref('server') }),
     useIsMobile: () => ref(true),
     useServerSectionViews: () => ({ views: ref([]) }),
     useSessionStore: () => ({ user: null }),
     usePresenceStore: () => ({ setSelf: vi.fn() }),
     useServerSocket: () => ({ connection: ref('connected') }),
-    useRouter: () => ({ currentRoute: ref({ path: '/channels', fullPath: '/channels' }) }),
+    useRouter: () => ({
+      currentRoute: ref({ path: '/channels', fullPath: '/channels', params: {} }),
+      options: { history: { state: {} } },
+    }),
   }
   for (const [key, value] of Object.entries(autoImports)) vi.stubGlobal(key, value)
   vi.stubGlobal('innerWidth', 402)
@@ -36,15 +47,20 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function openKeyboard() {
+function mountShell() {
   shell = mount(AppShell, {
     attachTo: document.body,
     slots: { default: '<textarea aria-label="Message" />' },
-    global: { stubs: { LayoutNavShell: true, LayoutMobileNavigation: true, LayoutResizeHandle: true, LayoutGlobalRightPanel: true } },
+    global: { stubs: { LayoutNavShell: true, LayoutMobileNavigation: true, LayoutFloatingNavigation: true, LayoutResizeHandle: true, LayoutGlobalRightPanel: true } },
   })
+  return shell
+}
+
+async function openKeyboard() {
+  const app = mountShell()
   await nextTick()
-  shell.get('textarea').element.focus()
-  expect(document.activeElement).toBe(shell.get('textarea').element)
+  app.get('textarea').element.focus()
+  expect(document.activeElement).toBe(app.get('textarea').element)
   viewport.height = 377
   vi.stubGlobal('innerHeight', 377)
   expect(window.visualViewport).toBe(viewport)
@@ -52,7 +68,7 @@ async function openKeyboard() {
   viewport.dispatchEvent(new Event('resize'))
   window.dispatchEvent(new Event('resize'))
   await nextTick()
-  return shell
+  return app
 }
 
 it('restores the page when Safari scrolls to the old input position after the shell shrinks', async () => {
@@ -79,6 +95,27 @@ it('leaves a zoomed viewport alone and brings back navigation when the keyboard 
   viewport.height = 714
   vi.stubGlobal('innerHeight', 714)
   window.dispatchEvent(new Event('resize'))
+  await nextTick()
+  expect(app.find('layout-mobile-navigation-stub').exists()).toBe(true)
+})
+
+it('switches between the bottom bar, floating button and header, and hides the floating button with the keyboard', async () => {
+  ui.mobileNavigationMode = 'floating'
+  const app = await openKeyboard()
+  expect(app.find('layout-floating-navigation-stub').exists()).toBe(false)
+  app.get('textarea').element.blur()
+  viewport.height = 714
+  vi.stubGlobal('innerHeight', 714)
+  viewport.dispatchEvent(new Event('resize'))
+  window.dispatchEvent(new Event('resize'))
+  await nextTick()
+  expect(app.find('layout-floating-navigation-stub').exists()).toBe(true)
+  expect(app.find('layout-mobile-navigation-stub').exists()).toBe(false)
+  ui.mobileNavigationMode = 'header'
+  await nextTick()
+  expect(app.find('layout-floating-navigation-stub').exists()).toBe(false)
+  expect(app.find('layout-mobile-navigation-stub').exists()).toBe(false)
+  ui.mobileNavigationMode = 'bar'
   await nextTick()
   expect(app.find('layout-mobile-navigation-stub').exists()).toBe(true)
 })

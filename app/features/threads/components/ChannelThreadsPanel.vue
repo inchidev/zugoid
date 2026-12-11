@@ -2,11 +2,14 @@
 import { useQuery } from '@tanstack/vue-query'
 import type { ChannelThreadDTO } from '~~/shared/types'
 import { formatMessageTime } from '~~/shared/format'
+import { useThreadNavigation } from '~/composables/useThreadNavigation'
 
 const props = defineProps<{
   channelId: string
+  overlay?: boolean
 }>()
 const ui = useUiStore()
+const { openThread: navigateToThread } = useThreadNavigation()
 const { api } = useApi()
 
 const threadsQ = useQuery({
@@ -16,8 +19,13 @@ const threadsQ = useQuery({
 })
 
 function openThread(thread: ChannelThreadDTO) {
+  if (props.overlay) {
+    void navigateToThread(thread.id, 'threads')
+    return
+  }
   ui.threadId = thread.id
   ui.threadParentId = props.channelId
+  ui.threadReturn = 'threads'
   ui.rightPanelOpen = true
   ui.rightPanelTab = 'threads'
 }

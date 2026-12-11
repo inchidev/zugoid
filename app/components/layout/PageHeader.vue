@@ -58,7 +58,7 @@ function togglePanel() {
           :variant="panelOpen ? 'soft' : 'ghost'"
           size="sm"
           square
-          class="hidden md:inline-flex"
+          :class="ui.mobileNavigationMode === 'bar' ? 'hidden md:inline-flex' : 'inline-flex'"
           :aria-label="panelOpen ? 'Close side panel' : 'Open side panel'"
           :aria-pressed="panelOpen"
           @click="togglePanel"
