@@ -7,6 +7,8 @@ import { keepRecordingKey } from '../../../packages/native-shell/recording-key'
 // Injected by the native shell into each Server's own Client. The Client finds
 // window.__ZUGOID_NATIVE_NOTIFICATIONS__ and uses it instead of Web Push.
 const titlebarSafeArea = '2.25rem'
+// The window controls are centered at 38 points from the leading edge.
+const sectionRailWidth = '76px'
 const notificationsKey = 'df:native-notifications-enabled'
 
 function notificationId(value: string): number {
@@ -26,9 +28,19 @@ async function notificationStatus(): Promise<'prompt' | 'subscribed' | 'blocked'
 }
 
 function addTitlebar() {
+  const root = document.documentElement
+  root.style.setProperty('--df-section-rail-width', sectionRailWidth)
   const titlebar = document.createElement('div')
   titlebar.dataset.tauriDragRegion = ''
-  titlebar.style.cssText = `position:fixed;inset:0 0 auto 0;height:${titlebarSafeArea};z-index:2147483647`
+  titlebar.setAttribute('aria-hidden', 'true')
+  titlebar.style.cssText = `position:fixed;top:0;left:0;width:${sectionRailWidth};height:${titlebarSafeArea};z-index:2147483647`
+  const syncRail = () => {
+    const separateRail = Boolean(window.__ZUGOID_NATIVE_RAIL_SHOWN__)
+    titlebar.hidden = separateRail
+    root.style.setProperty('--df-section-rail-top', separateRail ? '0px' : titlebarSafeArea)
+  }
+  window.addEventListener('zugoid:native-rail', syncRail)
+  syncRail()
   document.body.prepend(titlebar)
 }
 
@@ -72,10 +84,7 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
     },
   }
 
-  document.addEventListener('DOMContentLoaded', () => {
-    document.documentElement.style.setProperty('--df-safe-area-top', titlebarSafeArea)
-    addTitlebar()
-  })
+  document.addEventListener('DOMContentLoaded', addTitlebar, { once: true })
 
   // Desktop shortcuts: Cmd+Shift+K opens Server switcher, Cmd+Alt+S toggles optional left Server rail,
   // Cmd+1..9 jumps directly to the N-th pooled Server.

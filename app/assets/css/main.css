@@ -9,6 +9,8 @@
   --df-safe-area-top: env(safe-area-inset-top, 0px);
   --df-safe-area-bottom: env(safe-area-inset-bottom, 0px);
   --df-server-rail-width: 4rem;
+  --df-section-rail-width: 72px;
+  --df-section-rail-top: var(--df-safe-area-top);
   --df-footer-row-height: 2.75rem;
   --df-desktop-footer-gap: max(1.5rem, var(--df-safe-area-bottom));
 }

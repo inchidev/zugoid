@@ -3,13 +3,15 @@ mod share;
 
 use std::sync::Mutex;
 use tauri::ipc::CapabilityBuilder;
+use tauri::menu::{Menu, MenuItem};
 use tauri::plugin::Builder as PluginBuilder;
 use tauri::webview::{PageLoadEvent, WebviewBuilder};
 use tauri::window::WindowBuilder;
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Runtime, TitleBarStyle, Url, Webview, WebviewUrl, Window, WindowEvent};
 
-/// Wide enough to hold the window's three controls (8 to 70 points) when the optional rail is shown.
-const RAIL_WIDTH: f64 = 68.0;
+/// The window controls are centered at 38 points from the leading edge.
+const RAIL_WIDTH: f64 = 76.0;
+const RELOAD_SERVER_MENU_ID: &str = "reload-server";
 const SWITCHER_WIDTH: f64 = 268.0;
 const SWITCHER_MAX_HEIGHT: f64 = 380.0;
 /// Maximum number of Server WebViews kept alive simultaneously in memory.
@@ -35,6 +37,21 @@ fn server_webview_label(origin: &str) -> String {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     format!("server-{hash:016x}")
+}
+
+fn reload_active_server<R: Runtime>(app: &AppHandle<R>) {
+    let pool = app.state::<ServerPool>();
+    let origin = pool.0.lock().ok().and_then(|state| state.active_origin.clone());
+    let Some(view) = origin.and_then(|origin| app.get_webview(&server_webview_label(&origin))) else {
+        return;
+    };
+    let _ = view.eval(r#"
+        if (window.dispatchEvent(new Event('zugoid:native-reload', { cancelable: true }))) {
+            const update = document.querySelector('[data-client-update-action]');
+            if (update) update.click();
+            else if (!document.querySelector('[data-update-blocked="true"], [data-uploading="true"], [aria-busy="true"]')) location.reload();
+        }
+    "#);
 }
 
 fn normalize_origin(origin: &str) -> Result<(String, Url), String> {
@@ -436,6 +453,24 @@ fn open_window(app: &tauri::App) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .menu(|app| {
+            let menu = Menu::default(app)?;
+            let reload = MenuItem::with_id(app, RELOAD_SERVER_MENU_ID, "Reload Server", true, Some("CmdOrCtrl+R"))?;
+            for item in menu.items()? {
+                if let Some(submenu) = item.as_submenu() {
+                    if submenu.text()? == "View" {
+                        submenu.insert(&reload, 0)?;
+                        break;
+                    }
+                }
+            }
+            Ok(menu)
+        })
+        .on_menu_event(|app, event| {
+            if event.id().as_ref() == RELOAD_SERVER_MENU_ID {
+                reload_active_server(app);
+            }
+        })
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
