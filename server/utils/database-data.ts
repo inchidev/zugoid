@@ -6,6 +6,7 @@ import { spaceResourceDenied } from '../../shared/spaces'
 import type { DatabaseDTO, DatabaseFieldDTO, DatabaseItemDTO, LinkedRecordDTO } from '../../shared/types'
 import type { ZugoidEnv } from '../../workers/env'
 import { fail } from './cf'
+import { hasDocumentContent } from './document-content'
 
 type DefinitionRow = Omit<DatabaseDTO, 'fields' | 'items'>
 export type StoredDatabaseField = DatabaseFieldDTO & { slot: string }
@@ -62,7 +63,7 @@ export function databaseItemDto(row: ItemRow, fields: StoredDatabaseField[], lin
     title: row.title,
     icon: typeof row.icon === 'string' ? row.icon : null,
     cover: typeof row.cover === 'string' ? row.cover : null,
-    hasContent: contentStr.replace(/<[^>]+>/gu, '').trim().length > 0 || contentStr.includes('<img') || contentStr.includes('data-zugoid-embed'),
+    hasContent: hasDocumentContent(contentStr),
     position: row.position,
     version: row.version,
     createdBy: row.createdBy,

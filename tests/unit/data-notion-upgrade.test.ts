@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createError } from 'h3'
 import { INIT_SQL } from '../../server/utils/db'
 import { d1 } from '../helpers/sqlite-d1'
-import { sanitizeDocumentHtml } from '../../server/utils/document-content'
+import { hasDocumentContent, sanitizeDocumentHtml } from '../../server/utils/document-content'
 import { createItem, getItem, updateItem } from '../../server/utils/item-service'
 import { createTable } from '../../server/utils/table-service'
 import { createRecord, updateRecord } from '../../server/utils/record-service'
@@ -107,6 +107,12 @@ describe('Core Notion Data upgrade', () => {
     expect(clean).toContain('data-callout-color="blue"')
     expect(clean).toContain('<details data-toggle open>')
     expect(clean).toContain('<table>')
+  })
+
+  it('distinguishes empty editor markup from text and embedded content', () => {
+    expect(hasDocumentContent('<p>&nbsp;<br></p>')).toBe(false)
+    expect(hasDocumentContent('<p><strong>Page title</strong></p>')).toBe(true)
+    expect(hasDocumentContent('<section data-zugoid-embed="database"></section>')).toBe(true)
   })
 
   it('binds uploaded images to an Item, exposes them in Media From Data, and queues R2 cleanup on delete', async () => {

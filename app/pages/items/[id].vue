@@ -197,22 +197,25 @@ async function removeDocument() {
 }
 
 const isCanvas = computed(() => activeDocument.value?.kind === 'canvas')
+
+function parseDocument(html: string) {
+  return new DOMParser().parseFromString(html, 'text/html').body
+}
+
 const canvasDetailsBadge = computed(() => {
   const doc = activeDocument.value
   if (!doc) return 0
-  return doc.children.length + (doc.content.replace(/<[^>]+>/gu, '').trim() ? 1 : 0)
+  const notes = parseDocument(doc.content)
+  return doc.children.length + (notes.textContent?.trim() || notes.querySelector('img, section[data-zugoid-embed]') ? 1 : 0)
 })
 
 const pageHeadings = computed(() => {
   if (isCanvas.value || !content.value) return []
   const items: Array<{ level: 1 | 2 | 3; text: string; index: number }> = []
-  let idx = 0
-  for (const match of content.value.matchAll(/<h([1-3])\b[^>]*>([\s\S]*?)<\/h\1>/giu)) {
-    const level = Number(match[1]) as 1 | 2 | 3
-    const text = match[2]!.replace(/<[^>]+>/gu, '').replace(/&nbsp;/giu, ' ').replace(/&amp;/giu, '&').replace(/&lt;/giu, '<').replace(/&gt;/giu, '>').trim()
-    if (text) items.push({ level, text, index: idx })
-    idx++
-  }
+  parseDocument(content.value).querySelectorAll('h1, h2, h3').forEach((heading, index) => {
+    const text = heading.textContent?.trim()
+    if (text) items.push({ level: Number(heading.tagName[1]) as 1 | 2 | 3, text, index })
+  })
   return items
 })
 

@@ -1,5 +1,6 @@
 import sanitizeHtml from 'sanitize-html'
 import { marked } from 'marked'
+import { compile } from 'html-to-text'
 import { DOCUMENT_CONTENT_MAX } from '../../shared/documents'
 import { pageEmbed, pageEmbedAttributes } from '../../shared/page-embeds'
 import { fail } from './cf'
@@ -9,6 +10,11 @@ const SAFE_IMAGE_SRC = /^\/api\/(?:item-files|media|files)\/[\w./%-]+$/iu
 const SAFE_IMAGE_WIDTH = /^(?:full|(?:[2-9]\d|100)%)$/u
 const SAFE_IMAGE_ALIGN = new Set(['left', 'center', 'right'])
 const SAFE_CALLOUT_COLORS = new Set(['neutral', 'blue', 'amber', 'green', 'red', 'purple'])
+const documentText = compile({ wordwrap: false })
+
+export function hasDocumentContent(content: string): boolean {
+  return /<(?:img\b|section\b[^>]*\bdata-zugoid-embed\s*=)/iu.test(content) || Boolean(documentText(content).trim())
+}
 
 /** Only formatting understood by the document editor crosses the storage boundary. */
 export function sanitizeDocumentHtml(content: string): string {
