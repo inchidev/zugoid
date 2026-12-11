@@ -86,6 +86,14 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
 
   document.addEventListener('DOMContentLoaded', addTitlebar, { once: true })
 
+  // Let Tauri drag from the page headers themselves. Its deep regions stop at
+  // buttons, links and other controls, so no overlay has to cover the headers.
+  window.addEventListener('mousedown', (event) => {
+    if (event.button !== 0 || !(event.target instanceof Element)) return
+    event.target.closest('header.df-top-row, header.df-top-row-min')
+      ?.setAttribute('data-tauri-drag-region', 'deep')
+  }, { capture: true })
+
   // Desktop shortcuts: Cmd+Shift+K opens Server switcher, Cmd+Alt+S toggles optional left Server rail,
   // Cmd+1..9 jumps directly to the N-th pooled Server.
   window.addEventListener('keydown', (event) => {
