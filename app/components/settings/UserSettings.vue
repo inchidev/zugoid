@@ -147,7 +147,7 @@ const themes = [
 
 const mobileNavigationModes = [
   { label: 'Bottom bar', value: 'bar', description: 'Switch sections from the bottom of the screen.' },
-  { label: 'Floating button', value: 'floating', description: 'Tap for sections. Swipe for back, forward or close.' },
+  { label: 'Floating button', value: 'floating', description: 'Tap for sections. Hold and drag to move. Flick for back, forward or close.' },
   { label: 'Top-left menu', value: 'header', description: 'Open the menu from the header.' },
 ]
 const floatingNavigationSides = [

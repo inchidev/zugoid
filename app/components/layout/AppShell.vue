@@ -293,10 +293,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         :overlay="isMobile"
       />
       <LayoutFloatingNavigation
-        v-if="serverId && isMobile && ui.mobileNavigationMode === 'floating' && !keyboardOpen"
+        v-if="serverId && isMobile && ui.mobileNavigationMode === 'floating'"
+        v-model:side="ui.floatingNavigationSide"
+        v-model:height="ui.floatingNavigationHeight"
         :open="open"
-        :side="ui.floatingNavigationSide"
         :above-composer="hasOwnRightPanel"
+        :keyboard-height="keyboardHeight"
         :can-back="canGoBack"
         :can-forward="canGoForward"
         :can-dismiss="open || mobileRightPanelOpen"
