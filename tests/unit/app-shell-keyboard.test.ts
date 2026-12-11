@@ -6,11 +6,13 @@ import AppShell from '../../app/components/layout/AppShell.vue'
 
 const viewport = Object.assign(new EventTarget(), { height: 714, scale: 1 })
 const scrollTo = vi.fn(() => vi.stubGlobal('scrollY', 0))
+const FloatingNavigationStub = { props: { keyboardHeight: Number }, template: '<div />' }
 let shell: VueWrapper | undefined
 const ui = reactive({
   mobilePane: 'chat',
   mobileNavigationMode: 'bar',
   floatingNavigationSide: 'right',
+  floatingNavigationHeight: -1,
   last: () => undefined,
 })
 
@@ -51,7 +53,7 @@ function mountShell() {
   shell = mount(AppShell, {
     attachTo: document.body,
     slots: { default: '<textarea aria-label="Message" />' },
-    global: { stubs: { LayoutNavShell: true, LayoutMobileNavigation: true, LayoutFloatingNavigation: true, LayoutResizeHandle: true, LayoutGlobalRightPanel: true } },
+    global: { stubs: { LayoutNavShell: true, LayoutMobileNavigation: true, LayoutFloatingNavigation: FloatingNavigationStub, LayoutResizeHandle: true, LayoutGlobalRightPanel: true } },
   })
   return shell
 }
@@ -99,21 +101,21 @@ it('leaves a zoomed viewport alone and brings back navigation when the keyboard 
   expect(app.find('layout-mobile-navigation-stub').exists()).toBe(true)
 })
 
-it('switches between the bottom bar, floating button and header, and hides the floating button with the keyboard', async () => {
+it('switches navigation modes and keeps the floating button above the keyboard', async () => {
   ui.mobileNavigationMode = 'floating'
   const app = await openKeyboard()
-  expect(app.find('layout-floating-navigation-stub').exists()).toBe(false)
+  expect(app.getComponent(FloatingNavigationStub).props('keyboardHeight')).toBe(377)
   app.get('textarea').element.blur()
   viewport.height = 714
   vi.stubGlobal('innerHeight', 714)
   viewport.dispatchEvent(new Event('resize'))
   window.dispatchEvent(new Event('resize'))
   await nextTick()
-  expect(app.find('layout-floating-navigation-stub').exists()).toBe(true)
+  expect(app.getComponent(FloatingNavigationStub).props('keyboardHeight')).toBeNull()
   expect(app.find('layout-mobile-navigation-stub').exists()).toBe(false)
   ui.mobileNavigationMode = 'header'
   await nextTick()
-  expect(app.find('layout-floating-navigation-stub').exists()).toBe(false)
+  expect(app.findComponent(FloatingNavigationStub).exists()).toBe(false)
   expect(app.find('layout-mobile-navigation-stub').exists()).toBe(false)
   ui.mobileNavigationMode = 'bar'
   await nextTick()

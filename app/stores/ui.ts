@@ -81,6 +81,9 @@ export const useUiStore = defineStore('ui', () => {
   const floatingNavigationSide = import.meta.client
     ? useSafeLocalStorage<'left' | 'right'>('zugoid:floating-navigation-side', 'right')
     : ref<'left' | 'right'>('right')
+  const floatingNavigationHeight = import.meta.client
+    ? useSafeLocalStorage('zugoid:floating-navigation-height', -1)
+    : ref(-1)
   const channelPaneWidth = import.meta.client
     ? useSafeLocalStorage('df:channel-pane-width', 240)
     : ref(240)
@@ -197,6 +200,7 @@ export const useUiStore = defineStore('ui', () => {
     sectionIconsOnly,
     mobileNavigationMode,
     floatingNavigationSide,
+    floatingNavigationHeight,
     channelPaneWidth,
     rightPanelWidth,
     mailListWidth,
