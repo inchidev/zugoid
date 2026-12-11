@@ -78,6 +78,11 @@ const showGlobalRightPanel = computed(() => (
 const mobileRightPanelOpen = computed(() => (
   hasOwnRightPanel.value ? ui.mobilePane === 'members' : ui.mobilePane === 'assistant'
 ))
+const mobileThreadOpen = computed(() => (
+  isMobile.value && hasOwnRightPanel.value && ui.mobilePane === 'members'
+  && ui.rightPanelTab === 'threads' && Boolean(ui.threadId)
+  && ui.threadParentId === liveRoute.value.params.channel
+))
 const hubSection = ref<ServerNavigationSection | null>(null)
 function openHub(targetSection?: ServerNavigationSection | null) {
   hubSection.value = targetSection ?? section.value
@@ -251,7 +256,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       />
     </div>
     <LayoutMobileNavigation
-      v-if="serverId && !keyboardOpen"
+      v-if="serverId && !keyboardOpen && !mobileThreadOpen"
       :views="navigation.views.value"
       :section="section"
       :hub-open="open"

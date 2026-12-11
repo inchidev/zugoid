@@ -389,6 +389,7 @@ defineShortcuts({
   <div class="relative flex-1 min-h-0 h-full flex bg-default">
     <div
       class="relative flex-1 min-w-0 flex flex-col min-h-0"
+      :inert="detailsOverlay && ui.mobilePane === 'members'"
       @dragenter="onDragEnter"
       @dragover="onDragOver"
       @dragleave="onDragLeave"
@@ -594,6 +595,7 @@ defineShortcuts({
       >
         <template v-if="ui.threadId && ui.threadParentId === channelId" #thread>
           <ChatThreadPanel
+            :overlay="detailsOverlay"
             :agent-id="directAgentId"
             :server-id="serverId"
             :members="members"

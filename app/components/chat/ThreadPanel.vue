@@ -7,6 +7,7 @@ import { threadTitle as messageThreadTitle } from '~~/shared/threads'
 import { PENDING_THREAD_PREFIX } from '~/stores/ui'
 
 const props = defineProps<{
+  overlay?: boolean
   serverId: string
   members: MemberDTO[]
   canPin?: boolean
@@ -47,13 +48,16 @@ const parentChannel = computed(() => {
   const id = ui.threadParentId || ''
   return liveRoute.value.path.startsWith('/agents/') ? { id, type: 'dm', participants: [{ kind: 'agent' }] } : id
 })
-function close() {
+async function close() {
   const parentId = ui.threadParentId
   const parentPath = channelPath(parentChannel.value)
   ui.threadId = null
   ui.threadParentId = null
-  // A thread opened by URL returns to its channel's URL.
-  if (liveRoute.value.params.threadId && parentId) void navigateTo(parentPath, { replace: true })
+  if (liveRoute.value.params.threadId && parentId) {
+    await navigateTo(parentPath, { replace: true })
+    // AppShell resets the pane on URL changes. Back still leads to the Threads list.
+    if (props.overlay && liveRoute.value.path === parentPath) ui.mobilePane = 'members'
+  }
 }
 
 function onReply(id: string) {
@@ -70,7 +74,10 @@ defineShortcuts({
 
 <template>
   <div v-if="ui.threadId" class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Thread">
-    <header class="flex min-w-0 shrink-0 items-center gap-2 border-b border-default px-2 py-1">
+    <header
+      class="flex min-w-0 shrink-0 items-center gap-2 border-b border-default px-2"
+      :class="overlay ? 'df-top-row' : 'py-1'"
+    >
       <UTooltip text="Back to threads">
         <UButton class="size-10 shrink-0 justify-center md:size-8" size="sm" color="neutral" variant="ghost" icon="i-ph-arrow-left" aria-label="Back to threads" @click="close" />
       </UTooltip>
