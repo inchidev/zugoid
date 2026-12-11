@@ -1,5 +1,5 @@
 import { liveItemSql, readableItemSql, requireItem } from './item-access'
-import { databaseSlotPeers, databaseSlots, decodeListValue, encodeListValue, isDatabaseSlot, normalizeDatabaseOptions, type DatabaseFieldType, type DatabaseValue } from '../../shared/database'
+import { DatabaseOptionColors, databaseSlotPeers, databaseSlots, decodeListValue, encodeListValue, isDatabaseSlot, normalizeDatabaseOptions, type DatabaseFieldType, type DatabaseOptionColor, type DatabaseValue } from '../../shared/database'
 import type { AuthorizationContext } from '../../shared/authorization'
 import { newId } from '../../shared/ids'
 import { spaceResourceDenied } from '../../shared/spaces'
@@ -17,19 +17,29 @@ export type ItemLinks = Map<string, Map<string, string[]>>
 /** D1 binds at most 100 parameters per statement. */
 const BIND_CHUNK = 90
 
+const validOptionColors = new Set<string>(DatabaseOptionColors)
+
 export function parseDatabaseField(row: FieldRow): StoredDatabaseField {
   let options: string[] = []
+  let optionColors: Record<string, DatabaseOptionColor> | undefined
   let relation: StoredDatabaseField['relation'] = null
   try {
-    const config = JSON.parse(row.configJson) as { options?: unknown; relation?: { databaseId?: unknown } }
+    const config = JSON.parse(row.configJson) as { options?: unknown; optionColors?: unknown; relation?: { databaseId?: unknown } }
     if (Array.isArray(config.options)) options = config.options.filter((value): value is string => typeof value === 'string')
+    if (config.optionColors && typeof config.optionColors === 'object') {
+      const cleaned: Record<string, DatabaseOptionColor> = {}
+      for (const [key, val] of Object.entries(config.optionColors as Record<string, unknown>)) {
+        if (typeof val === 'string' && validOptionColors.has(val)) cleaned[key] = val as DatabaseOptionColor
+      }
+      if (Object.keys(cleaned).length) optionColors = cleaned
+    }
     if (row.type === 'relation' && typeof config.relation?.databaseId === 'string') relation = { databaseId: config.relation.databaseId }
   }
   catch {
     options = []
   }
   const { configJson: _configJson, ...field } = row
-  return { ...field, options, relation }
+  return { ...field, options, ...(optionColors ? { optionColors } : {}), relation }
 }
 
 export function databaseFieldDto(field: StoredDatabaseField): DatabaseFieldDTO {
@@ -42,13 +52,17 @@ export function databaseItemDto(row: ItemRow, fields: StoredDatabaseField[], lin
   for (const field of fields) {
     if (field.type === 'relation') { values[field.id] = links?.get(field.id) ?? []; continue }
     const raw = row[field.slot]
-    if (field.type === 'multi_select' || field.type === 'person') values[field.id] = decodeListValue(raw)
+    if (field.type === 'multi_select' || field.type === 'person' || field.type === 'media') values[field.id] = decodeListValue(raw)
     else values[field.id] = field.type === 'boolean' && raw !== null && raw !== undefined ? Boolean(raw) : (raw as DatabaseValue ?? null)
   }
+  const contentStr = typeof row.content === 'string' ? row.content : ''
   return {
     id: row.id,
     databaseId: row.databaseId,
     title: row.title,
+    icon: typeof row.icon === 'string' ? row.icon : null,
+    cover: typeof row.cover === 'string' ? row.cover : null,
+    hasContent: contentStr.replace(/<[^>]+>/gu, '').trim().length > 0 || contentStr.includes('<img') || contentStr.includes('data-zugoid-embed'),
     position: row.position,
     version: row.version,
     createdBy: row.createdBy,
@@ -171,10 +185,15 @@ export async function allocateDatabaseSlot(env: ZugoidEnv, databaseId: string, t
   return slot
 }
 
-/** The stored configuration of a field: its options, and the target database of a relation. */
-export function databaseFieldConfig(field: Pick<DatabaseFieldDTO, 'type' | 'options' | 'relation'>): string {
+/** The stored configuration of a field: its options, colors, and the target database of a relation. */
+export function databaseFieldConfig(field: Pick<DatabaseFieldDTO, 'type' | 'options' | 'optionColors' | 'relation'>): string {
+  const isSelect = field.type === 'select' || field.type === 'multi_select'
+  const optionColors = isSelect && field.optionColors
+    ? Object.fromEntries(Object.entries(field.optionColors).filter(([opt, color]) => field.options.includes(opt) && validOptionColors.has(color)))
+    : undefined
   return JSON.stringify({
-    options: field.type === 'select' || field.type === 'multi_select' ? field.options : [],
+    options: isSelect ? field.options : [],
+    ...(optionColors && Object.keys(optionColors).length ? { optionColors } : {}),
     ...(field.type === 'relation' && field.relation ? { relation: { databaseId: field.relation.databaseId } } : {}),
   })
 }
@@ -233,6 +252,7 @@ export function databaseSqlValue(field: DatabaseFieldDTO, value: unknown): strin
     return encodeListValue(entries)
   }
   if (field.type === 'person') return encodeListValue(listValue(field, value, 50))
+  if (field.type === 'media') return encodeListValue(listValue(field, value, 20))
   if (typeof value !== 'string' || !field.options.includes(value)) fail(400, 'bad_request', `${field.name} has an unsupported option`)
   return value
 }

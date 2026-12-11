@@ -13,6 +13,7 @@ import type { ZugoidEnv } from '../../workers/env'
 import { fail } from './cf'
 import { requireDatabase } from './database-data'
 import { writeAudit } from './messages'
+import { signalDataChanged } from '../../workers/data-events'
 
 const sources = {
   database: { table: 'database_definitions', title: 'name', resource: 'databases', parent: false, version: false },
@@ -91,6 +92,7 @@ export async function changeDataTrash(
         meta: { title: row.title },
         authorization: auth,
       })
+      void signalDataChanged(env, 'database', id, id)
       return { ok: true }
     }
     // Only purge frees a field slot; clear its data before a new field can claim it.
@@ -134,6 +136,7 @@ export async function changeDataTrash(
     meta: { title: row.title, resourceId: row.resourceId },
     authorization: auth,
   })
+  void signalDataChanged(env, 'database', row.resourceId, row.resourceId)
   return { ok: true }
 }
 
@@ -219,5 +222,6 @@ async function changeItemTrash(
     meta: { title: item.title },
     authorization: auth,
   })
+  void signalDataChanged(env, item.kind === 'canvas' ? 'canvas' : 'item', id, item.databaseId)
   return { ok: true }
 }

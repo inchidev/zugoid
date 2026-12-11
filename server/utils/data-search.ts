@@ -14,7 +14,13 @@ export async function searchData(env: ZugoidEnv, auth: AuthorizationContext, que
   const hits: DataSearchHit[] = []
   // The Space comes first, so another Space's matches cannot use up LIMIT.
   const spaces = spaceSql(auth)
-  const rows = (await env.DB.prepare(`SELECT id,title,COALESCE(database_id,id) AS resourceId FROM data_items WHERE ${readableItemSql(auth)} AND (title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\') ORDER BY updated_at DESC LIMIT 20`).bind(pattern,pattern).all<Omit<DataSearchHit,'type'>>()).results
+  const itemTextCols = [
+    'title', 'content',
+    'text_1', 'text_2', 'text_3', 'text_4', 'text_5', 'text_6', 'text_7', 'text_8',
+    'select_1', 'select_2', 'select_3', 'select_4',
+  ]
+  const itemMatchSql = `(${itemTextCols.map(col => `${col} LIKE ? ESCAPE '\\'`).join(' OR ')} OR EXISTS (SELECT 1 FROM canvas_nodes cn WHERE cn.canvas_id = data_items.id AND cn.content LIKE ? ESCAPE '\\'))`
+  const rows = (await env.DB.prepare(`SELECT id,title,COALESCE(database_id,id) AS resourceId FROM data_items WHERE ${readableItemSql(auth)} AND ${itemMatchSql} ORDER BY updated_at DESC LIMIT 20`).bind(...Array(itemTextCols.length + 1).fill(pattern)).all<Omit<DataSearchHit,'type'>>()).results
   hits.push(...rows.map(row=>({...row,type:'item' as const})))
   try {
     authorize(auth, ServerAction.readRecords)

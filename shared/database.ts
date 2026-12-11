@@ -3,9 +3,24 @@
  * in one of five physical column pools of data_items (see DatabaseFieldStorage),
  * except relation, whose values are rows of database_item_links.
  */
-export const DatabaseFieldTypes = ['text', 'number', 'boolean', 'date', 'select', 'multi_select', 'url', 'email', 'phone', 'person', 'relation'] as const
+export const DatabaseFieldTypes = ['text', 'number', 'boolean', 'date', 'select', 'multi_select', 'url', 'email', 'phone', 'person', 'relation', 'media'] as const
 
 export type DatabaseFieldType = (typeof DatabaseFieldTypes)[number]
+
+/** Color tokens available for select and multi-select option pills. */
+export const DatabaseOptionColors = ['neutral', 'red', 'orange', 'amber', 'green', 'teal', 'blue', 'indigo', 'purple', 'pink'] as const
+export type DatabaseOptionColor = (typeof DatabaseOptionColors)[number]
+
+/** Simple column footer summary modes (no formula language). */
+export const DatabaseColumnSummaries = ['none', 'count', 'filled', 'empty', 'sum', 'avg'] as const
+export type DatabaseColumnSummary = (typeof DatabaseColumnSummaries)[number]
+
+/** Built-in item columns usable for sorting in any view. */
+export const DatabaseSystemSortFields = ['title', 'createdAt', 'updatedAt'] as const
+export type DatabaseSystemSortField = (typeof DatabaseSystemSortFields)[number]
+export function isSystemSortField(fieldId: string): fieldId is DatabaseSystemSortField {
+  return (DatabaseSystemSortFields as readonly string[]).includes(fieldId)
+}
 
 /** The physical column pools of data_items. */
 export const DatabaseStorageTypes = ['text', 'number', 'boolean', 'date', 'select'] as const
@@ -18,6 +33,7 @@ export const DatabaseFieldStorage: Record<DatabaseFieldType, DatabaseStorageType
   email: 'text',
   phone: 'text',
   person: 'text',
+  media: 'text',
   number: 'number',
   boolean: 'boolean',
   date: 'date',
@@ -27,7 +43,7 @@ export const DatabaseFieldStorage: Record<DatabaseFieldType, DatabaseStorageType
 }
 
 /** Types whose value is a list of ids or options. */
-export const DatabaseListFieldTypes = ['multi_select', 'person', 'relation'] as const satisfies readonly DatabaseFieldType[]
+export const DatabaseListFieldTypes = ['multi_select', 'person', 'relation', 'media'] as const satisfies readonly DatabaseFieldType[]
 export function isListFieldType(type: DatabaseFieldType): boolean {
   return (DatabaseListFieldTypes as readonly string[]).includes(type)
 }
@@ -71,7 +87,7 @@ export type DatabaseViewFilter = {
 /** Which conditions a field of this type accepts; `title` behaves as text. */
 export function filterOperatorsFor(type: DatabaseFieldType | null): DatabaseViewFilterOperator[] {
   if (!type) return []
-  if (type === 'relation') return ['is_empty', 'is_not_empty']
+  if (type === 'relation' || type === 'media') return ['is_empty', 'is_not_empty']
   if (type === 'multi_select' || type === 'person') return ['contains', 'is_empty', 'is_not_empty']
   const common: DatabaseViewFilterOperator[] = ['equals', 'not_equals', 'is_empty', 'is_not_empty']
   if (isTextLikeFieldType(type) || type === 'select') return [...common, 'contains']
@@ -94,6 +110,10 @@ export type DatabaseViewConfig = {
   dateFieldId: string | null
   /** Table column widths in pixels, keyed by field id or `title`; missing columns use the default width. */
   columnWidths: Record<string, number>
+  /** Optional simple footer aggregations per column (count, filled, empty, sum, avg). */
+  columnSummaries?: Record<string, DatabaseColumnSummary>
+  /** Card preview source for Gallery/Board: auto, none, page_cover, or a media field id. */
+  cardCover?: string
 }
 
 /** Bounds for a table column width set by dragging its border. */
@@ -107,6 +127,8 @@ export function defaultDatabaseViewConfig(): DatabaseViewConfig {
     groupFieldId: null,
     dateFieldId: null,
     columnWidths: {},
+    columnSummaries: {},
+    cardCover: 'auto',
   }
 }
 

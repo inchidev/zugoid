@@ -77,7 +77,7 @@ function applyThreadActivity(cache: ServerQueryCache, threadId: string, parentId
 type MessagePages = { pages: Array<{ messages: Array<{ threadId?: string | null }> }> }
 
 export function applyServerRealtimeEvent(cache: ServerQueryCache, event: ServerRealtimeEvent) {
-  if (['members.changed', 'channel.access.changed', 'channels.changed', 'tasks.changed'].includes(event.t)) {
+  if (['members.changed', 'channel.access.changed', 'channels.changed', 'tasks.changed', 'data.changed'].includes(event.t)) {
     void cache.invalidateQueries({ queryKey: ['global-search'] })
     void cache.invalidateQueries({ queryKey: ['link-previews'] })
   }
@@ -158,6 +158,24 @@ export function applyServerRealtimeEvent(cache: ServerQueryCache, event: ServerR
     void cache.invalidateQueries({ queryKey: ['boards'] })
     // A child edit also changes its parent's progress and its siblings' navigation.
     void cache.invalidateQueries({ queryKey: ['task'] })
+    return
+  }
+  if (event.t === 'data.changed') {
+    void cache.invalidateQueries({ queryKey: ['data-resources'] })
+    if (event.kind === 'item') {
+      void cache.invalidateQueries({ queryKey: ['item', event.id] })
+      void cache.invalidateQueries({ queryKey: ['database-item', event.id] })
+      void cache.invalidateQueries({ queryKey: ['data-references'] })
+    }
+    if (event.kind === 'canvas') {
+      void cache.invalidateQueries({ queryKey: ['canvas', event.id] })
+      void cache.invalidateQueries({ queryKey: ['item', event.id] })
+    }
+    if (event.kind === 'database' || event.databaseId) {
+      const dbId = event.databaseId ?? event.id
+      void cache.invalidateQueries({ queryKey: ['database', dbId] })
+      void cache.invalidateQueries({ queryKey: ['embedded-table'] })
+    }
     return
   }
   if (event.t === 'live.changed') {

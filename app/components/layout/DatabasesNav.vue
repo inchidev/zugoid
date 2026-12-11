@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useQuery } from '@tanstack/vue-query'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { databasePath, documentPath } from '~~/shared/paths'
 import { Permission } from '~~/shared/permissions'
 import type { DataResourcesDTO } from '~~/shared/types'
@@ -9,6 +9,11 @@ const route = useRoute()
 const { api } = useApi()
 const nav = useNavActions()
 const { can } = useRoleGrants()
+const qc = useQueryClient()
+const toast = useToast()
+
+const draggingItemId = useState<string | null>('data-tree-drag-id', () => null)
+const rootDropActive = ref(false)
 
 const archived = computed(() => route.path === '/databases' && route.query.archived === '1')
 const resourcesQ = useQuery({
@@ -22,7 +27,35 @@ const databases = computed(() => {
   return list.filter(database => Boolean(database.archivedAt) === archived.value)
 })
 const hasArchivedDatabases = computed(() => resourcesQ.data.value?.databases.some(database => database.archivedAt))
-const items = computed(()=>resourcesQ.data.value?.items ?? [])
+const items = computed(() => resourcesQ.data.value?.items ?? [])
+const hasRootPages = computed(() => items.value.some(item => item.parentId === null && !item.databaseId && item.kind === 'page'))
+const hasRootCanvases = computed(() => items.value.some(item => item.parentId === null && !item.databaseId && item.kind === 'canvas'))
+const draggingNestedItem = computed(() => {
+  if (!draggingItemId.value || !can(Permission.manageDatabases)) return null
+  const found = items.value.find(item => item.id === draggingItemId.value)
+  return found && found.parentId ? found : null
+})
+
+async function dropToRoot(event: DragEvent) {
+  event.preventDefault()
+  rootDropActive.value = false
+  const item = draggingNestedItem.value
+  draggingItemId.value = null
+  if (!item) return
+  try {
+    await api(`/api/items/${item.id}/move`, {
+      method: 'POST',
+      body: { version: item.version, parentId: null },
+    })
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: ['data-resources'] }),
+      qc.invalidateQueries({ queryKey: ['item', item.id] }),
+    ])
+  }
+  catch (error) {
+    toast.add({ title: errorMessage(error), color: 'error' })
+  }
+}
 const activeDatabaseId = computed(() => route.path === '/databases' ? String(route.query.database || '') || databases.value[0]?.id || '' : '')
 const bookmarks = computed(() => (resourcesQ.data.value?.bookmarks ?? []).flatMap((bookmark) => {
   if (bookmark.targetType === 'database_view') {
@@ -46,7 +79,44 @@ const bookmarks = computed(() => (resourcesQ.data.value?.bookmarks ?? []).flatMa
     <LayoutNavSection label="Pages" collapse-key="data:pages" :create-label="can(Permission.writeData) ? 'Create page' : undefined" @create="nav.createDocumentOpen.value = true">
       <LayoutSkeleton v-if="resourcesQ.isPending.value" variant="nav" :rows="2" />
       <LayoutLoadError v-else-if="resourcesQ.error.value" inline message="Pages did not load." :retry="resourcesQ.refetch" />
-      <DataItemTree v-else :items="items" />
+      <template v-else>
+        <div
+          v-if="draggingNestedItem?.kind === 'page'"
+          class="mb-1 rounded-md border border-dashed px-2.5 py-1.5 text-xs transition-colors"
+          :class="rootDropActive ? 'border-primary bg-primary/10 text-primary' : 'border-default text-muted'"
+          @dragover.prevent="rootDropActive = true"
+          @dragleave="rootDropActive = false"
+          @drop="dropToRoot"
+        >
+          Drop here to move to top level
+        </div>
+        <p v-if="!hasRootPages" class="px-2 py-2 text-sm text-muted">No pages yet.</p>
+        <DataItemTree v-else :items="items" root-kind="page" />
+      </template>
+    </LayoutNavSection>
+
+    <LayoutNavSection
+      label="Canvases"
+      collapse-key="data:canvases"
+      :create-label="can(Permission.manageDatabases) ? 'Create canvas' : undefined"
+      @create="nav.createCanvasOpen.value = true"
+    >
+      <LayoutSkeleton v-if="resourcesQ.isPending.value" variant="nav" :rows="1" />
+      <LayoutLoadError v-else-if="resourcesQ.error.value" inline message="Canvases did not load." :retry="resourcesQ.refetch" />
+      <template v-else>
+        <div
+          v-if="draggingNestedItem?.kind === 'canvas'"
+          class="mb-1 rounded-md border border-dashed px-2.5 py-1.5 text-xs transition-colors"
+          :class="rootDropActive ? 'border-primary bg-primary/10 text-primary' : 'border-default text-muted'"
+          @dragover.prevent="rootDropActive = true"
+          @dragleave="rootDropActive = false"
+          @drop="dropToRoot"
+        >
+          Drop here to move to top level
+        </div>
+        <p v-if="!hasRootCanvases" class="px-2 py-2 text-sm text-muted">No canvases yet.</p>
+        <DataItemTree v-else :items="items" root-kind="canvas" />
+      </template>
     </LayoutNavSection>
 
     <LayoutNavSection v-if="bookmarks.length" label="Bookmarks" collapse-key="data:bookmarks">

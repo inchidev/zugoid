@@ -50,6 +50,7 @@ import type { ZugoidEnv } from '../../workers/env'
 import { newId } from '../../shared/ids'
 import { createTask, getTask, listTasks, updateTask } from './task-service'
 import { createItem, getItem, updateItem, listItems, moveItem } from './item-service'
+import { connectCanvasNodes, createCanvasEdgeSchema, createCanvasNode, createCanvasNodeSchema, deleteCanvasNode, getCanvas, updateCanvasNode, updateCanvasNodeSchema } from './canvas-service'
 import { listAuthorizedDataResources } from './data-catalog'
 import { createRecord, createRecordSchema, readRecordsSchema, readRecords, updateRecord, updateRecordSchema } from './record-service'
 import { browserSession } from './browser-session'
@@ -174,6 +175,16 @@ export function agentTools(env: ZugoidEnv, authorization: AuthorizationContext, 
     'Create a page or Canvas Item within your resource scope, optionally under a parent or in a database.', async input => ({ item: await createItem(env, authorization, input) }))
   add('update_item', undefined, updateItemSchema.safeExtend({ itemId: z.string().min(1) }),
     'Update authorized Item content and appearance using its current version. Use move_item for location and update_record for properties.', async ({ itemId, ...input }) => ({ item: await updateItem(env, authorization, itemId, input) }))
+  add('get_canvas', ServerAction.readDocuments, z.object({ canvasId: z.string().min(1) }),
+    'Read an authorized Canvas Item with all its nodes (notes, text, images, cards, frames, embedded databases, drawings) and connecting edges.', async ({ canvasId }) => ({ canvas: await getCanvas(env, authorization, canvasId) }))
+  add('add_canvas_node', ServerAction.writeDocuments, createCanvasNodeSchema.extend({ canvasId: z.string().min(1) }),
+    'Add a node (note, text, item, task, database, frame, image, or draw) to an authorized Canvas at coordinates (x, y).', async ({ canvasId, ...input }) => ({ node: await createCanvasNode(env, authorization, canvasId, input) }))
+  add('update_canvas_node', ServerAction.writeDocuments, updateCanvasNodeSchema.safeExtend({ nodeId: z.string().min(1) }),
+    'Update a Canvas node’s content, position, size, color, or metadata using its current version.', async ({ nodeId, ...input }) => ({ node: await updateCanvasNode(env, authorization, nodeId, input) }))
+  add('delete_canvas_node', ServerAction.writeDocuments, z.object({ nodeId: z.string().min(1) }),
+    'Delete a node (and its attached edges) from an authorized Canvas.', async ({ nodeId }) => deleteCanvasNode(env, authorization, nodeId))
+  add('connect_canvas_nodes', ServerAction.writeDocuments, createCanvasEdgeSchema.safeExtend({ canvasId: z.string().min(1) }),
+    'Connect two nodes on an authorized Canvas with an optional labeled arrow.', async ({ canvasId, ...input }) => ({ edge: await connectCanvasNodes(env, authorization, canvasId, input) }))
   add('read_records', ServerAction.readRecords, readRecordsSchema,
     'Read authorized table fields and records without saved view filters by default. Supply viewId to apply a saved view, or search/pageSize to page results. Fields use opaque IDs returned by list_tables; relation values are record IDs with their titles in `linked`.', async ({ databaseId, page, ...options }) => readRecords(env, authorization, databaseId, page, options))
   add('create_record', ServerAction.writeRecords, createRecordSchema.extend({ databaseId: z.string().min(1) }),
@@ -290,6 +301,7 @@ export function agentTools(env: ZugoidEnv, authorization: AuthorizationContext, 
     list_tasks: 'boards', get_task: 'boards', create_task: 'boards', update_task: 'boards', execute_task: 'boards', start_build: 'boards',
     list_tables: 'databases', read_records: 'databases', create_record: 'databases', update_record: 'databases',
     bulk_create_records: 'databases',
+    get_canvas: 'canvases', add_canvas_node: 'canvases', update_canvas_node: 'canvases', delete_canvas_node: 'canvases', connect_canvas_nodes: 'canvases',
     read_github_repository: 'repositories', read_github_issue: 'repositories', read_github_pull_request: 'repositories',
     read_code_tree: 'repositories', read_code_file: 'repositories', publish_code_changes: 'repositories', check_code_proposal: 'repositories',
   }
@@ -314,7 +326,7 @@ export function agentTools(env: ZugoidEnv, authorization: AuthorizationContext, 
     } catch { return false }
   })
   const catalog: DiscoverableTool[] = allowed.map(([name, definition]) => {
-    const effect = /^(create|update|move|publish|execute|cancel|delegate|bulk|trash|restore)_/u.test(name) || OUTWARD_TOOLS.has(name) ? 'write' : 'read'
+    const effect = /^(create|add|update|delete|connect|move|publish|execute|cancel|delegate|bulk|trash|restore)_/u.test(name) || OUTWARD_TOOLS.has(name) ? 'write' : 'read'
     const cost: ToolGuidance['cost'] = name === 'watch_youtube' || name === 'search_x' ? 'inference' : name === 'search_web' ? (env.EXA_API_KEY ? 'network' : 'inference') : ['open_browser_page', 'control_browser', 'read_url', 'search_threads', 'search_instagram', 'search_tiktok_trends'].includes(name) || (name.includes('code') || name.includes('github')) ? 'network' : 'local'
     return { name, description: definition.description, parameters: definition.parameters ?? z.toJSONSchema(definition.schema), ...(definition.provenance ? { provenance: definition.provenance } : {}), deferred: name !== 'get_current_time' && name !== 'start_build' && name !== 'open_browser_page' && name !== 'control_browser',
       guidance: definition.guidance ?? { effect, cost, useWhen: definition.description,

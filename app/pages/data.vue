@@ -4,14 +4,14 @@ import { refDebounced } from '@vueuse/core'
 import type { DataSearchHit } from '~~/shared/data-search'
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { Permission } from '~~/shared/permissions'
-import { itemPath } from '~~/shared/data-items'
+import { coverGradientCss, itemPath } from '~~/shared/data-items'
 import { databasePath, documentPath, canvasPath } from '~~/shared/paths'
 import { formatMessageTime } from '~~/shared/format'
 import type { DataResourcesDTO } from '~~/shared/types'
 
 definePageMeta({ layout: 'server', middleware: ['auth', 'manage-databases'] })
 const { serverId } = useServer()
-const { api } = useApi()
+const { api, serverUrl } = useApi()
 const { can } = useRoleGrants()
 const nav = useNavActions()
 const resources = useQuery({
@@ -29,8 +29,21 @@ const matches = (title: string) => title.toLowerCase().includes(search.value.tri
 const count = (noun: string, n: number) => n === 1 ? `1 ${noun}` : `${n} ${noun}s`
 const edited = (iso: string) => `Edited ${formatMessageTime(iso).replace(/^(Today|Yesterday)/, word => word.toLowerCase())}`
 
-type Row = { id: string; title: string; detail: string; to: string }
+type RowView = { id: string; name: string; layout: string; to: string }
+type Row = { id: string; title: string; icon?: string | null; detail: string; to: string; views?: RowView[] }
 type Group = { key: 'documents' | 'databases' | 'canvases'; name: string; icon: string; createLabel: string; canCreate: boolean; create: () => void; creating?: boolean; hint: string; rows: Row[] }
+
+function viewIcon(layout: string) {
+  if (layout === 'board') return 'i-ph-kanban'
+  if (layout === 'calendar') return 'i-ph-calendar'
+  if (layout === 'list') return 'i-ph-list-bullets'
+  return 'i-ph-table'
+}
+
+const itemsById = computed(() => new Map((resources.data.value?.items ?? []).map(item => [item.id, item])))
+const recentItems = computed(() => [...(resources.data.value?.items ?? [])]
+  .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  .slice(0, 6))
 
 const creators = computed(() => ({
   documents: { label: 'Page', icon: 'i-ph-file-text', can: can(Permission.writeData), open: () => { nav.createDocumentOpen.value = true } },
@@ -47,17 +60,28 @@ const groups = computed<Group[]>(() => [
   {
     key: 'documents', name: 'Pages', icon: 'i-ph-file-text', createLabel: 'New page', canCreate: creators.value.documents.can, create: creators.value.documents.open, creating: nav.documentCreating.value,
     hint: 'Notes, specs and guides your team edits together.',
-    rows: (resources.data.value?.documents ?? []).map(item => ({ id: item.id, title: item.title || 'Untitled', detail: edited(item.updatedAt), to: documentPath(item.id) })),
+    rows: (resources.data.value?.documents ?? []).map(item => ({ id: item.id, title: item.title || 'Untitled', icon: itemsById.value.get(item.id)?.icon ?? null, detail: edited(item.updatedAt), to: documentPath(item.id) })),
   },
   {
     key: 'databases', name: 'Databases', icon: 'i-ph-table', createLabel: 'New database', canCreate: creators.value.databases.can, create: creators.value.databases.open,
     hint: 'Structured records with table, board, calendar and list views.',
-    rows: databases.value.filter(item => !item.archivedAt).map(item => ({ id: item.id, title: item.name, detail: `${item.itemCount ? count('record', item.itemCount) : 'No records yet'} · ${count('view', item.views.length)}`, to: databasePath(item.id, false, item.views[0]?.id) })),
+    rows: databases.value.filter(item => !item.archivedAt).map(item => ({
+      id: item.id,
+      title: item.name,
+      detail: `${item.itemCount ? count('record', item.itemCount) : 'No records yet'} · ${count('view', item.views.length)}`,
+      to: databasePath(item.id, false, item.views[0]?.id),
+      views: item.views.map(view => ({
+        id: view.id,
+        name: view.name,
+        layout: view.layout,
+        to: databasePath(item.id, false, view.id),
+      })),
+    })),
   },
   {
     key: 'canvases', name: 'Canvases', icon: 'i-ph-selection-background', createLabel: 'New canvas', canCreate: creators.value.canvases.can, create: creators.value.canvases.open,
     hint: 'A free surface for notes and the connections between them.',
-    rows: (resources.data.value?.canvases ?? []).map(item => ({ id: item.id, title: item.title, detail: `${item.nodeCount ? count('item', item.nodeCount) : 'Empty'} · ${edited(item.updatedAt)}`, to: canvasPath(item.id) })),
+    rows: (resources.data.value?.canvases ?? []).map(item => ({ id: item.id, title: item.title, icon: itemsById.value.get(item.id)?.icon ?? null, detail: `${item.nodeCount ? count('item', item.nodeCount) : 'Empty'} · ${edited(item.updatedAt)}`, to: canvasPath(item.id) })),
   },
 ])
 
@@ -114,6 +138,40 @@ const noMatches = computed(() => searching.value && !visibleGroups.value.length 
           <LayoutLoadError v-if="searchQ.error.value" message="Search did not load." :retry="searchQ.refetch" />
           <LayoutEmptyState v-if="noMatches" icon="i-ph-magnifying-glass" title="No matches" description="Try a different name." />
           <div v-else class="mt-8 space-y-8">
+            <section v-if="!searching && recentItems.length" aria-labelledby="data-recent">
+              <h3 id="data-recent" class="mb-2.5 text-xs font-medium text-muted">Recently edited</h3>
+              <ul class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                <li v-for="item in recentItems" :key="item.id">
+                  <NuxtLink
+                    :to="itemPath(item.id)"
+                    :title="item.title"
+                    class="group flex h-full flex-col overflow-hidden rounded-xl border border-default bg-default transition-all hover:border-accented hover:shadow-sm focus-visible:outline-2 focus-visible:outline-primary"
+                  >
+                    <div
+                      v-if="coverGradientCss(item.cover)"
+                      class="h-12 w-full shrink-0"
+                      :style="{ background: coverGradientCss(item.cover)! }"
+                    />
+                    <img
+                      v-else-if="item.cover?.startsWith('/api/')"
+                      :src="serverUrl(item.cover)"
+                      alt=""
+                      loading="lazy"
+                      class="h-12 w-full shrink-0 object-cover"
+                    >
+                    <div v-else class="h-10 w-full shrink-0 bg-muted/40" />
+                    <div class="flex flex-1 flex-col gap-1 px-3 py-2.5">
+                      <div class="flex items-center gap-1.5">
+                        <span v-if="item.icon" class="text-base leading-none">{{ item.icon }}</span>
+                        <UIcon v-else :name="item.kind === 'canvas' ? 'i-ph-selection-background' : 'i-ph-file-text'" class="size-4 shrink-0 text-dimmed" />
+                        <span class="truncate text-sm font-medium text-highlighted">{{ item.title || 'Untitled' }}</span>
+                      </div>
+                      <span class="text-[11px] text-dimmed">{{ edited(item.updatedAt) }}</span>
+                    </div>
+                  </NuxtLink>
+                </li>
+              </ul>
+            </section>
             <section v-if="searching && recordMatches.length"><h3 class="mb-2 text-xs font-medium text-muted">Records</h3><NuxtLink v-for="record in recordMatches" :key="record.id" :to="itemPath(record.id)" class="block rounded px-2 py-3 text-sm hover:bg-elevated">{{ record.title }}</NuxtLink></section>
             <section v-if="visibleBookmarks.length" aria-labelledby="data-bookmarks">
               <h3 id="data-bookmarks" class="mb-2 text-xs font-medium text-muted">Bookmarks</h3>
@@ -139,15 +197,29 @@ const noMatches = computed(() => searching.value && !visibleGroups.value.length 
                 <UButton v-if="group.canCreate" :label="group.createLabel" icon="i-ph-plus" size="sm" color="neutral" variant="subtle" :loading="group.creating" @click="group.create" />
               </div>
               <ul v-else class="divide-y divide-default">
-                <li v-for="row in group.rows" :key="row.id">
-                  <NuxtLink :to="row.to" :title="row.title" class="flex min-h-14 items-center gap-3 rounded-md px-2 py-2.5 hover:bg-elevated focus-visible:outline-2 focus-visible:outline-primary">
-                    <span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-elevated text-muted"><UIcon :name="group.icon" class="size-5" /></span>
+                <li v-for="row in group.rows" :key="row.id" class="py-1">
+                  <NuxtLink :to="row.to" :title="row.title" class="flex min-h-12 items-center gap-3 rounded-md px-2 py-2 hover:bg-elevated focus-visible:outline-2 focus-visible:outline-primary">
+                    <span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-elevated text-muted">
+                      <span v-if="row.icon" class="text-base leading-none">{{ row.icon }}</span>
+                      <UIcon v-else :name="group.icon" class="size-5" />
+                    </span>
                     <span class="min-w-0 flex-1">
                       <span class="block truncate text-sm font-medium text-highlighted">{{ row.title }}</span>
                       <span class="mt-0.5 block truncate text-xs text-muted">{{ row.detail }}</span>
                     </span>
                     <UIcon name="i-ph-caret-right" class="size-4 shrink-0 text-muted" />
                   </NuxtLink>
+                  <div v-if="row.views?.length" class="flex flex-wrap items-center gap-1 pb-1.5 ps-14 pe-2">
+                    <NuxtLink
+                      v-for="view in row.views"
+                      :key="view.id"
+                      :to="view.to"
+                      class="inline-flex items-center gap-1 rounded-md border border-default/70 px-2 py-0.5 text-[11px] text-muted transition-colors hover:border-accented hover:bg-elevated hover:text-highlighted"
+                    >
+                      <UIcon :name="viewIcon(view.layout)" class="size-3 shrink-0 text-dimmed" />
+                      <span class="truncate max-w-36">{{ view.name }}</span>
+                    </NuxtLink>
+                  </div>
                 </li>
               </ul>
               <UButton v-if="group.key === 'databases' && archivedCount && !searching" :to="databasePath(null, true)" :label="count('archived database', archivedCount)" icon="i-ph-archive" trailing-icon="i-ph-caret-right" color="neutral" variant="ghost" size="sm" class="mt-2" />

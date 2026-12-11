@@ -30,6 +30,14 @@ export type ServerTasksChangedEvent = {
   taskId: string | null
 }
 
+/** Something changed in Data: a page, canvas, database, record, field, or view. */
+export type ServerDataChangedEvent = {
+  t: 'data.changed'
+  kind: 'item' | 'database' | 'canvas'
+  id: string
+  databaseId?: string | null
+}
+
 /** Something changed in a mailbox: new mail, a reply or note, a delivery result, or a move. */
 export type ServerMailChangedEvent = {
   t: 'mail.changed'
@@ -89,6 +97,7 @@ export type ServerRealtimeEvent =
   | ServerChannelActivityEvent
   | ServerChannelReadEvent
   | ServerTasksChangedEvent
+  | ServerDataChangedEvent
   | ServerMailChangedEvent
   | ServerMembersChangedEvent
   | ServerLiveChangedEvent

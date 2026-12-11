@@ -1,5 +1,6 @@
-import { DatabaseFieldTypes, DatabaseViewLayouts, filterOperatorsFor, isTextLikeFieldType, type DatabaseFieldType, type DatabaseScalarValue, type DatabaseValue, type DatabaseViewFilterOperator, type DatabaseViewLayout } from '~~/shared/database'
-import type { DatabaseFieldDTO } from '~~/shared/types'
+import { DatabaseFieldTypes, DatabaseOptionColors, DatabaseViewLayouts, filterOperatorsFor, isTextLikeFieldType, type DatabaseFieldType, type DatabaseOptionColor, type DatabaseScalarValue, type DatabaseValue, type DatabaseViewFilterOperator, type DatabaseViewLayout } from '~~/shared/database'
+import { coverGradientCss, type ItemAttachmentDTO } from '~~/shared/data-items'
+import type { DatabaseFieldDTO, DatabaseItemDTO } from '~~/shared/types'
 
 /** How a field type shows in menus and column headers. */
 export function fieldTypeLabel(type: DatabaseFieldType): string {
@@ -11,6 +12,7 @@ export function fieldTypeLabel(type: DatabaseFieldType): string {
     case 'phone': return 'Phone'
     case 'person': return 'Person'
     case 'relation': return 'Relation'
+    case 'media': return 'Files & Media'
     default: return type.charAt(0).toUpperCase() + type.slice(1)
   }
 }
@@ -27,6 +29,7 @@ export function fieldIcon(type: DatabaseFieldType): string {
     case 'phone': return 'i-ph-phone'
     case 'person': return 'i-ph-user'
     case 'relation': return 'i-ph-arrows-left-right'
+    case 'media': return 'i-ph-image'
     default: return 'i-ph-text-t'
   }
 }
@@ -45,7 +48,83 @@ export function fieldTypeHint(type: DatabaseFieldType): string {
     case 'phone': return 'A phone number'
     case 'person': return 'Members of this Server'
     case 'relation': return 'Records of a database'
+    case 'media': return 'Images and files'
   }
+}
+
+export const OPTION_COLOR_CLASSES: Record<DatabaseOptionColor, string> = {
+  neutral: 'bg-elevated text-highlighted border-default',
+  red: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30',
+  orange: 'bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-500/30',
+  amber: 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30',
+  green: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
+  teal: 'bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/30',
+  blue: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30',
+  indigo: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30',
+  purple: 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30',
+  pink: 'bg-pink-500/15 text-pink-700 dark:text-pink-300 border-pink-500/30',
+}
+
+export const OPTION_COLOR_DOTS: Record<DatabaseOptionColor, string> = {
+  neutral: 'bg-zinc-400',
+  red: 'bg-rose-500',
+  orange: 'bg-orange-500',
+  amber: 'bg-amber-500',
+  green: 'bg-emerald-500',
+  teal: 'bg-teal-500',
+  blue: 'bg-sky-500',
+  indigo: 'bg-indigo-500',
+  purple: 'bg-violet-500',
+  pink: 'bg-pink-500',
+}
+
+const AUTO_PALETTE: DatabaseOptionColor[] = ['blue', 'green', 'amber', 'purple', 'pink', 'teal', 'orange', 'indigo', 'red']
+
+export function optionColorFor(field: Pick<DatabaseFieldDTO, 'options' | 'optionColors'>, option: string): DatabaseOptionColor {
+  const explicit = field.optionColors?.[option]
+  if (explicit && (DatabaseOptionColors as readonly string[]).includes(explicit)) return explicit
+  const index = field.options.indexOf(option)
+  return index >= 0 ? AUTO_PALETTE[index % AUTO_PALETTE.length]! : 'neutral'
+}
+
+export function optionBadgeClass(field: Pick<DatabaseFieldDTO, 'options' | 'optionColors'>, option: string): string {
+  return OPTION_COLOR_CLASSES[optionColorFor(field, option)]
+}
+
+/** Resolves a visual cover preview for a Gallery or Board card: media field image, page cover image, or gradient. */
+export function cardCoverFor(
+  item: DatabaseItemDTO,
+  fields: DatabaseFieldDTO[],
+  attachments: Record<string, ItemAttachmentDTO>,
+  mode = 'auto',
+): { kind: 'image'; src: string } | { kind: 'gradient'; css: string } | null {
+  if (mode === 'none') return null
+  const firstImageFromField = (fieldId: string): string | null => {
+    const val = item.values[fieldId]
+    if (!Array.isArray(val)) return null
+    for (const id of val) {
+      const att = attachments[id]
+      if (att && att.contentType.startsWith('image/')) return att.thumbUrl ?? att.url
+    }
+    return null
+  }
+  if (mode !== 'page_cover' && mode !== 'auto') {
+    const src = firstImageFromField(mode)
+    return src ? { kind: 'image', src } : null
+  }
+  if (mode === 'auto') {
+    for (const field of fields) {
+      if (field.type !== 'media') continue
+      const src = firstImageFromField(field.id)
+      if (src) return { kind: 'image', src }
+    }
+  }
+  if (item.cover) {
+    const gradient = coverGradientCss(item.cover)
+    if (gradient) return { kind: 'gradient', css: gradient }
+    return { kind: 'image', src: item.cover }
+  }
+  return null
 }
 
 export const fieldTypeChoices = DatabaseFieldTypes.map(type => ({ value: type, label: fieldTypeLabel(type), icon: fieldIcon(type), hint: fieldTypeHint(type) }))

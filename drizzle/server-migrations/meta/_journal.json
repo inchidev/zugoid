@@ -50,6 +50,13 @@
       "when": 1796618476914,
       "tag": "0006_personal_resources",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796963969347,
+      "tag": "0007_data_notion",
+      "breakpoints": true
     }
   ]
 }

@@ -8,11 +8,17 @@ import { fail } from './cf'
 import { type StoredDatabaseField, databaseFieldsFor, databaseItemDto, linkStatements, loadDatabaseItem, prepareRecordValues, requireDatabase, requireDatabaseItem } from './database-data'
 import { loadDatabasePage } from './database-views'
 import { writeAudit } from './messages'
+import { signalDataChanged } from '../../workers/data-events'
 
 const valueSchema = z.union([z.string(), z.number().finite(), z.boolean(), z.array(z.string().max(200)).max(100), z.null()])
 export const createRecordSchema = z.object({ requestId: z.string().min(1).max(120).optional(), title: z.string().trim().min(1).max(500).default('Untitled'), values: z.record(z.string(), valueSchema).default({}) })
 export const readRecordsSchema = z.object({ databaseId: z.string().min(1), page: z.number().int().positive().default(1), pageSize: z.number().int().min(1).max(100).default(50), search: z.string().max(200).default(''), viewId: z.string().min(1).optional() })
-export const updateRecordSchema = z.object({ title: z.string().trim().min(1).max(500).optional(), values: z.record(z.string(), valueSchema).optional(), version: z.number().int().positive() }).refine(body => body.title !== undefined || body.values !== undefined, 'No changes')
+export const updateRecordSchema = z.object({
+  title: z.string().trim().min(1).max(500).optional(),
+  position: z.number().int().min(0).optional(),
+  values: z.record(z.string(), valueSchema).optional(),
+  version: z.number().int().positive(),
+}).refine(body => body.title !== undefined || body.values !== undefined || body.position !== undefined, 'No changes')
 
 /** Metadata is checked inside the write transaction, so a purged/reused slot cannot capture stale values. */
 function recordWriteGuard(databaseId: string, fields: StoredDatabaseField[], supplied: Record<string, unknown>) {
@@ -83,6 +89,7 @@ export async function createRecord(env: ZugoidEnv, authorization: AuthorizationC
   catch (error) { const committed = await replay(); if (committed) return committed; throw error }
   if (!saved) fail(409, 'schema_changed', 'The Database or its fields changed. Reload before retrying.')
   await writeAudit(env, { serverId: authorization.serverId, actorId: authorization.principal.id, action: 'database_item.create', targetType: 'database_item', targetId: id, meta: { databaseId, title: body.title }, authorization })
+  void signalDataChanged(env, 'item', id, databaseId)
   return databaseItemDto(saved, fields, new Map(prepared.links.map(link => [link.field.id, link.targetIds])))
 }
 export async function updateRecord(env: ZugoidEnv, authorization: AuthorizationContext, id: string, input: z.input<typeof updateRecordSchema>) {
@@ -100,6 +107,7 @@ export async function updateRecord(env: ZugoidEnv, authorization: AuthorizationC
   const assignments = ['updated_at = ?', 'version = version + 1', 'mutation_id = ?']
   const values: Array<string | number | null> = [now, mutationId]
   if (body.title !== undefined) { assignments.push('title = ?'); values.push(body.title) }
+  if (body.position !== undefined) { assignments.push('position = ?'); values.push(body.position) }
   const prepared = await prepareRecordValues(env, fieldMap, body.values ?? {}, () => fail(400, 'bad_request', 'A supplied field does not belong to this database'), targetId => authorizeResource(authorization, 'databases', targetId), authorization)
   for (const column of prepared.columns) { assignments.push(`${column.slot} = ?`); values.push(column.value) }
   const guard = recordWriteGuard(item.databaseId, fields, body.values ?? {})
@@ -121,5 +129,6 @@ export async function updateRecord(env: ZugoidEnv, authorization: AuthorizationC
     const link = row as { fieldId: string; targetId: string }
     links.set(link.fieldId, [...links.get(link.fieldId) ?? [], link.targetId])
   }
+  void signalDataChanged(env, 'item', id, item.databaseId)
   return databaseItemDto(updated, fields, links)
 }

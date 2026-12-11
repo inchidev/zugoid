@@ -12,13 +12,16 @@ const toast = useToast()
 const queryClient = useQueryClient()
 const isMobile = useIsMobile()
 
-type Source = 'mine' | 'space' | 'chats'
-const source = computed<Source>(() => route.query.source === 'space' || route.query.source === 'chats' ? route.query.source : 'mine')
-const titles: Record<Source, string> = { mine: 'My library', space: 'Shared in this Space', chats: 'From conversations' }
+type Source = 'mine' | 'space' | 'chats' | 'data'
+const source = computed<Source>(() =>
+  route.query.source === 'space' || route.query.source === 'chats' || route.query.source === 'data' ? route.query.source : 'mine',
+)
+const titles: Record<Source, string> = { mine: 'My library', space: 'Shared in this Space', chats: 'From conversations', data: 'From Data' }
 const empty: Record<Source, string> = {
   mine: 'Your photos and videos, by when they were taken. Import them from your device or a folder.',
   space: 'Nothing here yet. Items someone shares with this Space appear here.',
   chats: 'Photos and videos sent in conversations you are in appear here.',
+  data: 'Photos and videos added to pages, databases and canvases you can open appear here.',
 }
 
 const key = computed(() => ['media', serverId.value, source.value])
@@ -217,7 +220,8 @@ onBeforeRouteLeave(() => {
       <template #footer>
         <div v-if="active" class="flex w-full flex-wrap items-center gap-2">
           <UButton v-if="active.message" :to="active.message.path" icon="i-ph-chat-circle" label="Open in conversation" color="neutral" variant="soft" @click="openIndex = null" />
-          <template v-if="active.mine && !active.message">
+          <UButton v-if="active.item" :to="active.item.path" :icon="active.item.kind === 'canvas' ? 'i-ph-selection-background' : 'i-ph-file-text'" :label="`Open in ${active.item.title}`" color="neutral" variant="soft" @click="openIndex = null" />
+          <template v-if="active.mine && !active.message && !active.item">
             <UButton :icon="active.visibility === 'space' ? 'i-ph-lock-simple' : 'i-ph-users-three'" :label="active.visibility === 'space' ? 'Make private' : 'Share with Space'" color="neutral" variant="soft" :loading="busy" @click="share(active)" />
             <UButton icon="i-ph-trash" label="Delete" color="error" variant="ghost" :disabled="busy" @click="remove(active)" />
           </template>

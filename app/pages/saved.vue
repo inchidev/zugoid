@@ -9,6 +9,11 @@ const session = useSessionStore()
 const { api } = useApi()
 const toast = useToast()
 const { change } = useSavedItems()
+const route = useRoute()
+const kindFilter = computed(() => {
+  const value = typeof route.query.kind === 'string' ? route.query.kind : 'all'
+  return value === 'message' || value === 'task' || value === 'item' ? value : 'all'
+})
 const page = ref(1)
 const removing = ref<string>()
 const names = { message: 'Message', task: 'Task', item: 'Page' }
@@ -18,6 +23,11 @@ const saved = useQuery({
   queryFn: () => api<{ items: SavedItem[]; hasMore: boolean }>('/api/saved', { query: { page: page.value } }),
   enabled: computed(() => Boolean(session.user && serverId.value)),
 })
+const visibleItems = computed(() => {
+  const items = saved.data.value?.items ?? []
+  return kindFilter.value === 'all' ? items : items.filter(item => item.kind === kindFilter.value)
+})
+const headerTitle = computed(() => kindFilter.value === 'all' ? 'Saved' : `Saved · ${names[kindFilter.value]}s`)
 
 function open(event: MouseEvent, resource: NonNullable<SavedItem['resource']>) {
   if (!activeSpace.value || activeSpace.value.id === resource.spaceId || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -39,14 +49,19 @@ async function remove(item: SavedItem) {
 
 <template>
   <div class="flex h-full min-h-0 flex-col">
-    <LayoutPageHeader title="Saved" icon="i-ph-bookmark-simple" />
+    <LayoutPageHeader :title="headerTitle" icon="i-ph-bookmark-simple" />
     <main class="min-h-0 flex-1 overflow-y-auto p-4 sm:p-8">
       <div class="mx-auto max-w-3xl">
         <LayoutSkeleton v-if="saved.isPending.value" variant="nav" :rows="4" />
         <LayoutLoadError v-else-if="saved.isError.value" message="Saved items did not load." :retry="saved.refetch" />
-        <LayoutEmptyState v-else-if="!saved.data.value?.items.length" icon="i-ph-bookmark-simple" title="Nothing saved yet" description="Save messages, tasks and pages to find them here." />
+        <LayoutEmptyState
+          v-else-if="!visibleItems.length"
+          icon="i-ph-bookmark-simple"
+          :title="kindFilter === 'all' ? 'Nothing saved yet' : `No saved ${names[kindFilter].toLowerCase()}s`"
+          description="Save messages, tasks and pages to find them here."
+        />
         <ul v-else class="divide-y divide-default">
-          <li v-for="item in saved.data.value.items" :key="`${item.kind}:${item.id}`" class="flex min-h-14 items-center gap-2">
+          <li v-for="item in visibleItems" :key="`${item.kind}:${item.id}`" class="flex min-h-14 items-center gap-2">
             <NuxtLink v-if="item.resource" :to="item.resource.path" class="group flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-md px-2 hover:bg-elevated" @click="open($event, item.resource)">
               <UIcon :name="icons[item.kind]" class="size-5 shrink-0 text-muted" />
               <span class="min-w-0">

@@ -3,7 +3,7 @@ import { createCanvasNodeEditor, type CanvasNodePatch } from '../../app/utils/ca
 import type { CanvasNodeDTO } from '../../shared/types'
 
 function node(): CanvasNodeDTO {
-  return { id: 'node', canvasId: 'canvas', kind: 'note', content: 'Initial', x: 0, y: 0, width: 240, height: 144, color: 'orange', version: 1, createdBy: 'owner', createdAt: '', updatedAt: '' }
+  return { id: 'node', canvasId: 'canvas', kind: 'note', content: 'Initial', x: 0, y: 0, width: 240, height: 144, color: 'orange', meta: {}, version: 1, createdBy: 'owner', createdAt: '', updatedAt: '' }
 }
 
 describe('canvas item editing', () => {

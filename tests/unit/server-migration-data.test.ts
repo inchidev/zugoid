@@ -31,6 +31,11 @@ describe(`migration ${files.at(-1)}`, () => {
       if (files.at(-1) === '0003_scheduled_conversations.sql') {
         before.agent_schedules = before.agent_schedules.map(row => ({ ...row, discussion_channel_id: null }))
       }
+      if (files.at(-1) === '0007_data_notion.sql') {
+        before.data_items = before.data_items.map(row => ({ ...row, cover: null, full_width: 0 }))
+        before.canvas_nodes = before.canvas_nodes.map(row => ({ ...row, meta_json: '{}' }))
+        before.canvas_edges = before.canvas_edges.map(row => ({ ...row, label: null, source_handle: null, target_handle: null }))
+      }
       expect(Object.values(before).filter(rows => rows.length).length).toBeGreaterThan(100)
 
       db.exec('BEGIN')

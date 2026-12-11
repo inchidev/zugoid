@@ -20,6 +20,12 @@ const fieldOptions = computed(() => [
   { label: 'Title', value: 'title' },
   ...props.fields.map(field => ({ label: field.name, value: field.id })),
 ])
+const sortFieldOptions = computed(() => [
+  { label: 'Title', value: 'title' },
+  { label: 'Last edited', value: 'updatedAt' },
+  { label: 'Created time', value: 'createdAt' },
+  ...props.fields.filter(field => field.type !== 'relation' && field.type !== 'media').map(field => ({ label: field.name, value: field.id })),
+])
 const memberOptions = computed(() => props.members.map(member => ({ label: member.user.displayName, value: member.user.id })))
 const inputType = (filter: EditableViewFilter) => {
   const type = filterFieldFor(props.fields, filter)?.type
@@ -60,7 +66,7 @@ function addSort() {
         <UButton color="neutral" variant="ghost" size="xs" icon="i-ph-plus" label="Add sort" :disabled="sorts.length >= 3" @click="addSort" />
       </div>
       <div v-for="(sort, index) in sorts" :key="index" class="flex items-center gap-1.5">
-        <USelect v-model="sort.fieldId" size="sm" :items="fieldOptions.filter(option => option.value === 'title' || fields.find(field => field.id === option.value)?.type !== 'relation')" aria-label="Sort field" class="min-w-0 flex-1" />
+        <USelect v-model="sort.fieldId" size="sm" :items="sortFieldOptions" aria-label="Sort field" class="min-w-0 flex-1" />
         <USelect v-model="sort.direction" size="sm" :items="[{ label: 'Ascending', value: 'asc' }, { label: 'Descending', value: 'desc' }]" aria-label="Direction" class="w-36 shrink-0" />
         <UButton color="neutral" variant="ghost" size="sm" square icon="i-ph-x" aria-label="Remove sort" @click="sorts = sorts.filter((_, position) => position !== index)" />
       </div>

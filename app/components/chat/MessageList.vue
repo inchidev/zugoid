@@ -8,6 +8,7 @@ import { formatDayLabel, formatFullDateTime, formatMessageTime, sameDay } from '
 import { applyMentionTokens, extractGroupMentions, extractMentionIds, humanizeMentions, mentionRoles, roleDisplayName } from '~~/shared/mentions'
 import { replaceShortcodes } from '~~/shared/emoji'
 import { channelPath } from '~~/shared/paths'
+import { itemPath, type DataItemDetail } from '~~/shared/data-items'
 import { nowIso } from '~~/shared/ids'
 import { Permission } from '~~/shared/permissions'
 import { mergeMessageContext, type MessagePage } from '~/utils/message-cache'
@@ -536,6 +537,44 @@ watch(() => props.channelId, () => { lastRead = ''; readGeneration = undefined; 
 
 const { saveForLater } = useSavedItems()
 
+async function saveToData(message: MessageDTO) {
+  if (!serverId.value) return
+  const plain = humanizeMentions(message.content, names.value).trim()
+  const firstLine = plain.split(/\r?\n/u).map(line => line.replace(/^[#>*\s`-]+/u, '').trim()).find(Boolean) ?? ''
+  const title = (firstLine || `Note from ${message.author.displayName}`).slice(0, 80)
+  const linkPath = props.linkPath
+    ? `${props.linkPath}${props.linkPath.includes('?') ? '&' : '?'}message=${encodeURIComponent(message.id)}`
+    : `${channelPath(props.channelId)}?message=${encodeURIComponent(message.id)}`
+  const lines = [
+    `> Saved from **${message.author.displayName}**${props.channelName ? ` in ${props.channelName}` : ''} · ${formatFullDateTime(message.createdAt)} · [Jump to message](${linkPath})`,
+    '',
+    plain || '_(No text)_',
+  ]
+  if (message.attachments.length) {
+    lines.push('', '### Attachments')
+    for (const att of message.attachments) {
+      lines.push(att.contentType.startsWith('image/') ? `![${att.filename}](${att.url})` : `- [${att.filename}](${att.url})`)
+    }
+  }
+  try {
+    const { item } = await api<{ item: DataItemDetail }>(`/api/servers/${serverId.value}/items`, {
+      method: 'POST',
+      body: { title, content: lines.join('\n'), format: 'markdown' },
+    })
+    qc.setQueryData(['item', item.id], { item })
+    void qc.invalidateQueries({ queryKey: ['data-resources'] })
+    toast.add({
+      title: 'Saved to Data',
+      description: item.title,
+      color: 'success',
+      actions: [{ label: 'Open page', onClick: () => void navigateTo(itemPath(item.id)) }],
+    })
+  }
+  catch (error) {
+    toast.add({ title: errorMessage(error), color: 'error' })
+  }
+}
+
 function actionsFor(message: MessageDTO): DropdownMenuItem[][] {
   const mine = message.author.id === session.user?.id
   const main: DropdownMenuItem[] = props.readOnly ? [] : [
@@ -556,6 +595,9 @@ function actionsFor(message: MessageDTO): DropdownMenuItem[][] {
   if (canPinHere.value) main.push({ label: message.pin ? 'Unpin message' : 'Pin message', icon: 'i-ph-push-pin', onSelect: () => { void togglePin(message) } })
   if (props.canCreateTasks && !message.deletedAt && !message.id.startsWith('tmp:')) {
     main.push({ label: 'Create task', icon: 'i-ph-kanban', onSelect: () => { void navigateTo({ path: '/projects/board', query: { fromMessage: message.id } }) } })
+  }
+  if (viewer.can(Permission.writeData) && !message.deletedAt && !message.id.startsWith('tmp:')) {
+    main.push({ label: 'Save to Data', icon: 'i-ph-file-plus', onSelect: () => { void saveToData(message) } })
   }
   const copyItems: DropdownMenuItem[] = []
   if (message.content.trim()) copyItems.push({ label: 'Copy text', icon: 'i-ph-copy', onSelect: () => { void copy(message.content, 'Text') } })

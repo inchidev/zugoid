@@ -404,7 +404,7 @@ defineShortcuts({
           <p class="text-sm text-muted">Drop files to attach them to your message.</p>
         </div>
       </div>
-      <header class="df-top-row @container relative ps-3 pe-2 md:ps-4 flex items-center gap-2 shadow-[0_1px_0_var(--ui-border)] shrink-0 z-10 bg-default">
+      <header class="df-top-row @container relative ps-3 pe-2 md:ps-4 flex items-center gap-2 border-b border-default shrink-0 z-10 bg-default">
         <LayoutMobileMenuButton />
         <UIcon v-if="!isDm" name="i-ph-hash" class="size-5 text-muted shrink-0" />
         <UserAvatar v-else-if="others[0]" :user="others[0]" size="2xs" />

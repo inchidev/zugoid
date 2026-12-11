@@ -15,6 +15,7 @@ import { z } from 'zod'
 import { version as packageVersion } from '../../package.json'
 import type { ZugoidEnv } from '../../workers/env'
 import { createItem, getItem, updateItem, listItems, moveItem } from './item-service'
+import { connectCanvasNodes, createCanvasEdgeSchema, createCanvasNode, createCanvasNodeSchema, deleteCanvasNode, getCanvas, updateCanvasNode, updateCanvasNodeSchema } from './canvas-service'
 import type { McpPrincipal } from './mcp-principal'
 import { createTask, findTasks, getTask, listTasks, updateTask } from './task-service'
 import {
@@ -294,6 +295,36 @@ export function createZugoidMcpServer({ env, principal, schedule, origin = '' }:
   }, async ({ itemId, ...input }) => {
     return dataResult(async () => ({ item: await updateItem(env, principal.authorization, itemId, input) }))
   })
+
+  tool('get_canvas', {
+    description: 'Read an authorized Canvas Item with all its nodes and connecting edges.',
+    inputSchema: { canvasId: z.string().min(1) },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  }, async ({ canvasId }) => dataResult(async () => ({ canvas: await getCanvas(env, principal.authorization, canvasId) })))
+
+  tool('add_canvas_node', {
+    description: 'Add a node (note, text, item, task, database, frame, image, or draw) to an authorized Canvas.',
+    inputSchema: { canvasId: z.string().min(1), ...createCanvasNodeSchema.shape },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  }, async ({ canvasId, ...input }) => dataResult(async () => ({ node: await createCanvasNode(env, principal.authorization, canvasId, input) })))
+
+  tool('update_canvas_node', {
+    description: 'Update a Canvas node using its current version.',
+    inputSchema: { nodeId: z.string().min(1), ...updateCanvasNodeSchema.shape },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  }, async ({ nodeId, ...input }) => dataResult(async () => ({ node: await updateCanvasNode(env, principal.authorization, nodeId, input) })))
+
+  tool('delete_canvas_node', {
+    description: 'Delete a node and its attached edges from an authorized Canvas.',
+    inputSchema: { nodeId: z.string().min(1) },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  }, async ({ nodeId }) => dataResult(() => deleteCanvasNode(env, principal.authorization, nodeId)))
+
+  tool('connect_canvas_nodes', {
+    description: 'Connect two nodes on an authorized Canvas with an optional labeled arrow.',
+    inputSchema: { canvasId: z.string().min(1), ...createCanvasEdgeSchema.shape },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  }, async ({ canvasId, ...input }) => dataResult(async () => ({ edge: await connectCanvasNodes(env, principal.authorization, canvasId, input) })))
 
   const pageSchema = {
     limit: z.number().int().min(1).max(50).default(25),

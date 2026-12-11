@@ -17,6 +17,14 @@ const querySchema = z.object({
   }).optional(),
   dateFrom: z.string().date().optional(),
   dateTo: z.string().date().optional(),
+  filters: z.string().max(4000).transform((value, ctx) => {
+    try { return JSON.parse(value) as unknown[] }
+    catch { ctx.addIssue({ code: 'custom', message: 'Invalid filters' }); return z.NEVER }
+  }).optional(),
+  sorts: z.string().max(2000).transform((value, ctx) => {
+    try { return JSON.parse(value) as unknown[] }
+    catch { ctx.addIssue({ code: 'custom', message: 'Invalid sorts' }); return z.NEVER }
+  }).optional(),
 }).refine(query => Boolean(query.dateFrom) === Boolean(query.dateTo), {
   message: 'Calendar range requires both dates',
 }).refine(query => !query.dateFrom || !query.dateTo || validCalendarRange(query.dateFrom, query.dateTo), {
@@ -36,6 +44,8 @@ export default defineEventHandler(async (event): Promise<DatabasePageDTO> => {
     groupPages: query.groupPages,
     dateFrom: query.dateFrom,
     dateTo: query.dateTo,
+    adHocFilters: query.filters as import('../../../shared/database').DatabaseViewFilter[] | undefined,
+    adHocSorts: query.sorts as import('../../../shared/database').DatabaseViewSort[] | undefined,
     authorization: actor.authorization,
   })
 })

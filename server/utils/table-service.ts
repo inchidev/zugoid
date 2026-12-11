@@ -7,6 +7,7 @@ import { creationSpaceId } from '../../shared/spaces'
 import type { DatabaseDTO, DatabaseFieldDTO } from '../../shared/types'
 import type { ZugoidEnv } from '../../workers/env'
 import { auditStatement } from './messages'
+import { signalDataChanged } from '../../workers/data-events'
 import { fail } from './cf'
 import { databaseFieldConfig, requireDatabaseInSpace } from './database-data'
 
@@ -57,6 +58,7 @@ export async function createTable(env: ZugoidEnv, authorization: AuthorizationCo
       .bind(field.id, id, field.name, field.type, field.slot, databaseFieldConfig(field), field.position, authorization.principal.id, now, now)),
     audit,
   ]))
+  void signalDataChanged(env, 'database', id, id)
   return { id, name: body.name, position: (position?.position ?? 0) + 1024, createdBy: authorization.principal.id, archivedAt: null,
     createdAt: now, updatedAt: now, fields: fields.map(({ slot: _slot, ...field }) => field), items: [] }
 }

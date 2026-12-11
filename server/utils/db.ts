@@ -7,6 +7,7 @@ import scheduledConversationsSql from '../../drizzle/server-migrations/0003_sche
 import factoryBuildsSql from '../../drizzle/server-migrations/0004_factory_builds.sql?raw'
 import browserBookmarksSql from '../../drizzle/server-migrations/0005_browser_bookmarks.sql?raw'
 import personalResourcesSql from '../../drizzle/server-migrations/0006_personal_resources.sql?raw'
+import dataNotionSql from '../../drizzle/server-migrations/0007_data_notion.sql?raw'
 import { schema } from '../../drizzle/schema'
 import { isUuidV4 } from '../../shared/server-settings'
 import { isOperatorManaged } from '../../shared/server-runtime'
@@ -38,6 +39,7 @@ export const INIT_SQL = d1ExecSql([
   factoryBuildsSql,
   browserBookmarksSql,
   personalResourcesSql,
+  dataNotionSql,
 ].join('\n--> statement-breakpoint\n'))
 
 /** Bootstrap is only for an empty database. Deployed changes use D1 migrations. */

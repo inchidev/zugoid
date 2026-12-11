@@ -77,8 +77,8 @@ export type MediaUploadInput = z.infer<typeof mediaUploadSchema>
 export const mediaPatchSchema = z.object({ visibility: z.enum(MEDIA_VISIBILITY) }).strict()
 
 export const mediaListQuery = z.object({
-  /** `mine`: my library. `space`: what others in the Space shared. `chats`: photos and videos from conversations. */
-  source: z.enum(['mine', 'space', 'chats']).default('mine'),
+  /** `mine`: my library. `space`: what others in the Space shared. `chats`: photos and videos from conversations. `data`: media attached to Data pages, databases and canvases. */
+  source: z.enum(['mine', 'space', 'chats', 'data']).default('mine'),
   cursor: z.string().max(200).optional(),
 })
 
@@ -96,8 +96,10 @@ export type MediaItemDTO = {
   mine: boolean
   url: string
   thumbUrl: string | null
-  /** Where a photo from a conversation was sent; null for a library item. */
+  /** Where a photo from a conversation was sent; null for a library or data item. */
   message: { channelId: string; messageId: string; path: string } | null
+  /** Which Data Item owns an item attachment; null/undefined for library or chat items. */
+  item?: { id: string; title: string; kind: 'page' | 'canvas'; path: string } | null
 }
 
 export type MediaPageDTO = { items: MediaItemDTO[]; nextCursor: string | null }

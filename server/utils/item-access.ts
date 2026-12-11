@@ -6,7 +6,7 @@ import { sanitizeDocumentHtml } from './document-content'
 import { fail } from './cf'
 
 export const ITEM_COLUMNS = `id,space_id AS spaceId,kind,parent_id AS parentId,database_id AS databaseId,
-  title,content,icon,position,version,created_by AS createdBy,created_at AS createdAt,updated_at AS updatedAt`
+  title,content,icon,cover,full_width AS fullWidth,position,version,created_by AS createdBy,created_at AS createdAt,updated_at AS updatedAt`
 
 /** Ancestor trash and collection trash hide every entry point, including search and relation chips. */
 export function liveItemSql(alias = 'data_items'): string {
@@ -72,7 +72,7 @@ export async function requireItem(
       .first<{ archivedAt: string | null }>()
     if (db?.archivedAt) fail(409, 'database_archived', 'Restore the database before changing it')
   }
-  return { ...item, content: sanitizeDocumentHtml(item.content) }
+  return { ...item, fullWidth: Boolean(item.fullWidth), content: sanitizeDocumentHtml(item.content) }
 }
 
 /** SQL twin of authorizeItem for lists: filter before counts, pagination and title disclosure. */

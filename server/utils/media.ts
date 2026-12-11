@@ -5,6 +5,8 @@ import {
   type MediaItemDTO, type MediaPageDTO, type MediaTakenSource, type MediaUploadInput, type MediaVisibility,
 } from '../../shared/media'
 import { channelPath } from '../../shared/paths'
+import { itemPath } from '../../shared/data-items'
+import { readableItemSql } from './item-access'
 import { readServerSetting } from '../../shared/server-settings'
 import { creationSpaceId, reachableSpaceIds, spaceSql } from '../../shared/spaces'
 import type { ZugoidEnv } from '../../workers/env'
@@ -232,10 +234,11 @@ export async function deleteMedia(env: ZugoidEnv, member: ServerMembership, id: 
 }
 
 /** A page of the timeline, newest first. */
-export async function listMedia(env: ZugoidEnv, member: ServerMembership, source: 'mine' | 'space' | 'chats', cursorText?: string): Promise<MediaPageDTO> {
+export async function listMedia(env: ZugoidEnv, member: ServerMembership, source: 'mine' | 'space' | 'chats' | 'data', cursorText?: string): Promise<MediaPageDTO> {
   const cursor = decodeMediaCursor(cursorText)
   if (cursorText && !cursor) fail(400, 'bad_request', 'Invalid cursor')
   if (source === 'chats') return listChatMedia(env, member, cursor)
+  if (source === 'data') return listDataMedia(env, member, cursor)
   const where = source === 'mine' ? 'owner_id = ?1' : "owner_id <> ?1 AND visibility = 'space'"
   const rows = await env.DB.prepare(`SELECT ${COLUMNS} FROM media_items
     WHERE space_id IN (${spaceSql(member.authorization)}) AND ${where}
@@ -287,6 +290,49 @@ async function listChatMedia(env: ZugoidEnv, member: ServerMembership, cursor: {
       durationMs: null, takenAt: row.createdAt, takenAtSource: 'upload', visibility: 'space', mine: row.uploaderId === member.user.id,
       url: `/api/files/${row.id}`, thumbUrl: null,
       message: { channelId: row.channelId, messageId: row.messageId, path: `${channelPath(row.rootId, row.channelId === row.rootId ? undefined : row.channelId)}?message=${encodeURIComponent(row.messageId)}` },
+    })),
+    nextCursor: list.length > MEDIA_PAGE && last ? encodeMediaCursor(last.createdAt, last.id) : null,
+  }
+}
+
+type DataMediaRow = {
+  id: string; filename: string; contentType: string; sizeBytes: number; width: number | null; height: number | null
+  thumbR2Key: string | null; createdAt: string; uploaderId: string
+  itemId: string; itemTitle: string; itemKind: 'page' | 'canvas'
+}
+
+/** Photos and videos attached to readable Data pages, records and canvases. */
+async function listDataMedia(env: ZugoidEnv, member: ServerMembership, cursor: { takenAt: string; id: string } | null): Promise<MediaPageDTO> {
+  const rows = await env.DB.prepare(`SELECT a.id, a.filename, a.content_type AS contentType, a.size_bytes AS sizeBytes,
+      a.width, a.height, a.thumb_r2_key AS thumbR2Key, a.created_at AS createdAt, a.uploader_id AS uploaderId,
+      i.id AS itemId, i.title AS itemTitle, i.kind AS itemKind
+    FROM item_attachments a
+    JOIN data_items i ON i.id = a.item_id
+    WHERE (a.content_type LIKE 'image/%' OR a.content_type LIKE 'video/%')
+      AND ${readableItemSql(member.authorization, 'i')}
+      AND (?1 = 0 OR a.created_at < ?2 OR (a.created_at = ?2 AND a.id < ?3))
+    ORDER BY a.created_at DESC, a.id DESC LIMIT ?4`)
+    .bind(cursor ? 1 : 0, cursor?.takenAt ?? '', cursor?.id ?? '', MEDIA_PAGE + 1).all<DataMediaRow>()
+  const list = rows.results ?? []
+  const page = list.slice(0, MEDIA_PAGE)
+  const last = page.at(-1)
+  return {
+    items: page.map(row => ({
+      id: row.id,
+      filename: row.filename,
+      contentType: row.contentType,
+      sizeBytes: row.sizeBytes,
+      width: row.width,
+      height: row.height,
+      durationMs: null,
+      takenAt: row.createdAt,
+      takenAtSource: 'upload',
+      visibility: 'space',
+      mine: row.uploaderId === member.user.id,
+      url: `/api/item-files/${row.id}`,
+      thumbUrl: row.thumbR2Key ? `/api/item-files/${row.id}/thumb` : null,
+      message: null,
+      item: { id: row.itemId, title: row.itemTitle || 'Untitled', kind: row.itemKind, path: itemPath(row.itemId) },
     })),
     nextCursor: list.length > MEDIA_PAGE && last ? encodeMediaCursor(last.createdAt, last.id) : null,
   }

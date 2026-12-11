@@ -5,7 +5,7 @@ import { refDebounced } from '@vueuse/core'
 import type { DataReferenceType, DataSearchHit, DataReferences } from '~~/shared/data-search'
 import { itemPath } from '~~/shared/data-items'
 import { databasePath, boardPath } from '~~/shared/paths'
-const props = defineProps<{ type: DataReferenceType; id: string; writable?: boolean }>()
+const props = withDefaults(defineProps<{ type: DataReferenceType; id: string; writable?: boolean; borderless?: boolean }>(), { writable: false, borderless: false })
 const { api } = useApi()
 const { serverId } = useServer()
 const qc = useQueryClient()
@@ -34,8 +34,15 @@ async function change(hit: DataSearchHit, remove = false) {
 }
 </script>
 <template>
-  <section class="mt-5 space-y-3 rounded-lg border border-default p-3" aria-label="Linked resources">
-    <div class="flex items-center justify-between"><h3 class="text-sm font-medium">Links</h3><UButton v-if="writable" label="Add link" icon="i-ph-link" size="xs" variant="ghost" @click="adding = !adding" /></div>
+  <section
+    class="space-y-2.5"
+    :class="borderless ? 'border-t border-default/60 pt-4' : 'mt-5 rounded-lg border border-default p-3'"
+    aria-label="Linked resources"
+  >
+    <div class="flex items-center justify-between">
+      <h3 :class="borderless ? 'text-xs font-medium text-muted' : 'text-sm font-medium'">Links</h3>
+      <UButton v-if="writable" label="Add link" icon="i-ph-link" size="xs" color="neutral" variant="ghost" @click="adding = !adding" />
+    </div>
     <UAlert v-if="error || references.error.value || search.error.value" :description="error || errorMessage(references.error.value || search.error.value)" color="error" />
     <template v-for="direction in (['outgoing', 'incoming'] as const)" :key="direction">
       <p v-if="direction === 'incoming' && references.data.value?.incoming.length" class="text-xs text-muted">Linked from</p>

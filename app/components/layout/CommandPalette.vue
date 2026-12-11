@@ -47,6 +47,8 @@ const groups = computed<CommandPaletteGroup[]>(() => {
     link('Inbox', 'i-ph-tray', '/inbox'), link('Chat', 'i-ph-chats-circle', '/channels'),
     ...(canAnyProject(Permission.readTasks) ? [link('Tasks', 'i-ph-kanban', '/projects/board'), link('My tasks', 'i-ph-user-check', '/projects/my-tasks')] : []),
     ...(can(Permission.readData) ? [link('Data', 'i-ph-stack', '/data')] : []),
+    link('Media', 'i-ph-images', '/media'),
+    ...(can(Permission.useGadgets) || can(Permission.manageGadgets) ? [link('Apps', 'i-ph-puzzle-piece', '/apps')] : []),
     ...(canAnyProject(Permission.readProjects) ? [link('Factory', 'i-ph-git-branch', '/projects')] : []),
     link('Contacts', 'i-ph-address-book', '/customers'),
     link('Mailboxes', 'i-ph-envelope-simple', '/mail'),
@@ -56,6 +58,10 @@ const groups = computed<CommandPaletteGroup[]>(() => {
   const actions = [
     ...(canAnyProject(Permission.writeTasks) ? [link('Create task', 'i-ph-plus', '/projects/board?create=1')] : []),
     ...(can(Permission.writeData) ? [action('Create page', 'i-ph-file-plus', () => { nav.createDocumentOpen.value = true })] : []),
+    ...(can(Permission.manageDatabases) ? [
+      action('Create database', 'i-ph-table', () => { nav.createDatabaseOpen.value = true }),
+      action('Create canvas', 'i-ph-selection-background', () => { nav.createCanvasOpen.value = true }),
+    ] : []),
     ...(route.path.startsWith('/channels/') ? [action('Search this conversation', 'i-ph-magnifying-glass', () => { ui.searchOpen = true })] : []),
     action('Copy link to this page', 'i-ph-link', () => { void copyPageLink() }),
   ]
