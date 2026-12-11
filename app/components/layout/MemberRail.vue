@@ -147,6 +147,7 @@ function roleLabel(name: string) {
       label="Resize right panel"
     />
     <header
+      v-if="!isOverlay || activeTab !== 'threads' || !$slots.thread"
       class="df-top-row flex shrink-0 items-stretch border-b border-default bg-muted dark:bg-black"
     >
       <UButton

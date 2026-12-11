@@ -38,7 +38,7 @@ const statusLabel = computed(() => {
         <span class="text-[11px] font-medium leading-3 text-muted">Account</span>
       </button>
     </div>
-    <div v-else class="df-panel flex h-[var(--df-footer-row-height)] items-center gap-0.5 rounded-lg border border-default/80 px-1 shadow-sm">
+    <div v-else class="df-panel flex h-[var(--df-footer-row-height)] items-center gap-0.5 rounded-lg px-1">
       <button
         type="button"
         class="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-start hover:bg-elevated/80 focus-visible:outline-2 focus-visible:outline-primary"
