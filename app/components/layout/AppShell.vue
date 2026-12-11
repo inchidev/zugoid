@@ -3,6 +3,7 @@ import type { ServerSectionLink } from '~/composables/useServerSectionViews'
 import { hasServerNavigationMenu, serverNavigationSection, type ServerNavigationSection } from '~~/shared/server-navigation'
 import { useEventListener, useMounted } from '@vueuse/core'
 import { serverConnectionKey } from '../../composables/useServerSocket'
+import { useThreadNavigation } from '../../composables/useThreadNavigation'
 
 const ui = useUiStore()
 const props = defineProps<{
@@ -61,7 +62,9 @@ const open = computed(() => isMobile.value && (ui.mobilePane === 'channels' || s
 
 // Follow the router's live route: page-level routes miss child-only changes,
 // such as opening a thread of the current channel from the drawer.
-const liveRoute = useRouter().currentRoute
+const router = useRouter()
+const liveRoute = router.currentRoute
+const { closeThread } = useThreadNavigation()
 const hasMenu = computed(() => hasServerNavigationMenu(liveRoute.value.path))
 const section = computed(() => serverNavigationSection(liveRoute.value.path))
 const hasOwnRightPanel = computed(() => {
@@ -84,6 +87,38 @@ const mobileThreadOpen = computed(() => (
   && ui.threadParentId === liveRoute.value.params.channel
 ))
 const hubSection = ref<ServerNavigationSection | null>(null)
+let paneBeforeMenu: 'chat' | 'members' | 'assistant' = 'chat'
+watch(() => ui.mobilePane, (pane, previous) => {
+  if ((pane === 'channels' || pane === 'sections') && previous !== 'channels' && previous !== 'sections') {
+    paneBeforeMenu = previous
+  }
+}, { flush: 'sync' })
+
+const canGoBack = computed(() => open.value || mobileRightPanelOpen.value || historyHas('back'))
+const canGoForward = computed(() => !open.value && historyHas('forward'))
+
+function historyHas(direction: 'back' | 'forward') {
+  // Reading the current route makes the history capability update on navigation.
+  if (!liveRoute.value.path) return false
+  const target = router.options.history.state[direction]
+  return typeof target === 'string' && target.startsWith('/') && !target.startsWith('//')
+}
+
+function dismissMobileOverlay() {
+  if (open.value) closeNavigation()
+  else if (mobileThreadOpen.value) void closeThread(true)
+  else if (mobileRightPanelOpen.value) ui.mobilePane = 'chat'
+}
+
+function goBack() {
+  if (open.value || mobileRightPanelOpen.value) dismissMobileOverlay()
+  else if (historyHas('back')) router.back()
+}
+
+function goForward() {
+  if (canGoForward.value) router.forward()
+}
+
 function openHub(targetSection?: ServerNavigationSection | null) {
   hubSection.value = targetSection ?? section.value
   ui.mobilePane = 'channels'
@@ -158,7 +193,10 @@ watch([open, showSections, section], async ([isOpen], [wasOpen]) => {
 })
 
 watch(isMobile, (mobile) => {
-  if (!mobile) closeNavigation()
+  if (!mobile) {
+    hubSection.value = null
+    ui.mobilePane = 'chat'
+  }
 })
 
 const backdropOpacity = computed(() => (open.value ? 1 : 0))
@@ -189,7 +227,7 @@ function onKeydown(event: KeyboardEvent) {
 
 function closeNavigation() {
   hubSection.value = null
-  ui.mobilePane = 'chat'
+  ui.mobilePane = paneBeforeMenu
 }
 
 onMounted(() => window.addEventListener('keydown', onKeydown))
@@ -244,7 +282,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       />
       <div
         class="server-content flex min-h-0 min-w-0 flex-1 flex-col dark:bg-black"
-        :class="serverId && !keyboardOpen ? 'md:pb-[var(--df-safe-area-bottom)]' : 'pb-[var(--df-safe-area-bottom)]'"
+        :class="serverId && !keyboardOpen && ui.mobileNavigationMode === 'bar' ? 'md:pb-[var(--df-safe-area-bottom)]' : 'pb-[var(--df-safe-area-bottom)]'"
         :inert="open || (isMobile && ui.mobilePane === 'assistant')"
       >
         <slot />
@@ -254,9 +292,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         :server-id="serverId"
         :overlay="isMobile"
       />
+      <LayoutFloatingNavigation
+        v-if="serverId && isMobile && ui.mobileNavigationMode === 'floating' && !keyboardOpen"
+        :open="open"
+        :side="ui.floatingNavigationSide"
+        :above-composer="hasOwnRightPanel"
+        :can-back="canGoBack"
+        :can-forward="canGoForward"
+        :can-dismiss="open || mobileRightPanelOpen"
+        @toggle="toggleHub"
+        @back="goBack"
+        @forward="goForward"
+        @dismiss="dismissMobileOverlay"
+      />
     </div>
     <LayoutMobileNavigation
-      v-if="serverId && !keyboardOpen && !mobileThreadOpen"
+      v-if="serverId && !keyboardOpen && !mobileThreadOpen && ui.mobileNavigationMode === 'bar'"
       :views="navigation.views.value"
       :section="section"
       :hub-open="open"

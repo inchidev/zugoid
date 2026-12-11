@@ -5,6 +5,7 @@ import { hasPermission, Permission } from '~~/shared/permissions'
 import { channelPath } from '~~/shared/paths'
 import { threadTitle as messageThreadTitle } from '~~/shared/threads'
 import { PENDING_THREAD_PREFIX } from '~/stores/ui'
+import { useThreadNavigation } from '~/composables/useThreadNavigation'
 
 const props = defineProps<{
   overlay?: boolean
@@ -16,6 +17,7 @@ const props = defineProps<{
   agentId?: string
 }>()
 const ui = useUiStore()
+const { closeThread } = useThreadNavigation()
 const creating = computed(() => Boolean(ui.threadId?.startsWith(PENDING_THREAD_PREFIX)))
 // While the thread is being created there is nothing to load or connect to yet.
 const threadId = computed(() => creating.value ? '' : ui.threadId)
@@ -48,17 +50,8 @@ const parentChannel = computed(() => {
   const id = ui.threadParentId || ''
   return liveRoute.value.path.startsWith('/agents/') ? { id, type: 'dm', participants: [{ kind: 'agent' }] } : id
 })
-async function close() {
-  const parentId = ui.threadParentId
-  const parentPath = channelPath(parentChannel.value)
-  ui.threadId = null
-  ui.threadParentId = null
-  if (liveRoute.value.params.threadId && parentId) {
-    await navigateTo(parentPath, { replace: true })
-    // AppShell resets the pane on URL changes. Back still leads to the Threads list.
-    if (props.overlay && liveRoute.value.path === parentPath) ui.mobilePane = 'members'
-  }
-}
+const backLabel = computed(() => props.overlay && ui.threadReturn === 'channel' ? 'Back to channel' : 'Back to threads')
+function close() { void closeThread(Boolean(props.overlay)) }
 
 function onReply(id: string) {
   if (threadId.value) ui.startReply(threadId.value, id)
@@ -78,8 +71,8 @@ defineShortcuts({
       class="flex min-w-0 shrink-0 items-center gap-2 border-b border-default px-2"
       :class="overlay ? 'df-top-row' : 'py-1'"
     >
-      <UTooltip text="Back to threads">
-        <UButton class="size-10 shrink-0 justify-center md:size-8" size="sm" color="neutral" variant="ghost" icon="i-ph-arrow-left" aria-label="Back to threads" @click="close" />
+      <UTooltip :text="backLabel">
+        <UButton class="size-10 shrink-0 justify-center md:size-8" size="sm" color="neutral" variant="ghost" icon="i-ph-arrow-left" :aria-label="backLabel" @click="close" />
       </UTooltip>
       <span class="min-w-0 truncate text-sm font-semibold">{{ threadTitle }}</span>
       <ChatAttentionControls v-if="threadId" :channel-id="threadId" thread class="ml-auto" />

@@ -13,6 +13,7 @@ import { isConversationSearchShortcut } from '~~/shared/shortcuts'
 import { liveJoinLabel, liveKindFor, liveStartLabel } from '~~/shared/live'
 import { threadTitle } from '~~/shared/threads'
 import { useBrowserPageTitle } from '~/composables/useBrowserTabTitle'
+import { useThreadNavigation } from '~/composables/useThreadNavigation'
 import { PENDING_THREAD_PREFIX } from '~/stores/ui'
 
 const route = useRoute()
@@ -216,18 +217,28 @@ watch([serverId, channelId], () => {
 // The thread URL is a child of this page's route, and the page-level route does
 // not update when only the child changes, so follow the router's live route.
 // A thread in the URL opens it; no thread closes it, and so does changing channel.
-const liveRoute = useRouter().currentRoute
+const router = useRouter()
+const liveRoute = router.currentRoute
+const { openThread } = useThreadNavigation()
+const channelMessages = useTemplateRef('channelMessages')
+let restoreMessageScroll: (() => void) | undefined
 const linkedThread = computed(() => liveRoute.value.params.threadId ? String(liveRoute.value.params.threadId) : null)
-watch([channelId, linkedThread], ([channel, thread]) => {
+watch([channelId, linkedThread], ([channel, thread], previous) => {
+  const returnToList = !thread && previous?.[0] === channel && Boolean(previous[1]) && ui.threadReturn === 'threads'
   ui.threadId = thread
+  ui.threadParentId = thread ? channel : null
   if (thread) {
-    ui.threadParentId = channel
+    ui.threadReturn = router.options.history.state.threadReturn === 'threads' ? 'threads' : 'channel'
     ui.rightPanelOpen = true
     ui.rightPanelTab = 'threads'
-    // The shell closes its mobile drawers when the URL changes.
-    if (detailsOverlay.value) void nextTick(() => {
-      if (linkedThread.value === thread) ui.mobilePane = 'members'
-    })
+  }
+  // The shell resets its overlays on navigation. Restore the thread or its list.
+  if (detailsOverlay.value && (thread || returnToList)) void nextTick(() => {
+    if (linkedThread.value === thread && channelId.value === channel) ui.mobilePane = 'members'
+  })
+  if (!thread && previous?.[1]) {
+    if (previous[0] === channel && restoreMessageScroll) void nextTick(restoreMessageScroll)
+    restoreMessageScroll = undefined
   }
 }, { immediate: true })
 
@@ -314,9 +325,10 @@ function linkThreadToMessage(messageId: string, threadId: string) {
 }
 
 async function onThread(msg: MessageDTO) {
+  if (detailsOverlay.value && !linkedThread.value) restoreMessageScroll = channelMessages.value?.rememberScroll()
   ui.rightPanelOpen = true
   ui.rightPanelTab = 'threads'
-  if (detailsOverlay.value) ui.mobilePane = 'members'
+  ui.threadReturn = detailsOverlay.value ? 'channel' : 'threads'
   ui.threadParentId = channelId.value
   if (msg.threadId) {
     qc.setQueryData<InfiniteData<{ messages: MessageDTO[]; nextCursor: string | null; rootMessage?: MessageDTO | null }>>(
@@ -325,12 +337,14 @@ async function onThread(msg: MessageDTO) {
         pages: data.pages.map((page, index) => index === 0 ? { ...page, rootMessage: msg } : page),
       } : data,
     )
-    ui.threadId = msg.threadId
+    if (detailsOverlay.value) await openThread(msg.threadId, 'channel')
+    else ui.threadId = msg.threadId
     return
   }
   // Open the panel at once; creating the thread is a network round trip.
   const pendingId = `${PENDING_THREAD_PREFIX}${msg.id}`
   ui.pendingThreadTitle = threadTitle(msg.content, msg.attachments.map(item => item.filename), Object.fromEntries(members.value.map(member => [member.user.id, member.nickname || member.user.displayName])))
+  if (detailsOverlay.value) ui.mobilePane = 'members'
   ui.threadId = pendingId
   let res: { channel: { id: string }, created?: boolean }
   try {
@@ -340,7 +354,11 @@ async function onThread(msg: MessageDTO) {
     })
   }
   catch (error) {
-    if (ui.threadId === pendingId) ui.threadId = null
+    if (ui.threadId === pendingId) {
+      ui.threadId = null
+      ui.threadParentId = null
+      if (detailsOverlay.value) ui.mobilePane = 'chat'
+    }
     toast.add({ title: errorMessage(error), color: 'error' })
     return
   }
@@ -352,7 +370,10 @@ async function onThread(msg: MessageDTO) {
     })
   }
   linkThreadToMessage(msg.id, res.channel.id)
-  if (ui.threadId === pendingId) ui.threadId = res.channel.id
+  if (ui.threadId === pendingId) {
+    if (detailsOverlay.value) await openThread(res.channel.id, 'channel')
+    else ui.threadId = res.channel.id
+  }
   void qc.invalidateQueries({ queryKey: ['threads', channelId.value] })
   void qc.invalidateQueries({ queryKey: ['channels'] })
   void qc.invalidateQueries({ queryKey: ['dms'] })
@@ -511,6 +532,7 @@ defineShortcuts({
       />
       <ChatMessageList
         v-else
+        ref="channelMessages"
         can-mark-unread
         :channel-id="channelId"
         :members="members"

@@ -145,6 +145,16 @@ const themes = [
   { label: 'Sync with computer', value: 'system', description: 'Match the OS' },
 ]
 
+const mobileNavigationModes = [
+  { label: 'Bottom bar', value: 'bar', description: 'Switch sections from the bottom of the screen.' },
+  { label: 'Floating button', value: 'floating', description: 'Tap for sections. Swipe for back, forward or close.' },
+  { label: 'Top-left menu', value: 'header', description: 'Open the menu from the header.' },
+]
+const floatingNavigationSides = [
+  { label: 'Left', value: 'left' },
+  { label: 'Right', value: 'right' },
+]
+
 async function onSaveName(event: FormSubmitEvent<Schema>) {
   savingName.value = true
   try {
@@ -525,6 +535,21 @@ const serverSettingsSwitch = computed(() => (
         </div>
         <USwitch v-model="ui.sectionIconsOnly" aria-label="Icons-only sidebar" />
       </div>
+      <URadioGroup
+        v-model="ui.mobileNavigationMode"
+        class="mt-4"
+        legend="Mobile navigation"
+        variant="card"
+        :items="mobileNavigationModes"
+      />
+      <URadioGroup
+        v-if="ui.mobileNavigationMode === 'floating'"
+        v-model="ui.floatingNavigationSide"
+        class="mt-4"
+        legend="Floating button side"
+        orientation="horizontal"
+        :items="floatingNavigationSides"
+      />
       <h2 class="mt-8 mb-3 text-xs font-bold uppercase tracking-wide text-muted">Message Display</h2>
       <div class="flex items-start justify-between gap-6 py-2">
         <div>

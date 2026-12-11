@@ -5,7 +5,7 @@ import { triggerHaptic } from '~/utils/haptics'
 const ui = useUiStore()
 const route = useRouter().currentRoute
 const section = computed(() => serverNavigationSection(route.value.path))
-const chat = computed(() => section.value === 'chat')
+const chat = computed(() => section.value === 'chat' && ui.mobileNavigationMode !== 'header')
 
 function openMenu() {
   triggerHaptic('light')
@@ -15,7 +15,7 @@ function openMenu() {
 
 <template>
   <UButton
-    v-if="section"
+    v-if="section && ui.mobileNavigationMode !== 'floating'"
     :icon="chat ? 'i-ph-arrow-left' : 'i-ph-list'"
     color="neutral"
     variant="ghost"

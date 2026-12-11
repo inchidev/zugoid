@@ -264,6 +264,7 @@ watch(nav.inviteOpen, (open) => {
       :can-open-server-settings="canOpenServerSettings"
       :open="Boolean(mobileHubOpen)"
       :active-section="mobileHubSection ?? section"
+      :compact-menu="ui.mobileNavigationMode !== 'bar'"
       @close="emit('closeMobileHub')"
       @select-resource="emit('selectResource', $event)"
       @update:active-section="emit('updateMobileHubSection', $event)"
