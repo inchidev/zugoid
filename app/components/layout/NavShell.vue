@@ -272,8 +272,8 @@ watch(nav.inviteOpen, (open) => {
     <!-- Desktop: clean 2-column sidebar (section rail + resource menu), no duplicate server icon -->
     <div v-else class="flex min-h-0 flex-1">
       <div
-        class="flex min-h-0 flex-col bg-muted pt-[var(--df-safe-area-top)] dark:bg-black"
-        :class="hasMenu ? 'w-[72px] flex-none border-e border-default' : 'min-w-0 flex-1'"
+        class="flex min-h-0 flex-col bg-muted pt-[var(--df-section-rail-top)] dark:bg-black"
+        :class="hasMenu ? 'w-[var(--df-section-rail-width)] flex-none border-e border-default' : 'min-w-0 flex-1'"
       >
         <div class="flex shrink-0 items-center justify-center px-1 pt-1">
           <UDropdownMenu :items="serverItems" :ui="{ content: 'w-60' }">

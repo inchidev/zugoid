@@ -287,18 +287,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   will-change: transform;
 }
 
-/* Wider screens: a fixed 72px rail plus the selected section's resizable menu. */
+/* Wider screens: a section rail plus the selected section's resizable menu. */
 @media (min-width: 768px) {
   .channel-drawer {
     position: relative;
     z-index: auto;
-    width: calc(72px + var(--channel-pane-width, 240px));
+    width: calc(var(--df-section-rail-width) + var(--channel-pane-width, 240px));
     transform: none;
     transition: none;
   }
 
   .channel-drawer.rail-only {
-    width: 72px;
+    width: var(--df-section-rail-width);
   }
 }
 

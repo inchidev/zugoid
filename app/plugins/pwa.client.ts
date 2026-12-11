@@ -134,6 +134,10 @@ export default defineNuxtPlugin((nuxtApp) => {
     catch { /* The reload still asks the network for anything the cache no longer holds. */ }
     location.reload()
   }
+  useEventListener(window, 'zugoid:native-reload', (event) => {
+    event.preventDefault()
+    void reloadLatest()
+  })
   nuxtApp.hook('app:chunkError', () => { error.value = 'Some app files are unavailable. Reconnect and check for an update.' })
   return { provide: { pwa: { waiting, updating, error, update, check, reloadLatest } } }
 })
