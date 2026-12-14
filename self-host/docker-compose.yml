@@ -6,7 +6,7 @@ services:
   # Existing installations used a root-owned volume. Prepare it before the
   # unprivileged node starts, including after a cold restore.
   celld-perms:
-    image: alpine:3.24
+    image: alpine:3.25
     user: "0:0"
     restart: "no"
     network_mode: none
@@ -19,7 +19,7 @@ services:
     command: ["chown", "-R", "10001:10001", "/data"]
 
   rustfs-perms:
-    image: alpine:3.24
+    image: alpine:3.25
     user: "0:0"
     restart: "no"
     volumes:
