@@ -101,7 +101,11 @@ jobs:
           mkdir -p .installer/runtime
           docker buildx build --platform linux/amd64 --target vps --load -f self-host/Dockerfile -t "zugoid-vps:${RELEASE_VERSION}" .
           test "$(docker image inspect "zugoid-vps:${RELEASE_VERSION}" --format '{{.Os}}/{{.Architecture}}')" = linux/amd64
-          docker save "zugoid-vps:${RELEASE_VERSION}" | gzip -1 > .installer/runtime/zugoid-runtime-linux-amd64.tar.gz
+          livekit_image="$(cat self-host/livekit-image.txt)"
+          docker pull --platform linux/amd64 "$livekit_image"
+          docker tag "$livekit_image" "zugoid-vps-livekit:${RELEASE_VERSION}"
+          test "$(docker image inspect "zugoid-vps-livekit:${RELEASE_VERSION}" --format '{{.Os}}/{{.Architecture}}')" = linux/amd64
+          docker save "zugoid-vps:${RELEASE_VERSION}" "zugoid-vps-livekit:${RELEASE_VERSION}" | gzip -1 > .installer/runtime/zugoid-runtime-linux-amd64.tar.gz
           node scripts/build-vps-release.mjs
           node scripts/build-factory-release.mjs
       - name: Build the complete versioned Server bundle

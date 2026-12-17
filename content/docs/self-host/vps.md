@@ -16,7 +16,7 @@ This page is the operator reference. For a short first install, see [Install on 
 - A dedicated **amd64** VPS running Debian 12 or 13, or Ubuntu 22.04 or 24.04. VPS releases support Linux amd64 only.
 - At least 2 GiB RAM and 5 GiB free disk.
 - A domain whose A/AAAA records point at the VPS. A domain is required; there is no automatic IP-based hostname.
-- Inbound TCP 80 and 443 open. UDP 443 is optional (HTTP/3).
+- Inbound TCP 80 and 443 for HTTPS. UDP 443 is optional (HTTP/3). Open TCP 7881 and UDP 7882 in the VPS firewall for calls.
 - `bash`, `curl`, CA certificates and the standard core utilities.
 
 The script installs missing `jq`, OpenSSL and iproute2. If Docker is missing, it installs Docker Engine and Compose from Docker's official apt repository. An existing Docker must be Engine 24 or newer with Compose 2.24.4 or newer; it is never replaced. Snap Docker and remote Docker daemons are refused.
@@ -36,7 +36,7 @@ curl -fsSL https://zugoid.com/install.sh | sudo env \
 
 The **VPS** tab on the [Create page](https://zugoid.com/create?tab=vps) builds the same command from your domain and Owner username.
 
-The downloaded script pins its exact version, Git commit and the SHA-256 of the runtime image and Compose files. It never builds source on the VPS. A checksum failure stops the script before it installs packages, loads an image or writes any installation files.
+The downloaded script pins its exact version, Git commit and the SHA-256 of the runtime images and Compose files. It never builds source on the VPS. A checksum failure stops the script before it installs packages, loads an image or writes any installation files.
 
 When it finishes, the installer waits for the Server to be healthy and checks its public address, version and UUID. If the Server has no Owner yet, it prints a private link ending in `/setup#claim=…`. Open it, choose the Owner password, then invite a member.
 
@@ -66,6 +66,12 @@ For a prerelease (alpha, beta or rc), add `ZUGOID_CHANNEL=prerelease`. Checksums
 - A generated `SERVER_ID` UUIDv4 in `.env`. It names the Server, its resources and its backups.
 
 Running the same installer again restarts and verifies the Server without changing `.env`, credentials, volumes or UUID. To move to another version, use `zugoid upgrade`. If an install fails, the private configuration is kept so you can fix DNS, firewall or settings and rerun the same script.
+
+### Calls and Compute
+
+A new installation includes LiveKit. Signaling uses `/livekit/` on the Server's HTTPS address. Media reaches LiveKit directly on TCP 7881 or UDP 7882, so open those ports in the VPS firewall. The installer generates LiveKit credentials, saves them in `.env` and takes the media IPv4 address from the Server's A record. Set `ZUGOID_LIVEKIT_IP` explicitly if the domain has several A records or the published media address differs. On restore, the installer resolves the address again. Set `ZUGOID_LIVEKIT=false` on first install if you plan to [connect your own LiveKit](../guides/calls.md).
+
+Selecting Compute on `/create` also installs a node when the host meets its requirements, including 2 GiB of available RAM and 17 GiB of free disk after the Server starts. If the host falls short, the Server still starts. Free capacity and rerun the same install command with Compute selected. See [Compute nodes](compute-nodes.md).
 
 ## Everyday commands
 

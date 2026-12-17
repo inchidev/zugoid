@@ -27,7 +27,7 @@ dir=${JSON.stringify(directory)}
 stage=${JSON.stringify(stage)}
 pinned_version=${version}
 channel=stable
-ZUGOID_DOMAIN=127.0.0.1 ZUGOID_ADMIN_USERNAME=owner ZUGOID_NO_TLS=true ZUGOID_HTTP_PORT=8081 ZUGOID_HTTPS_PORT=8444
+ZUGOID_DOMAIN=127.0.0.1 ZUGOID_LIVEKIT_IP=127.0.0.1 ZUGOID_ADMIN_USERNAME=owner ZUGOID_NO_TLS=true ZUGOID_HTTP_PORT=8081 ZUGOID_HTTPS_PORT=8444
 configure_new
 sed -n "s/^ZUGOID_BIND='\\(.*\\)'/\\1/p" "$stage/.env"
 `)
@@ -37,7 +37,7 @@ dir=${JSON.stringify(directory)}
 stage=${JSON.stringify(stage)}
 pinned_version=${version}
 channel=stable
-ZUGOID_DOMAIN=example.com ZUGOID_ADMIN_USERNAME=owner ZUGOID_NO_TLS=false
+ZUGOID_DOMAIN=example.com ZUGOID_LIVEKIT_IP=192.0.2.10 ZUGOID_ADMIN_USERNAME=owner ZUGOID_NO_TLS=false
 configure_new
 sed -n "s/^ZUGOID_BIND='\\(.*\\)'/\\1/p" "$stage/.env"
 `)
@@ -61,29 +61,36 @@ it.skipIf(process.platform !== 'linux')('creates a missing lock directory and na
   } finally { rmSync(directory, { recursive: true, force: true }) }
 })
 
-it('reports a rerun Factory request and keeps a failed optional Factory from failing the Server install', () => {
-  const notice = run(`
-dir=/opt/missing
-ZUGOID_FACTORY=true
-factory_rerun_notice
-`)
-  expect(notice).toContain('sudo zugoid factory enable --trust-shared-kernel')
-  const quiet = run(`
-dir=$(mktemp -d)
-mkdir -p "$dir/factory"
-printf 'ZUGOID_WORKSPACE_IMAGE=sha256:${'a'.repeat(64)}\\n' > "$dir/factory/factory.env"
-ZUGOID_FACTORY=true
-factory_rerun_notice
-`)
-  expect(quiet).toBe('')
-  const installed = run(`
-factory_command() { fail 'No such image: sha256:${'c'.repeat(64)}'; }
-ZUGOID_FACTORY=true
+it('retries a skipped Compute Node on installer rerun and keeps the Server running if it fails', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'zugoid-compute-retry-'))
+  try {
+    writeFileSync(join(directory, '.zugoid-managed'), 'fixture')
+    const rerun = `
+dir=${JSON.stringify(directory)}
 pinned_version=${version}
-enable_optional_factory
-`)
-  expect(installed).toContain('Server installed. Optional Factory did not start.')
-  expect(installed).toContain('--no-systemd')
+ZUGOID_FACTORY=true
+preflight() { :; }
+validate_dir() { :; }
+lock_installation() { :; }
+load_installation() { version=$pinned_version; }
+ensure_docker() { :; }
+check_owned_volumes() { :; }
+compose_up() { :; }
+health() { :; }
+install() { :; }
+enable_host_updater() { :; }
+print_result() { :; }
+factory_command() { say 'Attempting Compute'; fail 'Compute needs 2 GiB available RAM'; }
+install_server
+`
+    const retried = run(rerun)
+    expect(retried).toContain('Attempting Compute')
+    expect(retried).toContain('Server installed. Optional Factory did not start.')
+    expect(retried).toContain('--no-systemd')
+    mkdirSync(join(directory, 'factory'))
+    writeFileSync(join(directory, 'factory/factory.env'), '')
+    expect(run(rerun)).not.toContain('Attempting Compute')
+  } finally { rmSync(directory, { recursive: true, force: true }) }
 })
 
 it('prints progress while Server containers are still starting', () => {

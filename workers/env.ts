@@ -113,6 +113,7 @@ export type ZugoidEnv = {
   LIVEKIT_URL?: string
   LIVEKIT_API_KEY?: string
   LIVEKIT_API_SECRET?: string
+  ZUGOID_MANAGED_LIVEKIT?: string
   AUTH_SECRET?: string
   /** '1' lets a request ask for a Server-Timing header and a request.timing log line (Zugoid-Timing: 1 or a zugoid_timing=1 cookie). */
   SERVER_TIMING?: string

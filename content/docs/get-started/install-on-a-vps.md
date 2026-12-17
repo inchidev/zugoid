@@ -12,7 +12,7 @@ This page is the short path. For operations, backups, restore and configuration,
 
 - A dedicated **amd64** VPS with Debian 12 or 13, or Ubuntu 22.04 or 24.04, at least 2 GiB RAM and 5 GiB free disk.
 - A **domain** whose A/AAAA records point at the VPS. A domain is required; there is no fallback hostname.
-- Inbound TCP ports **80** and **443** open.
+- Inbound TCP ports **80** and **443** for HTTPS, plus **TCP 7881** and **UDP 7882** for calls.
 - Root access (`sudo`).
 
 If Docker is missing, the installer installs Docker Engine and Compose from Docker's official repository. An existing Docker needs Engine 24 or newer and Compose 2.24.4 or newer; it is never replaced.
@@ -36,7 +36,7 @@ curl -fsSL https://zugoid.com/install.sh | sudo env \
 
 ## 2. Run it on the VPS
 
-Run the command on the VPS as root. The installer verifies the release, sets up the Server in `/opt/zugoid`, waits for HTTPS and checks that the Server answers at your domain.
+Run the command on the VPS as root. The installer verifies the release, starts the Server and LiveKit, and checks HTTPS at your domain. If you selected Compute, the installer checks available RAM and disk after starting the Server. If there is too little, you can free capacity and run the same command again.
 
 When it finishes, it prints a private link ending in `/setup#claim=…`.
 

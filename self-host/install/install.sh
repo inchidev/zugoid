@@ -228,6 +228,17 @@ check_owned_volumes() {
     fi
   done
 }
+livekit_ip() {
+  local origin=$1 domain ip
+  domain=${origin#*://}; domain=${domain%%:*}
+  ip=${ZUGOID_LIVEKIT_IP:-}
+  if [[ -z $ip ]]; then
+    ip=$(getent ahostsv4 "$domain" | awk '$2 == "STREAM" {print $1}' | sort -u) || true
+  fi
+  [[ $ip =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] && awk -F. '$1 > 255 || $2 > 255 || $3 > 255 || $4 > 255 { exit 1 }' <<< "$ip" ||
+    fail "LiveKit needs one IPv4 address for $domain. Point its A record at this VPS or set ZUGOID_LIVEKIT_IP to the VPS public IPv4."
+  printf '%s' "$ip"
+}
 configure_new() {
   local domain=${ZUGOID_DOMAIN:-} admin=${ZUGOID_ADMIN_USERNAME:-owner} no_tls=${ZUGOID_NO_TLS:-false} scheme=https origin address
   [[ $admin =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{1,30}[a-zA-Z0-9]$ ]] || fail 'ZUGOID_ADMIN_USERNAME must be 3 to 32 letters, digits, dots, hyphens or underscores.'
@@ -255,6 +266,21 @@ configure_new() {
   put_env PUBLIC_ORIGIN "$origin" "$stage/.env"
   put_env ZUGOID_ORIGINS "$origin" "$stage/.env"
   put_env ZUGOID_SITE_ADDRESS "$address" "$stage/.env"
+  case ${ZUGOID_LIVEKIT:-true} in
+    true)
+      local rtc_ip api_key api_secret
+      rtc_ip=$(livekit_ip "$origin") || exit 1
+      api_key=$(openssl rand -hex 12)
+      api_secret=$(openssl rand -hex 32)
+      put_env COMPOSE_PROFILES livekit "$stage/.env"
+      put_env ZUGOID_MANAGED_LIVEKIT true "$stage/.env"
+      put_env ZUGOID_LIVEKIT_IP "$rtc_ip" "$stage/.env"
+      put_env LIVEKIT_API_KEY "API$api_key" "$stage/.env"
+      put_env LIVEKIT_API_SECRET "$api_secret" "$stage/.env"
+      ;;
+    false) ;;
+    *) fail 'ZUGOID_LIVEKIT must be true or false.' ;;
+  esac
   local bind=0.0.0.0
   if [[ $no_tls == true && $domain == 127.0.0.1 ]]; then bind=127.0.0.1; fi
   put_env ZUGOID_BIND "$bind" "$stage/.env"
@@ -290,10 +316,22 @@ check_origin() {
   done
   return 1
 }
+livekit_answers() {
+  local reply
+  reply=$(curl --fail --silent --proto '=http,https' --connect-timeout 3 --max-time 5 --max-filesize 32 "$1/livekit/" -o -) && [[ $reply == OK ]]
+}
 health() {
   local origin
   origin=$(get_env PUBLIC_ORIGIN)
   check_origin "$origin" "${1:-$pinned_version}" || fail "Gateway discovery failed at $origin. Check DNS/firewall/certificates; inspect with: ZUGOID_DIR=$dir $dir/zugoid logs"
+  if [[ $(get_env ZUGOID_MANAGED_LIVEKIT) == true ]]; then
+    local attempt
+    for ((attempt = 0; attempt < 15; attempt++)); do
+      if livekit_answers "$origin"; then return 0; fi
+      sleep 1
+    done
+    fail "LiveKit signaling did not answer at $origin/livekit/. Inspect with: ZUGOID_DIR=$dir $dir/zugoid logs"
+  fi
 }
 domain_origins() {
   local primary item
@@ -450,6 +488,9 @@ print_result() {
     say "Sign in as $(get_env ADMIN_USERNAME) with ZUGOID_ADMIN_PASSWORD."
   fi
   say 'Keep an encrypted off-host copy of .env and backups. Operations: zugoid status | logs | backup | upgrade | restore | domain | uninstall'
+  if [[ $(get_env ZUGOID_MANAGED_LIVEKIT) == true ]]; then
+    say 'LiveKit signaling is ready. Allow inbound TCP 7881 and UDP 7882 in the provider firewall for calls.'
+  fi
 }
 backup_stack() {
   check_owned_volumes
@@ -620,7 +661,7 @@ install_server() {
     install -m 700 "$dir/zugoid" /usr/local/bin/zugoid
     enable_host_updater
     print_result
-    factory_rerun_notice
+    if [[ ! -f $dir/factory/factory.env ]]; then enable_optional_factory; fi
     return
   fi
   [[ ! -e $dir || ( -d $dir && -z $(ls -A "$dir") ) ]] || fail 'ZUGOID_DIR exists and is not an empty directory or a managed installation.'
@@ -634,6 +675,13 @@ install_server() {
   for port in "$(sed -n "s/^ZUGOID_HTTP_PORT='\(.*\)'/\1/p" "$stage/.env")" "$(sed -n "s/^ZUGOID_HTTPS_PORT='\(.*\)'/\1/p" "$stage/.env")"; do
     [[ -z $(ss -H -ltnu "sport = :$port") ]] || fail "Port $port is occupied; free it before installing."
   done
+  if grep -Fxq "ZUGOID_MANAGED_LIVEKIT='true'" "$stage/.env"; then
+    [[ -z $(ss -H -ltn 'sport = :7881') && -z $(ss -H -lun 'sport = :7882') ]] ||
+      fail 'LiveKit requires free ports TCP 7881 and UDP 7882. Free them or install with ZUGOID_LIVEKIT=false.'
+    if grep -Eq "^ZUGOID_(HTTP|HTTPS)_PORT='7881'$|^ZUGOID_HTTPS_PORT='7882'$" "$stage/.env"; then
+      fail 'The configured gateway ports overlap the LiveKit media ports.'
+    fi
+  fi
   ensure_docker
   local key
   for key in "${volume_keys[@]}" celld-data rustfs-data; do
@@ -714,8 +762,11 @@ restore_server() {
   unpack_backup "$1"
   ensure_prerequisites
   # Download/verify/load the backup's pinned version before any data is restored.
-  local restore_version hash
+  local restore_version hash rtc_ip=''
   restore_version=$(jq -er .version "$stage/restore/zugoid-release.json")
+  if [[ $(dir="$stage/restore"; get_env ZUGOID_MANAGED_LIVEKIT) == true ]]; then
+    rtc_ip=$(livekit_ip "$(dir="$stage/restore"; get_env PUBLIC_ORIGIN)") || exit 1
+  fi
   release_metadata "$restore_version"
   validate_metadata "$restore_version"
   hash=$(manifest_hash zugoid-runtime-linux-amd64.tar.gz)
@@ -726,6 +777,7 @@ restore_server() {
   [[ $(docker image inspect "zugoid-vps:$restore_version" --format '{{.Os}}/{{.Architecture}}') == linux/amd64 ]] || fail 'Runtime image architecture mismatch'
   install -m 700 -d "$dir"
   restore_files
+  if [[ -n $rtc_ip ]]; then replace_env ZUGOID_LIVEKIT_IP "$rtc_ip" "$dir/.env"; fi
   load_installation
   restore_volumes
   compose_up
@@ -779,11 +831,6 @@ upgrade_factory() {
   # The Server is upgraded and healthy; a failed Node replacement must not roll it back.
   if ! (trap - EXIT; factory_command enable --trust-shared-kernel); then
     say 'Server upgraded. The local Compute Node was not replaced and gets no work until it is. Retry with: sudo zugoid compute enable --trust-shared-kernel'
-  fi
-}
-factory_rerun_notice() {
-  if [[ ${ZUGOID_FACTORY:-false} == true && ! -f $dir/factory/factory.env ]]; then
-    say 'ZUGOID_FACTORY=true was set, but this installation has no Factory executor yet. Enable it with: sudo zugoid factory enable --trust-shared-kernel'
   fi
 }
 enable_optional_factory() {
@@ -994,6 +1041,7 @@ doctor_ok() { printf 'OK   %s\n' "$*"; }
 doctor_fail() { printf 'FAIL %s\n' "$*"; doctor_failed=1; }
 doctor_server() {
   local doctor_failed=0 tool key value config_ok=true daemon_ok=true service origins origin code server_id rows
+  local -a services=(zugoid gateway)
   for tool in docker jq curl timeout; do
     if ! type -P "$tool" >/dev/null; then doctor_fail "Missing prerequisite: $tool"; fi
   done
@@ -1003,6 +1051,7 @@ doctor_server() {
     return 1
   fi
   load_installation
+  if [[ $(get_env ZUGOID_MANAGED_LIVEKIT) == true ]]; then services+=(livekit); fi
   for key in AUTH_SECRET SETUP_TOKEN ZUGOID_HOST_TOKEN SERVER_ID PUBLIC_ORIGIN ZUGOID_IMAGE; do
     if ! value=$(get_env "$key") || [[ -z $value ]]; then doctor_fail "Missing or duplicate setting: $key"; config_ok=false; fi
   done
@@ -1026,8 +1075,8 @@ doctor_server() {
   if [[ $config_ok == true && $daemon_ok == true ]]; then
     if rows=$(doctor_compose ps --all --format json 2>/dev/null) &&
       printf '%s' "$rows" | jq -es 'if length == 1 and (.[0] | type) == "array" then .[0] else . end' > "$stage/doctor-containers.json" 2>/dev/null; then
-      for service in zugoid gateway; do
-        if jq -e --arg service "$service" 'any(.[]; .Service == $service and .State == "running" and (if $service == "gateway" then ((.Health // "") == "" or .Health == "healthy") else .Health == "healthy" end))' "$stage/doctor-containers.json" >/dev/null 2>&1; then
+      for service in "${services[@]}"; do
+        if jq -e --arg service "$service" 'any(.[]; .Service == $service and .State == "running" and (.Health == "healthy" or ($service != "zugoid" and (.Health // "") == "")))' "$stage/doctor-containers.json" >/dev/null 2>&1; then
           doctor_ok "$service container"
         else doctor_fail "$service is missing, stopped or unhealthy. Inspect with zugoid logs."; fi
       done
@@ -1060,6 +1109,10 @@ doctor_server() {
         else doctor_fail "$origin: discovery does not match this Server UUID, version or address."; fi
       done <<< "$origins"
     else doctor_fail 'Cannot read public addresses from .env.'; fi
+  fi
+  if [[ $config_ok == true && ${#services[@]} == 3 ]]; then
+    if livekit_answers "$(get_env PUBLIC_ORIGIN)"; then doctor_ok 'LiveKit signaling; verify media from a client on another network'
+    else doctor_fail 'LiveKit signaling did not answer through the public Server address.'; fi
   fi
   if [[ $doctor_failed == 0 ]]; then say 'Doctor passed. External reachability and off-host recovery still need operator verification.'
   else say 'Doctor found problems. No services or configuration were changed.'; fi

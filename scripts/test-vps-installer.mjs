@@ -37,7 +37,7 @@ const save = (name, value) => write(join(state, name), value);
 const envFile = path => Object.fromEntries(read(path, 'utf8').trim().split('\n').map(line => { const at = line.indexOf('='); return [line.slice(0,at), line.slice(at+1).replace(/^'|'$/g, '')] }));
 const die = (text) => { process.stderr.write(text + '\n'); process.exit(1); };
 if (tool === 'uname') { process.stdout.write(args[0] === '-s' ? 'Linux\n' : (process.env.ZUGOID_TEST_ARCH || 'x86_64') + '\n'); process.exit(); }
-if (tool === 'ss') process.exit();
+if (tool === 'ss') { if (get('media-port-busy') && args.at(-1) === 'sport = :7882') console.log('occupied'); process.exit(); }
 if (tool === 'curl') {
   const url = args.find(x => x.startsWith('https://') || x.startsWith('http://'));
   const out = args[args.indexOf('-o') + 1];
@@ -52,8 +52,13 @@ if (tool === 'curl') {
     const data = JSON.parse(read(join(state, env.ZUGOID_PROJECT + '_workerd-data', 'server.json')));
     const aliases = (env.ZUGOID_ORIGINS || '').split(',').map(value => value.trim()).filter(value => value && value !== env.PUBLIC_ORIGIN);
     bytes = Buffer.from(JSON.stringify({ product: 'zugoid', kind: 'server', id: get('doctor-wrong-id') || data.id, origin: env.PUBLIC_ORIGIN, aliases, version: env.ZUGOID_VERSION, ready: data.claimed }));
+  } else if (url.endsWith('/livekit/')) {
+    if (!get('running') || envFile(get('envpath')).ZUGOID_MANAGED_LIVEKIT !== 'true') die('LiveKit is stopped');
+    bytes = Buffer.from(get('livekit-body', 'OK'));
   } else die('Unexpected network request: ' + url);
-  write(out, bytes); process.exit();
+  if (out === '-') process.stdout.write(bytes);
+  else write(out, bytes);
+  process.exit();
 }
 if (tool !== 'docker') die('Unexpected tool');
 // Force the production script to select the local system socket, even with a hostile context.
@@ -95,7 +100,8 @@ if (cmd === 'compose') {
   else if (action === 'config') { if (get('doctor-config-fail')) die('PRIVATE_CONFIG_SECRET'); }
   else if (action === 'exec') { if (get('doctor-health-fail') || !get('running')) die('PRIVATE_HEALTH_SECRET'); }
   else if (action === 'ps') {
-    if (args.includes('--format')) for (const Service of ['zugoid', 'gateway']) console.log(JSON.stringify({ Service, State: get('running') ? 'running' : 'exited', Health: Service === 'gateway' ? '' : (get('doctor-health-fail') ? 'unhealthy' : 'healthy') }));
+    const services = ['zugoid', 'gateway', ...(env.COMPOSE_PROFILES === 'livekit' ? ['livekit'] : [])];
+    if (args.includes('--format')) for (const Service of services) console.log(JSON.stringify({ Service, State: get('running') ? 'running' : 'exited', Health: Service === 'zugoid' ? (get('doctor-health-fail') ? 'unhealthy' : 'healthy') : '' }));
   } else die('Unexpected Compose action ' + action);
   process.exit();
 }
@@ -116,7 +122,7 @@ writeFileSync(join(bin, 'mock.mjs'), mock.replace('FIXTURE_PATH', fixture), { mo
 // Node preserves process.argv[1] for executable scripts invoked through symlinks.
 const { symlinkSync } = await import('node:fs')
 for (const tool of ['docker', 'curl', 'uname', 'ss']) symlinkSync('mock.mjs', join(bin, tool))
-const env = { ...process.env, PATH: bin + ':' + process.env.PATH, ZUGOID_TEST_FIXTURE: fixture, ZUGOID_DIR: target, ZUGOID_BACKUP_DIR: join(fixture, 'backups'), ZUGOID_DOMAIN: 'server.example.com', ZUGOID_ADMIN_USERNAME: 'owner', ZUGOID_CHANNEL: 'prerelease', ZUGOID_SKIP_DOCKER_INSTALL: 'true', DOCKER_CONTEXT: 'must-not-use-remote', DOCKER_HOST: 'ssh://must-not-use-remote' }
+const env = { ...process.env, PATH: bin + ':' + process.env.PATH, ZUGOID_TEST_FIXTURE: fixture, ZUGOID_DIR: target, ZUGOID_BACKUP_DIR: join(fixture, 'backups'), ZUGOID_DOMAIN: 'server.example.com', ZUGOID_LIVEKIT_IP: '192.0.2.10', ZUGOID_ADMIN_USERNAME: 'owner', ZUGOID_CHANNEL: 'prerelease', ZUGOID_SKIP_DOCKER_INSTALL: 'true', DOCKER_CONTEXT: 'must-not-use-remote', DOCKER_HOST: 'ssh://must-not-use-remote' }
 function run(script, args = [], overrides = {}, success = true) {
   const result = spawnSync('bash', [script, ...args], { env: { ...env, ...overrides }, encoding: 'utf8', timeout: 30000 })
   if (result.error || (success && result.status !== 0) || (!success && result.status === 0)) throw new Error(`Installer test failed: ${args.join(' ')}\n${result.error || ''}\n${result.stderr}\n${result.stdout.replace(/claim=[^\s]+/g, 'claim=REDACTED')}`)
@@ -147,9 +153,16 @@ try {
       assert.equal(existsSync(target), false)
     }
   } finally { symlinkSync('mock.mjs', join(bin, 'docker')) }
+  writeFileSync(join(state, 'media-port-busy'), 'yes')
+  assert.match(run(script, [], {}, false).stderr, /LiveKit requires free ports/)
+  assert.equal(existsSync(target), false)
+  rmSync(join(state, 'media-port-busy'))
   run(script)
   const secrets = readFileSync(join(target, '.env'), 'utf8')
   assert.match(secrets, /^ZUGOID_RUNTIME='workerd'$/m)
+  assert.match(secrets, /^COMPOSE_PROFILES='livekit'$/m)
+  assert.match(secrets, /^LIVEKIT_API_KEY='API[0-9a-f]{24}'$/m)
+  assert.match(secrets, /^LIVEKIT_API_SECRET='[0-9a-f]{64}'$/m)
   writeFileSync(join(target, '.env'), secrets.replace(/^ZUGOID_RUNTIME=.*\n/m, ''))
   assert.match(run(script, [], {}, false).stderr, /original celld VPS installer/)
   writeFileSync(join(target, '.env'), secrets)
@@ -167,6 +180,7 @@ try {
   const healthyDoctor = run(cli, ['doctor'])
   assert.match(healthyDoctor.stdout, /Doctor passed/)
   assert.match(healthyDoctor.stdout, /database and migrations/)
+  assert.match(healthyDoctor.stdout, /LiveKit signaling/)
   assert.equal(readFileSync(join(target, '.env'), 'utf8'), secrets)
   const doctorCalls = readFileSync(join(state, 'calls'), 'utf8').slice(callsBeforeDoctor).trim().split('\n').map(line => JSON.parse(line))
   assert.ok(doctorCalls.every(args => args[0] === 'version' || (args[0] === 'compose' && ['config', 'ps', 'exec'].includes(args[args.lastIndexOf('-f') + 2]))), 'doctor must only inspect or run the readiness probe')
@@ -174,6 +188,7 @@ try {
     ['doctor-config-fail', 'yes', /Compose configuration is invalid/],
     ['doctor-daemon-fail', 'yes', /Local Docker daemon is unavailable/],
     ['doctor-health-fail', 'yes', /Server readiness failed/],
+    ['livekit-body', '<html>unexpected app shell</html>', /LiveKit signaling did not answer/],
     ['doctor-wrong-id', '00000000-0000-4000-8000-000000000099', /discovery does not match/],
     ['doctor-curl-code', '6', /DNS lookup failed/],
     ['doctor-curl-code', '60', /TLS verification failed/],
@@ -202,7 +217,7 @@ try {
   assert.equal(readFileSync(file, 'utf8'), 'preserved private file')
   const upgradedEnv = readFileSync(join(target, '.env'), 'utf8')
   assert.ok(upgradedEnv.includes(next))
-  for (const key of ['AUTH_SECRET', 'SETUP_TOKEN', 'ZUGOID_HOST_TOKEN']) assert.equal(new RegExp(`^${key}=.*$`, 'm').exec(upgradedEnv)[0], new RegExp(`^${key}=.*$`, 'm').exec(secrets)[0])
+  for (const key of ['AUTH_SECRET', 'SETUP_TOKEN', 'ZUGOID_HOST_TOKEN', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET']) assert.equal(new RegExp(`^${key}=.*$`, 'm').exec(upgradedEnv)[0], new RegExp(`^${key}=.*$`, 'm').exec(secrets)[0])
   // One UUID: .env carries the permanent identity across upgrades.
   const serverId = new RegExp(`^SERVER_ID='([0-9a-f-]{36})'$`, 'm').exec(secrets)[1]
   assert.match(serverId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
@@ -242,7 +257,8 @@ try {
   assert.ok(existsSync(join(env.ZUGOID_BACKUP_DIR, backup)), 'purge must preserve backups')
   // Restore into another directory on this simulated fresh host, same identity.
   const restored = join(fixture, 'restored')
-  run(cli, ['restore', join(env.ZUGOID_BACKUP_DIR, backup)], { ZUGOID_DIR: restored })
+  run(cli, ['restore', join(env.ZUGOID_BACKUP_DIR, backup)], { ZUGOID_DIR: restored, ZUGOID_LIVEKIT_IP: '192.0.2.11' })
+  assert.match(readFileSync(join(restored, '.env'), 'utf8'), /^ZUGOID_LIVEKIT_IP='192\.0\.2\.11'$/m)
   assert.deepEqual(JSON.parse(readFileSync(live)), { ...server, claimed: true, messages: ['preserved message'] })
   assert.equal(readFileSync(file, 'utf8'), 'preserved private file')
   run(join(restored, 'zugoid'), ['restore', join(env.ZUGOID_BACKUP_DIR, backup)], { ZUGOID_DIR: restored }, false)

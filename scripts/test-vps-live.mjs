@@ -54,7 +54,10 @@ function cleanup(path) {
 try {
   if (!prebuiltRuntime) {
     docker(['tag', 'zugoid-vps:test', `zugoid-vps:${version}`])
-    docker(['save', '-o', runtime, `zugoid-vps:${version}`])
+    const livekitImage = readFileSync(join(root, 'self-host/livekit-image.txt'), 'utf8').trim()
+    docker(['pull', '--platform', 'linux/amd64', livekitImage])
+    docker(['tag', livekitImage, `zugoid-vps-livekit:${version}`])
+    docker(['save', '-o', runtime, `zugoid-vps:${version}`, `zugoid-vps-livekit:${version}`])
     execFileSync('gzip', ['-1', runtime])
   }
   await buildVpsRelease({ root, directory, runtime: prebuiltRuntime ?? runtime + '.gz', version, commit })
@@ -94,6 +97,18 @@ else{const r=spawnSync(${JSON.stringify(realCurl)},args,{stdio:'inherit'});proce
   const password = randomBytes(24).toString('hex')
   await api('/api/setup/owner', { method: 'POST', body: { token: config.SETUP_TOKEN, username: 'owner', name: 'VPS acceptance owner', password } })
   const server = await (await api('/api/server')).json()
+  const media = await (await api(`/api/servers/${server.server.id}/livekit`)).json()
+  assert.equal(media.livekit.url, `${origin.replace('http:', 'ws:')}/livekit`)
+  assert.equal(media.livekit.source, 'deployment')
+  assert.ok(!JSON.stringify(media).includes(config.LIVEKIT_API_SECRET))
+  // The RoomService is routed through Caddy and rejects a caller without a LiveKit token.
+  const rooms = await fetch(origin + '/livekit/twirp/livekit.RoomService/ListRooms', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  })
+  assert.equal(rooms.status, 401)
+  console.log('PASS: bundled LiveKit, managed credentials and RoomService authorization through Caddy')
   const channels = await (await api(`/api/servers/${server.server.id}/channels`)).json()
   const general = channels.channels.find(channel => channel.name === 'general')
   const ticket = await (await api('/api/auth/ws-token', { method: 'POST', body: {} })).json()
