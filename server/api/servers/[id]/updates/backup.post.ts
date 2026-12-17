@@ -5,6 +5,8 @@ import { getServerId } from '../../../../../shared/server-id'
 import { uploadBackupToR2 } from '../../../../../shared/r2-backup'
 import { SERVER_BACKUP_BUCKET, readServerSetting } from '../../../../../shared/server-settings'
 import { cf, fail } from '../../../../utils/cf'
+import { installerCheckpoint } from '../../../../utils/update-checkpoint'
+import { serverVersion } from '../../../../utils/version'
 import { createServerBackup } from '../../../../utils/server-backup'
 import { updateStorage } from '../../../../utils/server-updates'
 import { parseBody } from '../../../../utils/validate'
@@ -15,7 +17,7 @@ export default defineEventHandler(async (event) => {
   const { env } = cf(event)
   const serverId = getRouterParam(event, 'id')!
   if (serverId !== await getServerId(env.DB)) fail(404, 'not_found', 'Server not found')
-  const body = parseBody(z.object({ requestId: z.string().uuid(), buildId: z.string().uuid() }), await readBody(event))
+  const body = parseBody(z.object({ requestId: z.string().uuid(), buildId: z.string().uuid(), checkpointVersion: z.literal(2).optional() }), await readBody(event))
   const store = updateStorage(env, serverId)
   const token = getHeader(event, 'authorization')?.replace(/^Bearer /, '') || ''
   if (!/^[a-f0-9]{64}$/.test(token)) fail(403, 'invalid_update_capability', 'Invalid update capability')
@@ -25,6 +27,7 @@ export default defineEventHandler(async (event) => {
   let mismatch = 0
   for (let i = 0; i < a.length; i++) mismatch |= a[i]! ^ b[i]!
   if (!expected || mismatch || value.job?.id !== body.requestId || value.job.buildId !== body.buildId || value.job.stage !== 'backing_up') fail(403, 'invalid_update_capability', 'Invalid update capability')
+  const checkpoint = body.checkpointVersion === 2 ? await installerCheckpoint(value.job, serverVersion(env)) : undefined
   await changeUpdateRecord(store, record => {
     if (record.job?.id !== body.requestId || record.job.buildId !== body.buildId || record.job.stage !== 'backing_up' || record.backupBusy || record.job.backup) fail(409, 'backup_in_progress', 'This update backup has already started')
     record.backupBusy = true
@@ -32,11 +35,11 @@ export default defineEventHandler(async (event) => {
   const createdAt = new Date().toISOString()
   const key = `servers/${serverId}/pre-update/${body.requestId}/${createdAt.replaceAll(':', '-')}.tar`
   const hash = sha256.create()
-  const stream = createServerBackup(env, createdAt, value.job.sourceVersion).pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(chunk, controller) { hash.update(chunk); controller.enqueue(chunk) } }))
+  const stream = createServerBackup(env, createdAt, value.job.sourceVersion, checkpoint).pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(chunk, controller) { hash.update(chunk); controller.enqueue(chunk) } }))
   try {
     const uploaded = await uploadBackupToR2(env.BACKUPS!, key, stream)
     const bucket = await readServerSetting(env.DB, SERVER_BACKUP_BUCKET) || env.BACKUP_BUCKET_NAME || ''
-    const backup = { key, bucket, sizeBytes: uploaded.sizeBytes, sha256: [...hash.digest()].map(b => b.toString(16).padStart(2, '0')).join(''), createdAt, verified: false }
+    const backup = { scope: checkpoint?.scope ?? 'full' as const, key, bucket, sizeBytes: uploaded.sizeBytes, sha256: [...hash.digest()].map(b => b.toString(16).padStart(2, '0')).join(''), createdAt, verified: false }
     await changeUpdateRecord(store, record => {
       if (record.job?.id !== body.requestId || record.job.buildId !== body.buildId || record.job.stage !== 'backing_up') throw new Error('Update request changed during backup')
       record.job.backup = backup

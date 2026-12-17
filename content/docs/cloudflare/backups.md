@@ -8,10 +8,7 @@ A Backup is a recovery copy of your Server, stored separately from its live file
 
 ## Automatic backups
 
-When R2 is enabled, the installer creates a separate backups bucket named `zugoid-<uuid>-backups`, next to the files bucket `zugoid-<uuid>-files`. The Server then writes a backup there:
-
-- **every week**, from its weekly cron trigger;
-- **before every update**, verified before the new release is uploaded. See [Updates](updates.md).
+When R2 is enabled, the installer creates a separate backups bucket named `zugoid-<uuid>-backups`, next to the files bucket `zugoid-<uuid>-files`. The Server writes a full backup every week. Before updates it saves a [checkpoint](updates.md#what-gets-saved) under `pre-update/`. A checkpoint may contain only a release record or the Server D1 export. Keep a recent full backup even if you have many checkpoints.
 
 Archives are stored under `servers/<uuid>/` in the bucket, named by the time they were made. Zugoid does not delete old archives. Prune them yourself in the Cloudflare dashboard when you no longer need them, and keep at least one recent one.
 
@@ -21,7 +18,7 @@ A Server with basic file storage has no backups bucket and makes no automatic ba
 
 ## What a backup contains
 
-Each backup is a TAR archive with:
+Each full backup is a TAR archive with:
 
 - a logical D1 export of Accounts, Members, Roles, messages and settings
 - snapshots of Data tables, including fields, linked rows and versions

@@ -72,3 +72,22 @@ it('asks for attention after a failed upload and never runs installer jobs', asy
   expect(await advanceSelfUpdate(env, runner)).toBeNull()
   expect(state.upload).toHaveBeenCalledTimes(1)
 })
+
+it.each([
+  ['code', 'a', 'b'],
+  ['core', 'c', 'b'],
+  ['full', 'a', 'c'],
+  ['full', 'bad', 'b'],
+])('selects %s using both verified release contracts (%s, %s)', async (scope, core, storage) => {
+  const release = (core: string, storage: string) => ({ checksum: 'f'.repeat(64), storage: { version: 1, core: core.repeat(64), storage: storage.repeat(64) } })
+  state.verify.mockResolvedValueOnce(release('a', 'b')).mockResolvedValueOnce(release(core, storage))
+  expect(await advanceSelfUpdate(env, runner)).toBe(0)
+  expect(state.verify).toHaveBeenCalledWith('0.3.1')
+  expect(state.record.job?.backup).toMatchObject({ scope, verified: true })
+})
+
+it('falls back to full when the old manifest cannot be verified', async () => {
+  state.verify.mockResolvedValueOnce({ storage: { version: 1, core: 'a'.repeat(64), storage: 'b'.repeat(64) } }).mockRejectedValueOnce(new Error('missing'))
+  expect(await advanceSelfUpdate(env, runner)).toBe(0)
+  expect(state.record.job?.backup?.scope).toBe('full')
+})

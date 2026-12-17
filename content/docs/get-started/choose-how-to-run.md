@@ -17,7 +17,7 @@ If you only want to join a Server someone else runs, you do not need either. See
 | First address | `<worker>.<your-subdomain>.workers.dev` | Your own domain, with HTTPS from Caddy |
 | Custom domains | In Server Settings, for zones in the same Cloudflare account | `sudo zugoid domain` on the VPS |
 | Updates | From Server Settings, or through the official installer | `sudo zugoid upgrade` on the VPS |
-| Backups | Weekly and before each update, to a separate R2 bucket | `sudo zugoid backup`, kept on the VPS (copy them off-host) |
+| Backups | Weekly full backups and pre-update checkpoints to a separate R2 bucket | `sudo zugoid backup`, kept on the VPS (copy them off-host) |
 | Who pays | Cloudflare bills your account directly | Your VPS provider |
 
 ## Cloudflare

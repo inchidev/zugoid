@@ -1,7 +1,16 @@
 import type { EncryptedSecret } from './encrypted-secret'
 
 export type ServerUpdateStage = 'queued' | 'backing_up' | 'updating' | 'verifying' | 'complete' | 'failed' | 'attention' | 'cancelled'
-export type UpdateBackup = { destination?: 'bucket' | 'download'; key: string; bucket: string; sizeBytes: number; sha256: string; createdAt: string; verified: boolean }
+export type UpdateCheckpoint = {
+  scope: 'code' | 'core'
+  serverId: string
+  requestId: string
+  sourceVersion: string
+  targetVersion: string
+  sourceManifest: string
+  targetManifest: string
+}
+export type UpdateBackup = { scope?: 'code' | 'core' | 'full'; destination?: 'bucket' | 'download'; key: string; bucket: string; sizeBytes: number; sha256: string; createdAt: string; verified: boolean }
 export type ServerUpdateJob = {
   id: string
   serverId: string

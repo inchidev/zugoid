@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { buildVpsRelease } from './build-vps-release.mjs'
-import { writeReleaseManifest } from './release-artifacts.mjs'
+import { sha256, writeReleaseManifest } from './release-artifacts.mjs'
 
 if (process.platform !== 'linux' || process.getuid() !== 0) throw new Error('Run in an isolated root Linux container; see docs/vps-installer.md')
 if (existsSync('/usr/local/bin/zugoid')) throw new Error('Use a disposable container without an installed zugoid CLI')
@@ -23,7 +23,14 @@ for (const [index, version] of versions.entries()) {
   await buildVpsRelease({ root, directory, runtime, version, commit: String(index + 1).repeat(40) })
   // Supply the existing release contract's other assets; only the VPS payload is executed.
   for (const file of ['zugoid-deployment.json', 'zugoid-cloudflare-manifest.json', 'zugoid-docs.tgz', 'zugoid-worker.mjs', 'zugoid-assets.json', `zugoid-deployment-core-${version}.tgz`]) writeFileSync(join(directory, file), 'fixture')
-  await writeReleaseManifest(directory, { version, commit: String(index + 1).repeat(40), releasePr: index + 1 })
+  const manifest = await writeReleaseManifest(directory, { version, commit: String(index + 1).repeat(40), releasePr: index + 1 })
+  if (version === broken) {
+    manifest.updateStorage.core = 'f'.repeat(64)
+    const bytes = JSON.stringify(manifest)
+    writeFileSync(join(directory, 'zugoid-release.json'), bytes)
+    const sums = join(directory, 'SHA256SUMS')
+    writeFileSync(sums, readFileSync(sums, 'utf8').replace(/^[a-f0-9]{64} {2}zugoid-release[.]json$/m, sha256(bytes) + '  zugoid-release.json'))
+  }
 }
 const mock = String.raw`#!/usr/bin/env node
 import { readFileSync as read, writeFileSync as write, mkdirSync as mkdir, existsSync as exists, rmSync as rm, readdirSync as ls, appendFileSync as append } from 'node:fs'
@@ -49,7 +56,7 @@ if (tool === 'curl') {
     if (get('doctor-curl-code')) process.exit(Number(get('doctor-curl-code')));
     if (!get('running')) die('Server is stopped');
     const env = envFile(get('envpath'));
-    const data = JSON.parse(read(join(state, env.ZUGOID_PROJECT + '_workerd-data', 'server.json')));
+    const data = JSON.parse(read(join(state, env.ZUGOID_PROJECT + '_workerd-data', 'd1', 'server.json')));
     const aliases = (env.ZUGOID_ORIGINS || '').split(',').map(value => value.trim()).filter(value => value && value !== env.PUBLIC_ORIGIN);
     bytes = Buffer.from(JSON.stringify({ product: 'zugoid', kind: 'server', id: get('doctor-wrong-id') || data.id, origin: env.PUBLIC_ORIGIN, aliases, version: env.ZUGOID_VERSION, ready: data.claimed }));
   } else if (url.endsWith('/livekit/')) {
@@ -89,7 +96,9 @@ if (cmd === 'compose') {
     for (const key of ['workerd-data','caddy-data','caddy-config']) {
       mkdir(join(state, project + '_' + key), { recursive: true }); save(project + '_' + key + '.owner', project);
     }
-    const file = join(state, project + '_workerd-data', 'server.json');
+    const file = join(state, project + '_workerd-data', 'd1', 'server.json');
+    mkdir(join(state, project + '_workerd-data', 'd1'), { recursive: true });
+    write(join(state, project + '_workerd-data', '.zugoid-version'), env.ZUGOID_VERSION);
     if (!exists(file)) write(file, JSON.stringify({ id: env.SERVER_ID, claimed: false, messages: [] }));
     if (env.ZUGOID_VERSION === '9.0.0-alpha.3') {
       write(file, JSON.stringify({ id: randomUUID(), claimed: false, messages: ['FAILED MIGRATION'] }));
@@ -109,11 +118,15 @@ if (cmd === 'run') {
   const mount = args[args.indexOf('--mount') + 1];
   const name = /src=([^,]+)/.exec(mount)[1], path = join(state, name);
   if (!exists(path)) die('Missing volume');
+  if (args.includes('rollback')) {
+    execFileSync('sh', ['-ec', args[args.indexOf('-ec') + 1], 'rollback', path, args.at(-1)], { stdio: 'inherit' });
+    process.exit();
+  }
   if (args.includes('sh')) { if (ls(path).length) process.exit(1); process.exit(); }
   const extracting = args.includes('-xf');
   if (!extracting && get('fail-next-backup')) { save('fail-next-backup', ''); die('Forced archive failure'); }
   if (extracting) execFileSync('tar', ['-C', path, '-xf', '-'], { stdio: ['inherit', 'inherit', 'inherit'] });
-  else execFileSync('tar', ['-C', path, '-cf', '-', '.'], { stdio: ['ignore', 'inherit', 'inherit'] });
+  else execFileSync('tar', ['-C', path, '-cf', '-', ...args.slice(args.indexOf('-cf') + 2)], { stdio: ['ignore', 'inherit', 'inherit'] });
   process.exit();
 }
 die('Unexpected Docker command: ' + cmd);
@@ -167,7 +180,7 @@ try {
   assert.match(run(script, [], {}, false).stderr, /original celld VPS installer/)
   writeFileSync(join(target, '.env'), secrets)
   const project = /ZUGOID_PROJECT='([^']+)'/.exec(secrets)[1]
-  const live = join(state, project + '_workerd-data', 'server.json'), file = join(state, project + '_workerd-data', 'file.txt')
+  const live = join(state, project + '_workerd-data', 'd1', 'server.json'), file = join(state, project + '_workerd-data', 'file.txt')
   const server = JSON.parse(readFileSync(live))
   writeFileSync(live, JSON.stringify({ ...server, claimed: true, messages: ['preserved message'] }))
   writeFileSync(file, 'preserved private file')
@@ -212,7 +225,17 @@ try {
   assert.equal(JSON.parse(readFileSync(live)).id, server.id)
   run(cli, ['backup'])
   const backup = readdirSync(env.ZUGOID_BACKUP_DIR).find(name => name.endsWith('.tar.gz'))
-  run(cli, ['upgrade', next])
+  writeFileSync(join(state, 'fail-next-backup'), 'yes')
+  run(cli, ['upgrade', next], {}, false)
+  assert.equal(readFileSync(join(state, 'running'), 'utf8'), 'yes')
+  assert.equal(readFileSync(join(target, '.env'), 'utf8'), secrets)
+  assert.deepEqual(readdirSync(join(env.ZUGOID_BACKUP_DIR, 'checkpoints')), [])
+  const upgrade = run(cli, ['upgrade', next])
+  assert.match(upgrade.stdout, /Backup [(]code[)]/)
+  const checkpoints = join(env.ZUGOID_BACKUP_DIR, 'checkpoints')
+  const partial = join(checkpoints, readdirSync(checkpoints)[0])
+  run(cli, ['restore', partial], { ZUGOID_DIR: join(fixture, 'partial-restore') }, false)
+  assert.ok(!existsSync(join(fixture, 'partial-restore')))
   assert.equal(JSON.parse(readFileSync(live)).id, server.id)
   assert.equal(readFileSync(file, 'utf8'), 'preserved private file')
   const upgradedEnv = readFileSync(join(target, '.env'), 'utf8')
@@ -223,7 +246,19 @@ try {
   assert.match(serverId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
   assert.equal(new RegExp(`^SERVER_ID=.*$`, 'm').exec(upgradedEnv)[0], new RegExp(`^SERVER_ID=.*$`, 'm').exec(secrets)[0])
   run(cli, ['upgrade', first], {}, false)
-  run(cli, ['upgrade', broken], {}, false)
+  const failure = run(cli, ['upgrade', broken], {}, false)
+  assert.match(failure.stdout, /Backup [(]core[)]/)
+  assert.match(failure.stderr, /Recovered /)
+  assert.equal(readFileSync(join(state, project + '_workerd-data', '.zugoid-version'), 'utf8'), next)
+  assert.equal(readdirSync(checkpoints).length, 2)
+  assert.ok(existsSync(join(env.ZUGOID_BACKUP_DIR, backup)))
+  const legacy = join(target, 'zugoid-release.json')
+  const previous = JSON.parse(readFileSync(legacy))
+  delete previous.updateStorage
+  writeFileSync(legacy, JSON.stringify(previous))
+  const fallback = run(cli, ['upgrade', broken], {}, false)
+  assert.match(fallback.stdout, /Backup [(]full[)]/)
+  assert.match(fallback.stderr, /Recovered /)
   assert.equal(readFileSync(join(target, '.env'), 'utf8'), upgradedEnv, 'rollback must restore exact old env')
   assert.deepEqual(JSON.parse(readFileSync(live)), { ...server, claimed: true, messages: ['preserved message'] })
   assert.equal(readFileSync(file, 'utf8'), 'preserved private file')

@@ -31,6 +31,8 @@ cleanup() {
   local code=$?
   trap - EXIT
   if [[ $restart_needed == true ]]; then compose start >/dev/null || say 'Could not restart; run zugoid start.' >&2; fi
+  [[ -z $backup_work ]] || rm -rf -- "$backup_work"
+  [[ -z $backup_partial ]] || rm -f -- "$backup_partial"
   [[ -z $stage ]] || rm -rf -- "$stage"
   exit "$code"
 }
@@ -492,46 +494,87 @@ print_result() {
     say 'LiveKit signaling is ready. Allow inbound TCP 7881 and UDP 7882 in the provider firewall for calls.'
   fi
 }
+# The installed release was pinned at install time; the new one was just
+# verified by verified_payload. Unknown formats always use a complete backup.
+upgrade_scope() {
+  if [[ ${ZUGOID_FULL_UPDATE_BACKUP:-} == true ]]; then echo full; return; fi
+  jq -ers --arg old "$version" --arg new "$pinned_version" '
+    def valid: .version == 1 and ([.storage,.core,.vps] | all(type == "string" and length == 64 and test("^[a-f0-9]+$")));
+    .[0].updateStorage as $a | .[1].updateStorage as $b |
+    if length != 2 or .[0].version != $old or .[1].version != $new or
+       ([$a,$b] | all(valid) | not) or $a.storage != $b.storage or $a.vps != $b.vps then "full"
+    elif $a.core != $b.core then "core" else "code" end
+  ' "$dir/zugoid-release.json" "$stage/zugoid-release.json" 2>/dev/null || echo full
+}
 backup_stack() {
   check_owned_volumes
-  local key file work archive
+  local key file work archive scope=${1:-full} destination=$backup_dir
+  local -a paths=(.zugoid-version)
+  if [[ $scope != full ]]; then
+    destination="$backup_dir/checkpoints"
+    [[ $scope != core ]] || paths+=(d1)
+  fi
   local keep
   keep=$(get_env ZUGOID_BACKUP_KEEP); keep=${keep:-7}
   [[ $keep =~ ^[0-9]+$ && $keep -ge 1 ]] || fail 'ZUGOID_BACKUP_KEEP must be >= 1'
   docker image inspect alpine:3.24 >/dev/null 2>&1 || docker pull alpine:3.24 >/dev/null
   mkdir -p "$backup_dir"; chmod 700 "$backup_dir"
-  work=$(mktemp -d "$backup_dir/.partial-XXXXXXXX")
-  archive="$backup_dir/zugoid-backup-$project-$(date -u +%Y%m%dT%H%M%S)-$(openssl rand -hex 4).tar.gz"
+  if [[ $scope != full ]]; then mkdir -p "$destination"; chmod 700 "$destination"; fi
+  work=$(mktemp -d "$destination/.partial-XXXXXXXX")
+  backup_work=$work
+  archive="$destination/zugoid-backup-$project-$(date -u +%Y%m%dT%H%M%S)-$(openssl rand -hex 4).tar.gz"
+  backup_partial="$archive.partial"
   restart_needed=true
   compose stop >/dev/null
   for file in .env .zugoid-managed zugoid-compose.yml compose.vps.yml Caddyfile Caddyfile.vps zugoid-release.json zugoid; do cp -p "$dir/$file" "$work/$file"; done
-  for key in "${volume_keys[@]}"; do
-    docker run --rm --network none --read-only --mount "type=volume,src=${project}_$key,dst=/source,readonly" alpine:3.24 tar -C /source -cf - . > "$work/$key.tar"
-  done
+  if [[ $scope == full ]]; then
+    for key in "${volume_keys[@]}"; do
+      docker run --rm --network none --read-only --mount "type=volume,src=${project}_$key,dst=/source,readonly" alpine:3.24 tar -C /source -cf - . > "$work/$key.tar"
+    done
+  else
+    # Only these paths can be changed by the migration boot. Never walk R2,
+    # KV, Data Durable Objects or Caddy volumes for a compatible release.
+    docker run --rm --network none --read-only --mount "type=volume,src=${project}_workerd-data,dst=/source,readonly" alpine:3.24 tar -C /source -cf - "${paths[@]}" > "$work/$scope.tar"
+  fi
   (cd "$work"; sha256sum .env .zugoid-managed zugoid-compose.yml compose.vps.yml Caddyfile Caddyfile.vps zugoid-release.json zugoid ./*.tar > SHA256SUMS; tar -czf "$archive.partial" .)
   chmod 600 "$archive.partial"
   mv "$archive.partial" "$archive"
   rm -rf -- "$work"
-  compose_up
-  restart_needed=false
+  backup_work='' backup_partial=''
+  if [[ $# == 0 ]]; then
+    compose_up
+    restart_needed=false
+  elif [[ $scope == full ]]; then
+    # A fallback can be as large as the live volumes. Verify the compressed
+    # stream in place. Only extract the full copy if rollback is needed.
+    gzip -t "$archive"
+  else
+    # Stay stopped until the new release starts. Check the saved checkpoint
+    # before applying anything and keep it ready for offline rollback.
+    unpack_backup "$archive" "$scope"
+    [[ $(tar -xOf "$stage/restore/$scope.tar" .zugoid-version) == "$version" ]] || fail 'The workerd volume version does not match the installed release.'
+  fi
   backup_result=$archive
-  say "Backup: $archive"
+  if [[ $# == 0 ]]; then say "Backup: $archive"; else say "Backup ($scope): $archive"; fi
   # Rotation is explicit, restricted to this installation's separate backup directory.
-  mapfile -t old_backups < <(find "$backup_dir" -maxdepth 1 -type f -name "zugoid-backup-$project-*.tar.gz" | sort -r | tail -n "+$((keep + 1))")
+  mapfile -t old_backups < <(find "$destination" -maxdepth 1 -type f -name "zugoid-backup-$project-*.tar.gz" ! -path "$archive" | sort -r | tail -n "+$keep")
   if [[ ${#old_backups[@]} -gt 0 ]]; then rm -- "${old_backups[@]}"; fi
 }
 unpack_backup() {
-  local archive=$1 entry
+  local archive=$1 entry scope=${2:-full}
+  local -a required=("${volume_keys[@]/%/.tar}")
+  if [[ $scope != full ]]; then required=("$scope.tar"); fi
   [[ -f $archive ]] || fail 'Backup file not found'
   mkdir "$stage/restore"
   # Outer backup contains only these regular files, no directories/links/paths.
   while IFS= read -r entry; do
+    if [[ $scope != full && $entry == "./$scope.tar" ]]; then continue; fi
     case "$entry" in ./|./.env|./.zugoid-managed|./zugoid-compose.yml|./compose.vps.yml|./Caddyfile|./Caddyfile.vps|./zugoid-release.json|./zugoid|./SHA256SUMS|./workerd-data.tar|./caddy-data.tar|./caddy-config.tar) ;; ./celld-data.tar|./rustfs-data.tar) fail 'Restore this backup with its original celld VPS installer.' ;; *) fail "Unsafe backup member: $entry" ;; esac
   done < <(tar -tzf "$archive")
   [[ -z $(tar -tvzf "$archive" | awk 'substr($0,1,1)!="-" && substr($0,1,1)!="d"') ]] || fail 'Backup contains links or special files'
   tar -xzf "$archive" --no-same-owner -C "$stage/restore"
   (cd "$stage/restore"; sha256sum --check --status SHA256SUMS) || fail 'Backup checksum verification failed'
-  for entry in .env .zugoid-managed zugoid-compose.yml compose.vps.yml Caddyfile Caddyfile.vps zugoid-release.json zugoid "${volume_keys[@]/%/.tar}"; do [[ -f $stage/restore/$entry ]] || fail "Incomplete backup: $entry"; done
+  for entry in .env .zugoid-managed zugoid-compose.yml compose.vps.yml Caddyfile Caddyfile.vps zugoid-release.json zugoid "${required[@]}"; do [[ -f $stage/restore/$entry ]] || fail "Incomplete backup: $entry"; done
   grep -Fxq "ZUGOID_RUNTIME='workerd'" "$stage/restore/.env" || fail 'Backup requires a workerd VPS installation.'
 }
 restore_volumes() {
@@ -551,16 +594,33 @@ restore_files() {
   chmod 700 "$dir/zugoid"
 }
 rollback() {
-  say 'Upgrade failed; restoring the previous image, configuration and all data.' >&2
-  unpack_backup "$backup_result"
+  local scope=$1 key
+  say "Upgrade failed; restoring the previous image, configuration and $scope checkpoint." >&2
+  if [[ $scope == full ]]; then unpack_backup "$backup_result"; fi
   # Use the backed-up Compose even when the failed release has invalid config.
   restore_files
   compose down --remove-orphans >/dev/null
   check_owned_volumes
-  local key
-  for key in "${volume_keys[@]}"; do docker volume rm "${project}_$key" >/dev/null; done
   load_installation
-  restore_volumes
+  if [[ $scope == full ]]; then
+    for key in "${volume_keys[@]}"; do docker volume rm "${project}_$key" >/dev/null; done
+    restore_volumes
+  else
+    # Extract and validate before swapping directories on the same volume.
+    docker run --rm -i --network none --read-only --mount "type=volume,src=${project}_workerd-data,dst=/data" alpine:3.24 sh -ec '
+      cd "$1"
+      tmp=$(mktemp -d .rollback-XXXXXXXX)
+      tar -C "$tmp" -xf -
+      test -s "$tmp/.zugoid-version"
+      if [ "$2" = core ]; then
+        test -d "$tmp/d1"
+        mv d1 "$tmp/failed"
+        mv "$tmp/d1" d1 || { mv "$tmp/failed" d1; exit 1; }
+      fi
+      mv "$tmp/.zugoid-version" .zugoid-version
+      rm -rf "$tmp"
+    ' rollback /data "$scope" < "$stage/restore/$scope.tar"
+  fi
   compose_up
   health "$version"
   say "Recovered $version. Backup retained at $backup_result" >&2
@@ -739,16 +799,19 @@ apply_upgrade() {
   [[ $(docker image inspect "zugoid-vps:$pinned_version" --format '{{.Os}}/{{.Architecture}}') == linux/amd64 ]] || fail 'Runtime image architecture mismatch'
   # Fetch the helper before stopping the Server; backup/rollback work offline.
   docker image inspect alpine:3.24 >/dev/null 2>&1 || docker pull alpine:3.24 >/dev/null
-  backup_stack
+  local scope
+  scope=$(upgrade_scope)
+  [[ -z ${ZUGOID_HOST_UPDATE_ID:-} ]] || host_report "$ZUGOID_HOST_UPDATE_ID" updating
+  backup_stack "$scope"
   # An earlier release has no updater token; the Server gets it with this release.
   ensure_host_token
-  [[ -z ${ZUGOID_HOST_UPDATE_ID:-} ]] || host_report "$ZUGOID_HOST_UPDATE_ID" updating
+  restart_needed=false
   local result
   set +e
   (trap - EXIT; set -e; apply_files; compose_up; health)
   result=$?
   set -e
-  if [[ $result != 0 ]]; then rollback; fail 'Upgrade did not succeed; previous Server restored.'; fi
+  if [[ $result != 0 ]]; then rollback "$scope"; fail 'Upgrade did not succeed; previous Server restored.'; fi
   install -m 700 "$dir/zugoid" /usr/local/bin/zugoid
   enable_host_updater
   say "Upgraded $version -> $pinned_version; backup: $backup_result"
@@ -1126,7 +1189,7 @@ main() {
   asset_pins='@@ASSET_PINS@@'
   local -ar volume_keys=(workerd-data caddy-data caddy-config)
   # State outlives main so EXIT can restart a stack if backup was interrupted.
-  dir=${ZUGOID_DIR:-/opt/zugoid} project='' version='' os='' codename='' base='' stage='' restart_needed=false backup_result=''
+  dir=${ZUGOID_DIR:-/opt/zugoid} project='' version='' os='' codename='' base='' stage='' restart_needed=false backup_result='' backup_work='' backup_partial=''
   channel=${ZUGOID_CHANNEL:-stable} backup_dir=${ZUGOID_BACKUP_DIR:-} command=${1:-}
   local option
   [[ $channel == stable || $channel == prerelease ]] || fail 'ZUGOID_CHANNEL must be stable or prerelease'

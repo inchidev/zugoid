@@ -36,7 +36,7 @@ Model Providers you connect, such as OpenRouter, Anthropic or ChatGPT, bill you 
 
 ### Backups take storage
 
-With R2, the Server writes a backup to its backups bucket every week and before each update. Zugoid does not delete old backups, so the backups bucket grows over time. Delete archives you no longer need in the Cloudflare dashboard, and keep at least one recent one. See [Backups](backups.md).
+With R2, the Server writes a full backup to its backups bucket every week and a checkpoint before each update. Zugoid does not delete old backups, so the backups bucket grows over time. Delete archives you no longer need in the Cloudflare dashboard, and keep at least one recent one. See [Backups](backups.md).
 
 ## Free and paid Workers plans
 

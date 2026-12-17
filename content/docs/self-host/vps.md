@@ -134,10 +134,14 @@ An upgrade:
 2. Downloads the selected release's installer and verifies it.
 3. Refuses a downgrade.
 4. Verifies and loads the new runtime image.
-5. Takes a mandatory backup.
+5. Stops the stack and saves a verified checkpoint.
 6. Starts the new version and checks it.
 
-If startup or discovery fails, it stops the failed stack, restores the previous Compose files, `.env`, CLI and all three volumes, and checks the old version again. The old image stays on the machine. Expect a short outage, because a single node restarts. If the rollback itself fails, the backup is kept and the command fails; read `zugoid logs` before you change anything else.
+For compatible releases the checkpoint contains the previous configuration, CLI and workerd version marker. When the Server schema changes it also includes the stopped D1 directory. Both paths skip file contents and separate Data databases. These archives rotate separately under `checkpoints/`. Use `sudo zugoid backup` to make a full backup for `zugoid restore`.
+
+If the storage layout changes or either release lacks compatibility information, the updater backs up all three volumes. You can also request this with `sudo env ZUGOID_FULL_UPDATE_BACKUP=true zugoid upgrade`.
+
+If startup or discovery fails, the updater stops the failed stack, restores the previous configuration and the saved paths, then checks the old version again. The old image stays on the machine. Expect a short outage, because a single node restarts. If the rollback itself fails, the backup is kept and the command fails; read `zugoid logs` before you change anything else.
 
 A Server installed before 0.3.0 has no updater yet: run `sudo zugoid upgrade` once, and every later update can come from Settings. Updates never install on their own; the Owner chooses each one.
 

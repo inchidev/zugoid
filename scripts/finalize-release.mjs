@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { sha256, validateDeploymentBundle, writeReleaseManifest } from './release-artifacts.mjs'
+import { updateStorage } from './update-storage.mjs'
 import { validateFactoryImage } from './factory-image-layers.mjs'
 
 if (process.env.GITHUB_ACTIONS !== 'true' || !process.env.RELEASE_PR) throw new Error('Only the release-PR workflow can finalize release artifacts')
@@ -9,6 +10,7 @@ const json = async name => JSON.parse(await readFile(resolve(directory, name), '
 const bundle = await json('zugoid-deployment.json')
 validateDeploymentBundle(bundle, process.env.RELEASE_VERSION)
 const installer = await json('zugoid-cloudflare-manifest.json')
+if (JSON.stringify(installer.updateStorage) !== JSON.stringify(await updateStorage())) throw new Error('Installer storage contract mismatch')
 if (installer.version !== process.env.RELEASE_VERSION) throw new Error('Installer version mismatch')
 for (const [key, name] of [['worker', 'zugoid-worker.mjs'], ['assets', 'zugoid-assets.json']]) {
   const bytes = await readFile(resolve(directory, name))

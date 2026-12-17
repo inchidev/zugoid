@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { updateStorage } from './update-storage.mjs'
 import { parseVersion } from './release-policy.mjs'
 
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -49,7 +50,7 @@ export async function writeReleaseManifest(directory, { version, commit, release
     const bytes = await readFile(resolve(directory, name))
     files[name] = { sha256: sha256(bytes), size: bytes.length }
   }
-  const manifest = { ...(files['zugoid-factory.json'] ? { factoryInstaller: 1 } : {}), schemaVersion: 3, version, commit, releasePr, components: ['server', 'docs'], files, ...(files['install.sh'] ? { vpsInstaller: 1 } : {}) }
+  const manifest = { updateStorage: await updateStorage(), ...(files['zugoid-factory.json'] ? { factoryInstaller: 1 } : {}), schemaVersion: 3, version, commit, releasePr, components: ['server', 'docs'], files, ...(files['install.sh'] ? { vpsInstaller: 1 } : {}) }
   validateReleaseManifest(manifest, `v${version}`, commit)
   await writeFile(resolve(directory, 'zugoid-release.json'), JSON.stringify(manifest, null, 2) + '\n')
   let sums = ''

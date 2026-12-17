@@ -1,7 +1,7 @@
 import { archiveKey, signPart } from './data-archive-signature'
 import type { DataArchiveIndex } from './data-archive'
 import type { StoreRpc } from './data-store'
-import { emptyUpdateRecord, readUpdateRecord } from './server-updates'
+import { emptyUpdateRecord, readUpdateRecord, type UpdateCheckpoint } from './server-updates'
 import { createTarStream, sqlIdentifier, sqlInsertStatements, textEntry, type TarEntry } from '../server/utils/backup-format'
 type DatabaseStatement = {
   bind(...values: (string | number)[]): DatabaseStatement
@@ -94,10 +94,24 @@ async function tableColumns(database: DatabaseSession, table: string) {
   return (result.results ?? []).map(column => column.name)
 }
 
-type BackupEnv = { DB: BackupDatabase; FILES?: BackupFiles; DATA_DO?: DurableObjectNamespace; AUTH_SECRET?: string }
+type BackupEnv = { checkpoint?: UpdateCheckpoint; DB: BackupDatabase; FILES?: BackupFiles; DATA_DO?: DurableObjectNamespace; AUTH_SECRET?: string }
 
 async function* backupEntries(env: BackupEnv, createdAt: string, version: string, position: { offset: number }): AsyncGenerator<TarEntry> {
   const modifiedAt = new Date(createdAt)
+  const update = env.checkpoint
+  if (update) {
+    const database = update.scope === 'core' ? { format: 'ordered-sql-fragments-v1', path: 'database/' } : undefined
+    yield textEntry('README.txt', [
+      'Zugoid update checkpoint. This archive cannot restore a Server on a new installation.',
+      'Use the previous published Worker release with the original bindings, secrets, files and Data stores.',
+      database ? 'Recover the Server D1 from database/ in filename order before restarting the previous release.' : 'No D1 migration was required. No database or files were copied.',
+    ].join('\n'), modifiedAt)
+    yield textEntry('manifest.json', JSON.stringify({ schemaVersion: 2, product: 'zugoid', createdAt, update, database }), modifiedAt)
+    if (!database) {
+      yield textEntry('summary.json', JSON.stringify({ scope: update.scope, completedAt: createdAt, tables: 0, databaseRows: 0, r2Objects: 0, r2Bytes: 0 }), modifiedAt)
+      return
+    }
+  }
   const database = env.DB.withSession('first-primary')
   const schema = await schemaRows(database)
   const tables = schema.filter(item => item.type === 'table')
@@ -112,8 +126,8 @@ async function* backupEntries(env: BackupEnv, createdAt: string, version: string
   let r2Objects = 0
   let r2Bytes = 0
 
-  yield textEntry('README.txt', backupReadme(createdAt, version), modifiedAt)
-  yield textEntry('manifest.json', `${JSON.stringify({
+  if (!update) yield textEntry('README.txt', backupReadme(createdAt, version), modifiedAt)
+  if (!update) yield textEntry('manifest.json', `${JSON.stringify({
     schemaVersion: 1,
     product: 'zugoid',
     zugoidVersion: version,
@@ -137,6 +151,8 @@ async function* backupEntries(env: BackupEnv, createdAt: string, version: string
         `SELECT * FROM ${sqlIdentifier(table.name)} LIMIT ? OFFSET ?`,
       ).bind(DATABASE_PAGE_ROWS, offset).all<Record<string, unknown>>()
       const rows = (result.results ?? []).map(row => {
+        // A same-installation rollback keeps every original physical reference.
+        if (update && table.name !== 'server_update_control') return row
         // Payloads are restored by logical key. Never require the source namespace's physical KV keys.
         if (table.name === 'data_stores') {
           if (String(row.storage_key).startsWith('purge:')) throw new Error('Finish the pending database deletion before backing up.')
@@ -156,7 +172,7 @@ async function* backupEntries(env: BackupEnv, createdAt: string, version: string
       databaseRows += rows.length
       const path = `database/${String(tableIndex + 1).padStart(6, '0')}-${String(page).padStart(6, '0')}.sql`
       yield textEntry(path, sqlPage(table.name, columns, rows), modifiedAt)
-      if (table.name === 'data_stores') {
+      if (!update && table.name === 'data_stores') {
         if (!env.DATA_DO || !env.AUTH_SECRET) throw new Error('Database backups require DATA_DO and AUTH_SECRET')
         const signingKey = await archiveKey(env.AUTH_SECRET)
         const serverId = (await database.prepare('SELECT id FROM server_identity WHERE singleton=1').all<{ id: string }>()).results[0]!.id
@@ -204,7 +220,7 @@ async function* backupEntries(env: BackupEnv, createdAt: string, version: string
   yield textEntry('database/999999-indexes.sql', `${deferredSchema}\n`, modifiedAt)
 
   let cursor: string | undefined
-  if (env.FILES) do {
+  if (!update && env.FILES) do {
     const listed = await env.FILES.list({
       limit: 1000,
       cursor,
@@ -238,9 +254,9 @@ async function* backupEntries(env: BackupEnv, createdAt: string, version: string
   } while (cursor)
 
   const dataIndexOffset = position.offset
-  yield textEntry('data/index.json', JSON.stringify(index), modifiedAt)
+  if (!update) yield textEntry('data/index.json', JSON.stringify(index), modifiedAt)
   yield textEntry('summary.json', `${JSON.stringify({
-    dataIndexOffset,
+    ...(update ? { scope: update.scope } : { dataIndexOffset }),
     completedAt: new Date().toISOString(),
     tables: tables.length,
     databaseRows,
@@ -258,6 +274,6 @@ async function* indexedEntries(env: BackupEnv, createdAt: string, version: strin
   }
 }
 
-export function createStorageBackup(database: BackupDatabase, files: BackupFiles | undefined, createdAt: string, version: string, DATA_DO?: DurableObjectNamespace, AUTH_SECRET?: string) {
-  return createTarStream(indexedEntries({ DB: database, FILES: files, DATA_DO, AUTH_SECRET }, createdAt, version))
+export function createStorageBackup(database: BackupDatabase, files: BackupFiles | undefined, createdAt: string, version: string, DATA_DO?: DurableObjectNamespace, AUTH_SECRET?: string, checkpoint?: UpdateCheckpoint) {
+  return createTarStream(indexedEntries({ DB: database, FILES: files, DATA_DO, AUTH_SECRET, checkpoint }, createdAt, version))
 }

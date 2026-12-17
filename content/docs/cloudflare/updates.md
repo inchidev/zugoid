@@ -1,15 +1,27 @@
 ---
 title: Update a Cloudflare Server
-description: Update your Cloudflare Zugoid Server to a newer published release from its Settings, with a verified backup first, with or without the installer.
+description: Update your Cloudflare Zugoid Server to a newer published release from its Settings, with a verified checkpoint first, with or without the installer.
 order: 6
 ---
 
-A Cloudflare Server updates only when its Owner chooses to. Every update installs a published, checksum-verified release and makes a verified backup first. You never need Git, GitHub or Workers Builds.
+A Cloudflare Server updates only when its Owner chooses to. Every update installs a published, checksum-verified release and saves and verifies an update checkpoint first. You never need Git, GitHub or Workers Builds.
 
 There are two ways an update runs:
 
 - **On the Server itself**, when the Server keeps Cloudflare access. You can close the page while it runs.
 - **Through the official installer** on zugoid.com, with a fresh Cloudflare authorization for that one update.
+
+## What gets saved
+
+The Server compares storage information in both published releases. Settings shows the result and archive size.
+
+| Update | Saved before upload |
+| --- | --- |
+| Compatible code change | A release record with the Server ID, update request, versions and manifest checksums |
+| Server database migration only | The release record and a SQL export of the Server D1, including the existing Data and file references |
+| Changed storage format, unavailable compatibility information or older updater | A full backup including Data snapshots and file contents |
+
+The first two options leave the separate Data databases and file payloads in place. Recovery requires the same Server resources, secrets and bindings. Keep a recent [full backup](backups.md) for recovery on another installation.
 
 ## Start an update
 
@@ -28,7 +40,7 @@ What happens next depends on whether the Server keeps Cloudflare access.
 The request is saved on the Server. Select **Start update**. The Server then:
 
 1. verifies the release against its published checksums;
-2. writes a backup to its separate backups bucket and reads it back to check its size and SHA-256;
+2. writes the archive to its separate backups bucket and reads it back to check its size and SHA-256;
 3. uploads the release;
 4. lets the new version confirm its own version and migrations.
 
@@ -46,13 +58,13 @@ The request is saved on the Server. Select **Continue on zugoid.com**. The insta
 
 The installer shows each phase: **Verify the published release**, **Back up and verify Server data**, **Upload the new release**, **Wait for Cloudflare verification** and **Update complete**. Each phase is saved, so reloading or closing the page loses nothing. Reopen the update from Settings to continue.
 
-The installer's backup check is thorough. It reads the stored archive back from R2 and compares its hash, size, every entry and the database and file inventories with the live Server. If the Server changed while the backup was made, the update stops before deployment and asks you to retry with low activity.
+The installer reads the stored archive back from R2 and verifies its hash, size and entries. It compares live database counts when the archive includes D1 and checks the file inventory for a full backup. If the Server changed while the backup was made, the update stops before deployment and asks you to retry with low activity.
 
 When it finishes, select **Open your Server**.
 
 ### Without a backups bucket
 
-If the Server uses basic file storage and has no separate backups bucket, Settings shows **Download backup** first. Your browser downloads the complete archive and checks it before the update may continue. Keep that file for recovery.
+If the Server uses basic file storage and has no separate backups bucket, Settings shows **Download backup** first. Your browser downloads the update archive and checks it before the update may continue. Keep that file for recovery.
 
 ## After the update
 
@@ -65,4 +77,4 @@ If your browser still shows the old interface, Settings offers a button to load 
 - If the browser session was lost, reopen the update from Settings. A different browser can take over an active update only after its last step is more than 20 minutes old and no backup is still being written.
 - A failure after deployment began shows **Deployment needs verification**. Reopening the update rechecks the Server and reruns the upload only if the new version is not installed yet.
 
-There is no automatic downgrade or data rollback. The verified backup stays in the separate bucket for recovery. See [Backups](backups.md).
+There is no automatic downgrade or data rollback. Keep the verified checkpoint and the original resources available for recovery. See [Backups](backups.md).

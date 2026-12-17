@@ -162,6 +162,12 @@ try {
                 if (url.pathname === '/image.png') return new Response(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7foAAAAASUVORK5CYII=', 'base64'), { headers: { 'Content-Type': 'image/png' } })
                 return new Response('<title>Fallback</title><meta property="og:title" content="Public reference"><meta name="description" content="A safe card"><meta property="og:image" content="/image.png">', { headers: { 'Content-Type': 'text/html' } })
               }
+              const release = /^\/inchidev\/zugoid\/releases\/download\/v(0\.2\.0-alpha\.8|0\.3\.0)\/(SHA256SUMS|zugoid-cloudflare-manifest\.json)$/.exec(url.pathname)
+              if (url.hostname === 'github.com' && release) {
+                const core = (!basicStorage && release[1] === '0.3.0' ? 'b' : 'a').repeat(64)
+                const manifest = JSON.stringify({ version: release[1], capabilities: ['zugoid-server-schema-v1'], updateStorage: { version: 1, core, storage: 'c'.repeat(64) } })
+                return new Response(release[2] === 'SHA256SUMS' ? createHash('sha256').update(manifest).digest('hex') + '  zugoid-cloudflare-manifest.json' : manifest)
+              }
               if (url.hostname === 'api.github.com' && url.pathname === '/repos/inchidev/zugoid/releases') return Response.json([{
                 tag_name: 'v0.3.0', published_at: '2026-10-21T00:00:00Z', html_url: 'https://github.com/inchidev/zugoid/releases/tag/v0.3.0',
                 assets: ['zugoid-release.json', 'zugoid-cloudflare-manifest.json', 'zugoid-worker.mjs', 'zugoid-assets.json', 'SHA256SUMS'].map(name => ({ name })),
@@ -346,6 +352,11 @@ try {
     await api('alpha', '/api/files/' + attachment.id, { actor: 'anonymous', expected: 401 })
     const requestId = crypto.randomUUID()
     await api('alpha', `/api/servers/${ids.alpha}/updates/request`, { method: 'POST', body: { requestId, release: 'v0.3.0' } })
+    const download = await api('alpha', `/api/servers/${ids.alpha}/backup?update=${requestId}&checkpointVersion=2`, { method: 'POST' })
+    const checkpoint = Buffer.from(await download.response.arrayBuffer())
+    assert.ok(checkpoint.length < 8192 && checkpoint.includes('"scope":"code"'))
+    const downloaded = { requestId, sha256: createHash('sha256').update(checkpoint).digest('hex'), sizeBytes: checkpoint.length }
+    await api('alpha', `/api/servers/${ids.alpha}/updates/downloaded`, { method: 'POST', body: downloaded })
     const backup = await api('alpha', `/api/servers/${ids.alpha}/backup?update=${requestId}`, { method: 'POST' })
     const bytes = Buffer.from(await backup.response.arrayBuffer())
     const sha256 = createHash('sha256').update(bytes).digest('hex')
@@ -796,6 +807,15 @@ try {
   const ownedProgress = (await api('alpha', `/api/servers/${ids.alpha}/updates/progress`)).payload
   assert.equal(JSON.stringify(ownedProgress).includes(updateRecord.backupToken), false)
   assert.equal(ownedProgress.job.backup.key, updateBackup.key)
+  assert.equal(updateBackup.scope, 'full')
+  await saveControl(updateRecord)
+  const compact = (await api('alpha', `/api/servers/${ids.alpha}/updates/backup`, { ...capability, body: { ...capability.body, checkpointVersion: 2 } })).payload.backup
+  assert.equal(compact.scope, 'core')
+  const persisted = Buffer.from(await (await bucket.get(compact.key)).arrayBuffer())
+  assert.equal(createHash('sha256').update(persisted).digest('hex'), compact.sha256)
+  const names = execFileSync('tar', ['-tf', '-'], { input: persisted, encoding: 'utf8' }).split('\n')
+  assert.ok(names.includes('database/000000-schema.sql') && !names.some(n => /^(data|r2)\//.test(n)))
+  console.log('PASS: verified release pair selects D1-only checkpoint, legacy caller receives full backup')
   updateRecord.job.stage = 'queued'; updateRecord.backupBusy = false
   await saveControl(updateRecord)
   await api('alpha', `/api/servers/${ids.alpha}/updates/resume`, { method: 'POST', body: { requestId, cancel: true } })

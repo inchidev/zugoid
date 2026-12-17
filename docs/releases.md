@@ -16,6 +16,12 @@ Open a focused PR to main. Required checks include lint, type checking, tests, m
 4. The workflow creates the version tag and an unpublished draft, verifies downloaded checksums, then publishes the complete immutable release. Alpha/beta/rc versions are prereleases. 
 
 
+## Update checkpoints
+
+Both manifests include the same `updateStorage` fingerprints from `scripts/update-storage.mjs`. The Server and installer compare the two actual release tags, including when skipping versions. A change to `core` protects D1. A change to `storage` requires a full backup. The VPS also requires a full backup if `vps` changes.
+
+When adding a persistent format, binding, boot migration or storage adapter, include its source in the corresponding fingerprint. Bump the contract version for changes to these rules. The release workflow rejects a mismatched installer contract. Never rely on the release number alone to skip a backup.
+
 ## Retry a failed release
 
 Use **Release → Run workflow**, enter the already merged release PR number and leave `dry_run` enabled to validate without publishing. Disable dry run only to retry that exact release. An unpublished draft can be completed; a published tag and assets are never replaced. Fix code through another PR and version if the published artifact is wrong.

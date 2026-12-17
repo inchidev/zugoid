@@ -102,7 +102,7 @@ That is expected on a Docker or Coolify Server. Update by changing the image tag
 
 ### The update stops before deployment because the Server changed during backup
 
-The installer compares the backup with the live database and files. If they changed while the backup was made, it stops before uploading anything. Retry when the Server is less busy.
+The installer compares the archive with the live database when it includes SQL, and with live files for a full backup. If they changed while the backup was made, it stops before uploading anything. Retry when the Server is less busy.
 
 ### "Deployment needs verification"
 

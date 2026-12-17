@@ -1,3 +1,4 @@
+import { updateStorage } from './update-storage.mjs'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, join, relative, resolve, sep } from 'node:path'
@@ -103,6 +104,7 @@ await writeFile(join(outputDir, assetsName), assetsPayload)
 let factory
 try { const bytes = await readFile(join(root, '.installer/factory/zugoid-factory.json')); factory = { url: `${releaseBaseUrl}/zugoid-factory.json`, sha256: digest('sha256', bytes), size: bytes.length } } catch (error) { if (error.code !== 'ENOENT') throw error }
 const manifest = {
+  updateStorage: await updateStorage(),
   ...(factory ? { factory } : {}),
   schemaVersion: 1,
   version,
