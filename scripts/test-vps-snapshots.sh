@@ -112,12 +112,17 @@ seed=$(curl -fsS "$url/read")
 writer=$!
 incremental_backup
 snapshot_mounts=()
-first=$(snapshot_repo snapshots --json | node -pe 'JSON.parse(require("fs").readFileSync(0))[0].id')
+first=$backup_result
 rm -rf "$stage/config" "$stage/gateway"
-incremental_backup
+upgrade_checkpoint full
+checkpoint=$backup_result
+[[ $checkpoint != "$first" ]]
+cmp "$dir/.env" "$stage/restore/.env"
+test -z "$(find "$backup_dir" -name '*.tar*')"
+echo "PASS: storage upgrade reused the existing repository, no TAR created"
 snapshot_repo snapshots --json | node -e 'const a=JSON.parse(require("fs").readFileSync(0)); if(a.length!==2 || !(a[1].summary.data_added<1000000))throw Error("Deduplication failed")'
-rm -rf "$stage/gateway"
-backup_stack
+rm -rf "$stage/gateway" "$stage/config" "$stage/restore"
+export_archive
 touch "$test_root/done"
 wait "$writer"
 writer=''
@@ -145,16 +150,22 @@ rm -rf "$stage/restore"
 mkdir "$stage/restore"
 # shellcheck disable=SC2034 # read by snapshot_repo
 snapshot_mounts=(--mount "type=bind,src=$stage/restore,dst=/target")
-snapshot_repo restore "$first:/config" --target /target --verify
+snapshot_repo restore "$checkpoint:/config" --target /target --verify
 cmp "$dir/.env" "$stage/restore/.env"
-restore_volumes "$first"
+restore_volumes "$checkpoint"
 check_restored
-snapshots prune 1 --yes
-snapshots check
+rm -rf "$stage/restore"
+upgrade_checkpoint code
+rm -rf "$stage/config" "$stage/marker"
+snapshot_repo snapshots --json "$backup_result" | jq -e '.[0].tags == ["zugoid-code"]' >/dev/null
 
 # A late write must survive failure even after the candidate drops a table.
 rm -rf "$stage/restore"
-backup_stack core
+upgrade_checkpoint core
+snapshot_repo snapshots --json "$backup_result" | jq -e '.[0].tags == ["zugoid-core"]' >/dev/null
+snapshots prune 1 --yes
+snapshots check
+snapshot_repo snapshots --json | jq -e '([.[].tags[]] | sort) == ["zugoid","zugoid-code","zugoid-core"]' >/dev/null
 start_guard
 curl -fsS "$url/write" >/dev/null
 late=$(curl -fsS "$url/read")

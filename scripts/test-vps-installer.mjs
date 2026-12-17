@@ -124,10 +124,37 @@ if (cmd === 'compose') {
   process.exit();
 }
 if (cmd === 'run') {
+  if (args.some(arg => arg.startsWith('restic/restic:'))) {
+    const { cpSync } = await import('node:fs');
+    const mounted = dst => /src=([^,]+)/.exec(args.find(arg => arg.includes(',dst=/' + dst)))[1];
+    const repo = mounted('repository');
+    const action = args[args.indexOf('/password') + 1];
+    if (action === 'init') write(join(repo, 'config'), 'initialized');
+    else if (action === 'backup') {
+      if (get('fail-next-backup')) { save('fail-next-backup', ''); die('Forced snapshot failure'); }
+      const id = randomUUID().replaceAll('-', '').repeat(2);
+      const tag = args[args.indexOf('--tag') + 1];
+      save(id, tag);
+      cpSync(mounted('config'), join(repo, id), { recursive: true });
+      console.log(JSON.stringify({ message_type: 'summary', snapshot_id: id }));
+    } else if (action === 'restore') {
+      const id = args[args.indexOf('restore')+1].split(':')[0];
+      cpSync(join(repo,id), mounted('target'), { recursive: true });
+    } else if (action === 'snapshots') {
+      const id = args.at(-1);
+      if (args.includes('--json')) console.log(JSON.stringify([{ id, tags: [get(id)] }]));
+    } else if (action === 'check') {
+      if (get('fail-check')) die('Forced repository check failure');
+    } else die('Unexpected restic command');
+    process.exit();
+  }
   const mount = args[args.indexOf('--mount') + 1];
   const name = /src=([^,]+)/.exec(mount)[1], path = join(state, name);
   if (!exists(path)) die('Missing volume');
-  if (args.includes('rm') && args.includes('/live/.zugoid-snapshot')) process.exit()
+  if (args.includes('cat') && args.includes('/live/.zugoid-version')) {
+    process.stdout.write(read(join(path, '.zugoid-version'))); process.exit();
+  }
+  if (args.includes('rm') && args.includes('/live/.zugoid-snapshot')) process.exit();
   if (args.includes('python')) {
     if (args.at(-1) === 'guard') {
       if (!get('running')) die('Rollback guard must be prepared online');
@@ -143,7 +170,7 @@ if (cmd === 'run') {
       }
       process.exit();
     }
-    if (!get('running')) die('Backup must run online');
+    if (!get('running') && !get('purging')) die('Backup must run online');
     if (args.at(-1) === 'core') process.exit();
     const gateway = /src=([^,]+)/.exec(args.find(arg => arg.endsWith(',dst=/gateway')))[1];
     for (const key of ['caddy-data','caddy-config']) mkdir(join(gateway,key));
@@ -260,18 +287,21 @@ try {
   assert.doesNotMatch(backupCalls, /"(stop|start|up|down|pause|restart)"/)
   assert.match(backupCalls, /[.]zugoid-snapshot\/workerd-data/)
   const backup = readdirSync(env.ZUGOID_BACKUP_DIR).find(name => name.endsWith('.tar.gz'))
+  const beforeUpdates = readFileSync(join(state, 'calls'), 'utf8').length
   writeFileSync(join(state, 'fail-next-backup'), 'yes')
-  run(cli, ['upgrade', next], {}, false)
+  assert.match(run(cli, ['upgrade', next], {}, false).stderr, /Incremental backup failed/)
+  writeFileSync(join(state, 'fail-check'), 'yes')
+  assert.match(run(cli, ['upgrade', next], { ZUGOID_FULL_UPDATE_BACKUP: 'true' }, false).stderr, /Forced repository check failure/)
+  rmSync(join(state, 'fail-check'))
   assert.equal(readFileSync(join(state, 'running'), 'utf8'), 'yes')
   assert.equal(readFileSync(join(target, '.env'), 'utf8'), secrets)
-  assert.deepEqual(readdirSync(join(env.ZUGOID_BACKUP_DIR, 'checkpoints')), [])
+  assert.ok(!existsSync(join(env.ZUGOID_BACKUP_DIR, 'checkpoints')))
   assert.doesNotMatch(readFileSync(join(state, 'calls'), 'utf8').slice(beforeBackup), /"stop"/)
   const upgrade = run(cli, ['upgrade', next])
   assert.ok(!existsSync(join(target, '.zugoid-switch', 'hold')))
-  assert.match(upgrade.stdout, /Backup [(]code[)]/)
-  const checkpoints = join(env.ZUGOID_BACKUP_DIR, 'checkpoints')
-  const partial = join(checkpoints, readdirSync(checkpoints)[0])
-  run(cli, ['restore', partial], { ZUGOID_DIR: join(fixture, 'partial-restore') }, false)
+  const partial = /Snapshot [(]code[)]: ([a-f0-9]{64})/.exec(upgrade.stdout)?.[1]
+  assert.ok(partial)
+  assert.match(run(cli, ['restore-snapshot', partial], { ZUGOID_DIR: join(fixture, 'partial-restore') }, false).stderr, /requires a complete Zugoid snapshot/)
   assert.ok(!existsSync(join(fixture, 'partial-restore')))
   assert.equal(JSON.parse(readFileSync(live)).id, server.id)
   assert.equal(readFileSync(file, 'utf8'), 'preserved private file')
@@ -288,10 +318,9 @@ try {
   assert.equal(JSON.parse(readFileSync(live)).messages.at(-1), 'during core backup')
   assert.equal(readFileSync(file, 'utf8'), 'during core backup')
   assert.ok(!existsSync(join(target, '.zugoid-switch', 'hold')))
-  assert.match(failure.stdout, /Backup [(]core[)]/)
+  assert.match(failure.stdout, /Snapshot [(]core[)]/)
   assert.match(failure.stderr, /Recovered /)
   assert.equal(readFileSync(join(state, project + '_workerd-data', '.zugoid-version'), 'utf8'), next)
-  assert.equal(readdirSync(checkpoints).length, 2)
   assert.ok(existsSync(join(env.ZUGOID_BACKUP_DIR, backup)))
   const legacy = join(target, 'zugoid-release.json')
   const previous = JSON.parse(readFileSync(legacy))
@@ -299,7 +328,11 @@ try {
   writeFileSync(legacy, JSON.stringify(previous))
   writeFileSync(join(state, 'late-write'), 'during full backup')
   const fallback = run(cli, ['upgrade', broken], {}, false)
-  assert.match(fallback.stdout, /Backup [(]full[)]/)
+  assert.match(fallback.stdout, /Snapshot [(]full[)]/)
+  const updateCalls = readFileSync(join(state, 'calls'), 'utf8').slice(beforeUpdates)
+  assert.doesNotMatch(updateCalls, /"tar"/)
+  assert.equal(updateCalls.match(/"init"/g)?.length, 1, 'all upgrade scopes share one repository')
+  assert.deepEqual(readdirSync(env.ZUGOID_BACKUP_DIR).filter(name => name.endsWith('.tar.gz')), [backup])
   assert.match(fallback.stderr, /Recovered /)
   assert.equal(readFileSync(join(target, '.env'), 'utf8'), upgradedEnv, 'rollback must restore exact old env')
   assert.deepEqual(JSON.parse(readFileSync(live)), { ...server, claimed: true, messages: ['preserved message', 'during core backup', 'during full backup'] })
@@ -331,9 +364,11 @@ try {
   writeFileSync(join(state, project + '_workerd-data.owner'), project)
   run(cli, ['start'])
   const beforePurge = readFileSync(join(state, 'calls'), 'utf8').length
+  writeFileSync(join(state, 'purging'), 'yes')
   run(cli, ['uninstall', '--yes', '--purge'])
   const purgeCalls = readFileSync(join(state, 'calls'), 'utf8').slice(beforePurge)
-  assert.match(purgeCalls, /"stop".*"tar".*"down"/s)
+  assert.match(purgeCalls, /"stop".*"backup".*"check".*"--read-data".*"down"/s)
+  assert.doesNotMatch(purgeCalls, /"tar"/)
   assert.doesNotMatch(purgeCalls, /"(start|up)"/)
   assert.equal(existsSync(live), false)
   assert.ok(existsSync(join(env.ZUGOID_BACKUP_DIR, backup)), 'purge must preserve backups')
