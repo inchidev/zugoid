@@ -76,6 +76,36 @@ ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/zugoid-entrypoint"]
 # application build is required in the runtime container.
 FROM runtime AS development
 
+FROM build AS vps-build
+RUN mkdir -p /src/vps && node scripts/build-workerd.mjs /src/.output /src/vps/wrangler.json
+
+FROM docker.io/cloudflare/workerd:1.20261214.1@sha256:dd4e8f3865c868bab854bd87c7c391bd05593c2865bf95d6ff8e03944318098a AS workerd
+
+FROM debian:bookworm-slim AS vps
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl jq tini \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -o 10001 -g 10001 /var/lib/zugoid/workerd
+WORKDIR /opt/zugoid
+COPY --from=workerd /usr/local/bin/workerd /usr/local/bin/workerd
+COPY --from=vps-build /src/vps/worker.mjs /src/vps/wrangler.json ./
+RUN chmod 644 wrangler.json
+COPY --from=build /src/.output/public ./.output/public
+COPY --from=build /src/.zugoid-version ./VERSION
+COPY --from=build /src/LICENSE ./LICENSE
+COPY self-host/workerd-vars.txt ./
+COPY --chmod=755 self-host/workerd-entrypoint.sh /usr/local/bin/zugoid-entrypoint
+COPY --chmod=755 self-host/workerd-healthcheck.sh /usr/local/bin/zugoid-healthcheck
+USER 10001:10001
+EXPOSE 8080
+LABEL org.opencontainers.image.title="Zugoid VPS" \
+      org.opencontainers.image.source="https://github.com/inchidev/zugoid" \
+      org.opencontainers.image.licenses="BUSL-1.1" \
+      org.opencontainers.image.description="Standalone Zugoid on workerd"
+HEALTHCHECK --interval=5s --timeout=5s --start-period=30s --retries=12 \
+    CMD /usr/local/bin/zugoid-healthcheck
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/zugoid-entrypoint"]
+
 FROM runtime AS application
 COPY --from=build /src/.output /opt/zugoid/.output
 COPY --from=build /src/drizzle/server-migrations /opt/zugoid/drizzle/server-migrations

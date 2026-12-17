@@ -31,9 +31,9 @@ Our own deployments live in the private `inchidev/zugoid-cloud`: one Worker for 
 
 A Server's Worker runs beside its database, wherever a request enters Cloudflare, because a request makes several trips to D1 and only one to the browser. Each install and update asks D1 where it is and uploads the matching `placement.region`, or Smart Placement if D1 does not say. A Server gets this with its next update.
 
-## VPS / celld
+## VPS and Docker
 
-`self-host/docker-compose.yml` is the common celld/RustFS/Caddy stack. It runs an already loaded portable image; `compose.build.yml` adds a local source build and `compose.dev.yml` adds source watching and Client HMR. See [self-host setup](../self-host/README.md) and [local development](local-development.md). The release-pinned [VPS installer](vps-installer.md) adds public HTTPS, repeatable setup and backup/restore/upgrade commands through `compose.vps.yml`. It becomes available only when a release containing it is published. The [Coolify template](../self-host/coolify/README.md) uses the published `ghcr.io/inchidev/zugoid` image and Coolify's own proxy; its updates are an image tag.
+The release-pinned [VPS installer](vps-installer.md) runs workerd with disk-backed D1, R2, KV and Durable Objects. Caddy provides public HTTPS. The `zugoid` CLI manages backups, restore and upgrades. For manual Compose or Coolify, see the [celld self-host setup](../self-host/README.md) and [Coolify template](../self-host/coolify/README.md). Development uses the [local workerd stack](local-development.md).
 
 Configure `PUBLIC_ORIGIN`, `AUTH_SECRET`, private `SETUP_TOKEN` and persistent storage credentials in ignored/private operator configuration. Configure public TLS before inviting users; the local launcher defaults to loopback HTTP. Open `/setup`, enter `SETUP_TOKEN`, choose the Owner's username and password and invite another person.
 

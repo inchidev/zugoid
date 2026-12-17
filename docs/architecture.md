@@ -133,10 +133,7 @@ Replies in that DM Thread keep addressing the same Agent without another mention
 
 ## Local vs production
 
-- `pnpm dev:stack` — standalone celld/RustFS Server, Caddy, Client HMR and the local site, with persistent per-worktree state. See [local development](local-development.md).
-- `pnpm dev` — Nuxt development server with locally simulated Cloudflare bindings.
-- `pnpm dev:full` — built Worker in local Wrangler, including WebSockets and Durable Object hibernation.
-- Browser Run in local Wrangler uses the remote binding.
+- `pnpm dev` — standalone workerd Server with Client HMR, WebSockets and persistent per-worktree state. See [local development](local-development.md).
 - `pnpm dev:remote` — local frontend with HTTP requests proxied to a selected deployment and WebSockets connected directly to it. Personal targets live in ignored env files; see [Remote development](remote-development.md).
 - `pnpm deploy` — guarded Workers Builds entry point; refuses application deployments from a developer machine.
 - Scheduled jobs create private backups. There is no public telemetry collector or public control-plane heartbeat. The only call to zugoid.com is the Updates page's coverage check, which sends the Server's UUID.

@@ -31,8 +31,8 @@ const rawSqlPlugin = {
 
 export default defineNuxtConfig({
   ...(stackFrontend ? {
-    buildDir: '.deployment/dev-stack/nuxt-client',
-    serverDir: '.deployment/dev-stack/frontend-server',
+    buildDir: `${process.env.ZUGOID_DEV_DIR ?? '.deployment/dev'}/nuxt-client`,
+    serverDir: `${process.env.ZUGOID_DEV_DIR ?? '.deployment/dev'}/frontend-server`,
   } : {}),
   compatibilityDate: '2026-10-16',
   ssr: false,

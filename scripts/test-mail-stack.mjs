@@ -1,19 +1,13 @@
-// Uses the compiled dev stack in a disposable Docker project. All outbound
+// Exercise mail against the VPS Compose image with disposable storage. All outbound
 // mail ends at a local capture server; this never sends to the internet.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHmac, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
-import { readFile, writeFile, unlink } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
-import { parseEnv } from 'node:util'
 
-const root = resolve(import.meta.dirname, '..')
-const directory = resolve(root, '.deployment/dev-stack')
-const config = parseEnv(await readFile(resolve(directory, '.env'), 'utf8'))
-const inspected = spawnSync('docker', ['context', 'inspect', config.ZUGOID_DOCKER_CONTEXT], { encoding: 'utf8' })
-assert.equal(inspected.status, 0, 'The saved Docker context must exist')
-assert.ok(JSON.parse(inspected.stdout)[0].Endpoints.docker.Host.startsWith('unix://'), 'Only local Docker is supported')
 const captured = []
 const gatewayToken = randomBytes(32).toString('hex')
 const gateway = createServer(async (request, response) => {
@@ -24,34 +18,45 @@ const gateway = createServer(async (request, response) => {
   response.writeHead(200, { 'Content-Type': 'application/json' })
   response.end(JSON.stringify({ messageId: `<local-${captured.length}@example.test>` }))
 })
+const root = resolve(import.meta.dirname, '..')
+const context = spawnSync('docker', ['context', 'show'], { encoding: 'utf8' })
+assert.equal(context.status, 0, context.stderr)
+const dockerContext = context.stdout.trim()
+const inspected = spawnSync('docker', ['context', 'inspect', dockerContext], { encoding: 'utf8' })
+assert.equal(inspected.status, 0, inspected.stderr)
+assert.ok(JSON.parse(inspected.stdout)[0].Endpoints.docker.Host.startsWith('unix://'), 'Only local Docker is supported')
+assert.ok(!process.env.DOCKER_HOST || process.env.DOCKER_HOST.startsWith('unix://'), 'Only local Docker is supported')
 await new Promise(resolve => gateway.listen(0, '0.0.0.0', resolve))
 const gatewayPort = gateway.address().port
+const secret = randomBytes(32).toString('hex')
 const portFinder = createServer()
 await new Promise(resolve => portFinder.listen(0, '127.0.0.1', resolve))
 const port = portFinder.address().port
 await new Promise(resolve => portFinder.close(resolve))
-const origin = `http://localhost:${port}`
-const runId = randomBytes(6).toString('hex')
-const project = `${config.ZUGOID_PROJECT}-mail-${runId}`
-const secret = randomBytes(32).toString('hex')
-const fixture = {
-  ...config, ZUGOID_PROJECT: project, ZUGOID_HTTP_PORT: String(port), PUBLIC_ORIGIN: origin,
-  AUTH_SECRET: randomBytes(32).toString('hex'), SETUP_TOKEN: randomBytes(32).toString('hex'),
+const origin = `http://127.0.0.1:${port}`
+const project = `zugoid-mail-${randomBytes(6).toString('hex')}`
+const directory = await mkdtemp(resolve(tmpdir(), 'zugoid-mail-'))
+const envFile = resolve(directory, '.env')
+const override = resolve(directory, 'gateway.yml')
+const setupToken = randomBytes(32).toString('hex')
+const suppliedImage = process.env.ZUGOID_MAIL_TEST_IMAGE
+const image = suppliedImage || `zugoid:${project}`
+const vars = {
+  PUBLIC_ORIGIN: origin, ZUGOID_HTTP_PORT: port, ZUGOID_IMAGE: image,
+  AUTH_SECRET: randomBytes(32).toString('hex'), SETUP_TOKEN: setupToken,
   RUSTFS_ACCESS_KEY: randomBytes(16).toString('hex'), RUSTFS_SECRET_KEY: randomBytes(32).toString('hex'),
   ZUGOID_EMAIL_DOMAINS: JSON.stringify([{ id: 'local-mail', zoneId: '', domain: 'example.test' }]),
   MAIL_APP_HOSTNAME: 'chat.example.test', MAIL_DEFAULT_LOCAL_PART: 'support',
   INBOUND_EMAIL_SECRET: secret, MAIL_GATEWAY_URL: `http://host.docker.internal:${gatewayPort}/send`, MAIL_GATEWAY_TOKEN: gatewayToken,
 }
-const envFile = resolve(directory, `${project}.env`)
-const override = resolve(directory, `${project}.yml`)
-await writeFile(envFile, Object.entries(fixture).map(([key, value]) => `${key}=${value}`).join('\n'), { mode: 0o600, flag: 'wx' })
-await writeFile(override, `services:\n  zugoid:\n    image: ${config.ZUGOID_PROJECT}-dev:celld-0.6.3\n    extra_hosts:\n      - host.docker.internal:host-gateway\n`, { mode: 0o600, flag: 'wx' })
-const compose = ['--context', config.ZUGOID_DOCKER_CONTEXT, 'compose', '--project-name', project, '--env-file', envFile,
-  '-f', resolve(root, 'self-host/docker-compose.yml'), '-f', resolve(root, 'self-host/compose.dev.yml'), '-f', override]
-const env = { ...process.env, ...fixture, ZUGOID_ENV_FILE: envFile }
-function docker(args) {
-  const result = spawnSync('docker', [...compose, ...args], { cwd: root, env, stdio: 'pipe', encoding: 'utf8', timeout: 300000 })
-  assert.equal(result.status, 0, `Compose ${args[0]} failed: ${result.stderr}`)
+await writeFile(envFile, Object.entries(vars).map(([key, value]) => `${key}=${value}`).join('\n'), { mode: 0o600 })
+await writeFile(override, 'services:\n  zugoid:\n    extra_hosts:\n      - host.docker.internal:host-gateway\n', { mode: 0o600 })
+const docker = ['--context', dockerContext]
+const compose = [...docker, 'compose', '--project-name', project, '--env-file', envFile, '-f', resolve(root, 'self-host/docker-compose.yml'),
+  ...(suppliedImage ? [] : ['-f', resolve(root, 'self-host/compose.build.yml')]), '-f', override]
+function runCompose(args) {
+  const result = spawnSync('docker', [...compose, ...args], { cwd: root, env: { ...process.env, ...vars, ZUGOID_ENV_FILE: envFile }, stdio: 'inherit', timeout: 480000 })
+  assert.equal(result.status, 0, `Compose ${args[0]} failed: ${result.error?.message || result.signal || result.status}`)
 }
 const cookies = {}
 async function api(path, { actor = 'owner', method = 'GET', body, expected = 200 } = {}) {
@@ -80,12 +85,10 @@ async function inbound(id, inReplyTo, attachment = false) {
   assert.equal(response.status, 202, `Inbound: ${await response.text()}`)
 }
 try {
-  docker(['up', '-d', '--no-build', '--wait', '--wait-timeout', '240'])
+  runCompose(['up', '-d', suppliedImage ? '--no-build' : '--build', '--wait', '--wait-timeout', '240'])
   const discovery = await (await api('/.well-known/zugoid')).json()
-  const developer = await (await fetch(config.PUBLIC_ORIGIN + '/.well-known/zugoid')).json()
-  assert.notEqual(discovery.id, developer.id)
   const password = randomBytes(24).toString('hex')
-  await api('/api/setup/owner', { method: 'POST', body: { token: fixture.SETUP_TOKEN, username: 'owner', name: 'Mail acceptance owner', password } })
+  await api('/api/setup/owner', { method: 'POST', body: { token: setupToken, username: 'owner', name: 'Mail acceptance owner', password } })
   const { mailboxes } = await (await api('/api/mail/mailboxes')).json()
   const mailbox = mailboxes.find(item => item.address === 'support@example.test')
   assert.ok(mailbox, 'Owner has a configured local mailbox')
@@ -129,10 +132,11 @@ try {
   console.log('PASS: isolated Server, configured mailbox, denied member access and safe inbound attachment headers')
 
   await api(`${detailPath}/reply`, { method: 'POST', body: { content: 'Private reply', clientId: randomBytes(12).toString('hex') } })
-  assert.deepEqual(captured.at(-1).to, ['replies@example.net'])
+  // HMAC authenticates the bridge request, not the original sender's Reply-To.
+  assert.deepEqual(captured.at(-1).to, ['customer@example.net'])
   assert.equal(captured.at(-1).headers['In-Reply-To'], '<first@example.net>')
   await api(`${detailPath}/reply`, { method: 'POST', body: { content: 'Reply all', replyAll: true, clientId: randomBytes(12).toString('hex') } })
-  assert.deepEqual(captured.at(-1).to, ['replies@example.net', 'colleague@example.net', 'copy@example.net'])
+  assert.deepEqual(captured.at(-1).to, ['customer@example.net', 'colleague@example.net', 'copy@example.net'])
   await api(`${detailPath}/reply`, { method: 'POST', body: { content: 'Edited reply', to: ['chosen@example.net'], clientId: randomBytes(12).toString('hex') } })
   assert.deepEqual(captured.at(-1).to, ['chosen@example.net'])
   for (const status of ['spam', 'trash']) {
@@ -151,7 +155,7 @@ try {
   assert.equal(captured.length, count, 'Idempotent replay must not send again')
   await send({ ...body, clientId: randomBytes(12).toString('hex') })
   assert.equal(captured.length, count + 1)
-  console.log('PASS: Reply-To, explicit Reply all, Spam/Trash persistence, subject sanitization and idempotent sends')
+  console.log('PASS: unverified sender fallback, explicit Reply all, Spam/Trash persistence, subject sanitization and idempotent sends')
 
   // Three replies and three compose requests (including the replay) consumed six slots.
   for (let index = 0; index < 4; index++) await send({ ...body, clientId: randomBytes(12).toString('hex') })
@@ -159,17 +163,17 @@ try {
   await api(`/api/mail/mailboxes/${mailbox.channelId}/send`, { method: 'POST', body: { ...body, clientId: randomBytes(12).toString('hex') }, expected: 429 })
   assert.equal(captured.length, beforeRateLimit)
   console.log('PASS: send/reply share the local Durable Object rate limit; rejected requests never reach the gateway')
-  docker(['restart', 'zugoid'])
+  runCompose(['restart', 'zugoid'])
   let ready = false
-  for (let attempt = 0; attempt < 90; attempt++) {
-    try { ready = (await fetch(origin + '/api/setup/health')).ok } catch { /* Restarting. */ }
+  for (let attempt = 0; attempt < 120; attempt++) {
+    try { ready = (await fetch(origin + '/api/setup/health', { signal: AbortSignal.timeout(1000) })).ok } catch { /* Restarting. */ }
     if (ready) break
     await new Promise(resolve => setTimeout(resolve, 500))
   }
-  assert.ok(ready)
+  assert.ok(ready, 'Server health after restart')
   assert.equal((await (await api('/.well-known/zugoid')).json()).id, discovery.id)
   assert.equal((await (await api(detailPath)).json()).thread.status, 'trash')
-  console.log('PASS: UUID, session and Mail state survive a Docker restart')
+  console.log('PASS: UUID, session and Mail state survive a Compose restart')
   const beforeDelete = await (await api(`/api/servers/${discovery.id}/mail`)).json()
   assert.ok(beforeDelete.mail.mailboxes.find(item => item.channelId === mailbox.channelId).conversationCount > 0)
   await api(`/api/servers/${discovery.id}/mailboxes/${mailbox.channelId}`, { method: 'DELETE', expected: 204 })
@@ -178,10 +182,10 @@ try {
   assert.deepEqual((await (await api('/api/mail/mailboxes')).json()).mailboxes, [])
   console.log('PASS: mailbox deletion revokes conversation and attachment access; blob removal/retry is covered against the real SQL in unit tests')
 } finally {
-  try { docker(['down', '--volumes']) }
+  try { runCompose(['down', '--volumes']) }
   finally {
-    await unlink(envFile).catch(() => {})
-    await unlink(override).catch(() => {})
+    if (!suppliedImage) spawnSync('docker', [...docker, 'image', 'rm', image], { stdio: 'ignore', timeout: 15000 })
+    await rm(directory, { recursive: true, force: true })
     await new Promise(resolve => gateway.close(resolve))
   }
 }

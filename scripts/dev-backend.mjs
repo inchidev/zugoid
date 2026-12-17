@@ -7,8 +7,9 @@ import { createBackendPublisher } from './publish-backend.mjs'
 // Generate Nuxt's server imports and templates without building the Client.
 // The production preset/entry stays the same; only Rollup's watch loop is enabled.
 const root = resolve(import.meta.dirname, '..')
-const output = resolve(root, '.deployment/dev-stack/backend-build')
-const published = resolve(root, '.deployment/dev-stack/backend')
+const directory = resolve(root, process.env.ZUGOID_DEV_DIR ?? '.deployment/dev')
+const output = resolve(directory, 'backend-build')
+const published = resolve(directory, 'backend')
 const publish = createBackendPublisher(output, published)
 const nuxt = await loadNuxt({
   cwd: root,
@@ -19,7 +20,7 @@ const nuxt = await loadNuxt({
     // Rollup retains the large agent graph between edits. Server source maps
     // make error recovery spend most of its time collecting mapping objects.
     sourcemap: { server: false },
-    buildDir: resolve(root, '.deployment/dev-stack/nuxt-backend'),
+    buildDir: resolve(directory, 'nuxt-backend'),
     nitro: {
       output: { dir: output, serverDir: resolve(output, 'server'), publicDir: resolve(output, 'public') },
       logLevel: 2,
@@ -38,10 +39,10 @@ const nuxt = await loadNuxt({
 await buildNuxt(nuxt)
 const nitro = nuxt.runWithContext(() => useNitro())
 nitro.hooks.hook('compiled', async () => {
-  // celld reads an immutable snapshot, so another Rollup build cannot change
+  // The launcher reads an immutable snapshot, so another Rollup build cannot change
   // chunks halfway through a deploy. The marker is published last.
   await publish()
-  console.log('zugoid: backend compiled; celld will adopt this build')
+  console.log('zugoid: backend compiled')
 })
 await prepare(nitro)
 const headersPlugin = await createWatchHeadersPlugin(nitro.options.output.publicDir)

@@ -6,7 +6,7 @@ import { newId, nowIso } from '../../shared/ids'
 import { Permission } from '../../shared/permissions'
 import { projectPermissionAllowed } from '../../shared/project-access'
 import type { ProjectGitFlow } from '../../shared/project-factory'
-import { serverRuntime } from '../../shared/server-runtime'
+import { isOperatorManaged } from '../../shared/server-runtime'
 import { ARTIFACTS_UNAVAILABLE, projectReleaseSchema, projectRepositoryName, releaseTag, type ProjectRelease } from '../../shared/software-factory'
 import type { ZugoidEnv } from '../../workers/env'
 import { fail } from './cf'
@@ -37,8 +37,7 @@ const SHA = /^[a-f0-9]{40}$/u
 
 export type ArtifactsAvailability = { available: true; reason: null } | { available: false; reason: string }
 export function artifactsAvailability(env: ZugoidEnv): ArtifactsAvailability {
-  const runtime = serverRuntime(env)
-  if (runtime === 'celld') return { available: false, reason: ARTIFACTS_UNAVAILABLE.celld }
+  if (isOperatorManaged(env)) return { available: false, reason: ARTIFACTS_UNAVAILABLE.celld }
   if (!env.FACTORY_CODE) return { available: false, reason: ARTIFACTS_UNAVAILABLE.compute }
   return { available: true, reason: null }
 }

@@ -1,3 +1,5 @@
+import { isCelld } from '../../../shared/server-runtime'
+import { hostUpdaterToken } from '../../utils/host-updates'
 import { toWebRequest } from 'h3'
 import { readLimitedStream } from '../../../workers/inbound-email-signature'
 import { z } from 'zod'
@@ -10,7 +12,7 @@ import { nowIso } from '../../../shared/ids'
 /** Only the trusted VPS host can sign this narrowly scoped, replay-safe pairing. */
 export default defineEventHandler(async event => {
   const { env } = cf(event)
-  if (env.ZUGOID_RUNTIME !== 'celld' || !env.AUTH_SECRET || !env.PUBLIC_ORIGIN) fail(403, 'local_compute_denied', 'Local pairing is available only on the VPS host')
+  if ((!isCelld(env) && !hostUpdaterToken(env)) || !env.AUTH_SECRET || !env.PUBLIC_ORIGIN) fail(403, 'local_compute_denied', 'Local pairing is available only on the VPS host')
   const body = await readLimitedStream(toWebRequest(event).body, 4096)
   if (!body.ok) fail(413, 'local_compute_invalid', 'Local pairing request is too large')
   const raw = new TextDecoder().decode(body.bytes)

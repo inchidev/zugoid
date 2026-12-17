@@ -1,3 +1,5 @@
+import { isCelld } from '../../shared/server-runtime'
+import { hostUpdaterToken } from './host-updates'
 import type { ZugoidEnv } from '../../workers/env'
 import type { AuthorizationContext } from '../../shared/authorization'
 import { cloudflareCapabilities, factoryProbeRepositoryName } from '../../shared/software-factory'
@@ -10,7 +12,7 @@ import { fail } from './cf'
 export async function factorySetup(env: ZugoidEnv, auth: AuthorizationContext) {
   requireComputeOwner(auth)
   const nodes = await env.DB.prepare('SELECT id,name,enabled,last_seen AS lastSeen,capabilities_json AS capabilitiesJson FROM compute_nodes ORDER BY created_at').all<{ id: string; name: string; enabled: number; lastSeen: string | null; capabilitiesJson: string }>()
-  const placement = env.ZUGOID_RUNTIME?.trim().toLowerCase() === 'celld' ? 'vps' : 'cloudflare'
+  const placement = (isCelld(env) || hostUpdaterToken(env)) ? 'vps' : 'cloudflare'
   const cloud = nodes.results.find(node => placement === 'vps' ? node.name === 'Local VPS executor' : JSON.parse(node.capabilitiesJson).provider === 'cloudflare-containers')
   const limits = cloud ? JSON.parse(cloud.capabilitiesJson) : env.FACTORY_POLICY ? JSON.parse(env.FACTORY_POLICY) : null
   const resources = Boolean(env.FACTORY_COMPUTE && env.FACTORY_CODE && env.FACTORY_IMAGE)

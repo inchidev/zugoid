@@ -52,7 +52,7 @@ export default defineEventHandler(async (event): Promise<{ realtimekit: Realtime
   // Live reads the saved token with AUTH_SECRET alone, so never encrypt it with
   // the localhost development fallback that nothing could decrypt later.
   if (!env.AUTH_SECRET?.trim()) {
-    fail(409, 'auth_secret_required', 'Set AUTH_SECRET for this Server before connecting RealtimeKit; the token is encrypted with it. Locally, run pnpm env:init or pnpm dev:stack.')
+    fail(409, 'auth_secret_required', 'Set AUTH_SECRET for this Server before connecting RealtimeKit; the token is encrypted with it. Locally, run pnpm env:init or pnpm dev.')
   }
 
   const access = body.useServerAccess ? await cloudflareAccessToken(env) : null
