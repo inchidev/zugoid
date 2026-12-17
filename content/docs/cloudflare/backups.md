@@ -23,11 +23,28 @@ In **Server settings → Deployment → Backups**, this bucket appears as **Sepa
 
 Basic storage has no weekly R2 backup. Its update and manual snapshots use a dedicated Durable Object with limited capacity. Export a complete snapshot before switching to R2 or removing the Server. If the local store runs out of space, the update stops. Connect R2 for larger backups.
 
+## Save a Server recovery key
+
+For recovery through [Create](https://zugoid.com/create?tab=cloudflare), save a key while the Server still works. Sign in as Owner with a local Account. Within ten minutes, open **Server settings → Deployment → Backups → Server recovery key** and select **Create or replace key**. Store the key in a password manager separately from the R2 bucket. It is shown once. This is different from the password recovery key for an individual Account.
+
+The Server writes an encrypted copy of its secret to the separate backup bucket. Replacing the key replaces that copy. An older copy of the bucket can still be opened with its corresponding key. Anyone with both the key and the bucket can recover the Server, including provider credentials.
+
+## Restore through Create
+
+1. Open [Create](https://zugoid.com/create?tab=cloudflare), connect Cloudflare and select the account holding the R2 backup bucket.
+2. Choose **Restore from backup** and enter the saved Server recovery key. Check the bucket name. Choose a complete snapshot or keep the latest one selected.
+3. Select **Restore Server**. Keep the tab open until file recovery starts. The new Worker can then finish in the background. If recovery pauses, resolve the reported problem and use **Resume recovery** in the same installer session.
+4. Open the restored Server and sign in with your existing Account. Verify files and Data, reconnect Cloudflare access if needed and review email, custom domains and other integrations before moving traffic. Keep only one active installation writing to this backup repository.
+
+The installer checks coverage and the matching published release. It uses the key in memory to configure the new Worker with the original secret. The installer never stores the key or receives the SQL, files or Data rows. The new Worker imports the catalog into a fresh D1 and reads verified blocks directly from R2. It keeps the Server closed during recovery. The restored Server keeps its UUID, Accounts and Owner on a new workers.dev address. Old sessions, domain requests and saved Cloudflare grants are cleared. The original installation is untouched. Allow space for a second copy of the live data.
+
+This requires a complete R2 snapshot made by a release supporting recovery through Create. Older snapshots without release metadata, basic storage, manual TARs and partial update checkpoints cannot use this path. Worker request limits and D1 import limits apply to the SQL catalog. For recovery with the original Server secret or a catalog too large for a Worker request, see [Offline recovery](#offline-recovery).
+
 ## Offline recovery
 
 Use a trusted machine with a checkout of the corresponding Zugoid release, Node 24 and the repository dependencies. Supply `R2_ENDPOINT` (the HTTPS S3 endpoint), `R2_BACKUP_BUCKET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SERVER_ID` and the original `AUTH_SECRET` through the environment. Use read-only backup credentials for recovery. Keep keys out of shell history.
 
-The offline tool needs the original Server secret to verify manifests and sign the Data export. If your installer generated a secret you do not have, download a portable TAR from the running Server and keep it off-site before losing access to that Server.
+The offline tool needs the original Server secret to verify manifests and sign the Data export. If your installer generated a secret you do not have, save a Server recovery key for Create and keep a manual export off-site.
 
 ```sh
 node scripts/snapshots.mjs list
@@ -97,7 +114,7 @@ Backups are never deleted with a Server. When you [remove a Server](remove-a-ser
 
 This works with R2 and with snapshots still available in basic storage. The Server reads only that database's blocks and checks their hashes. The new copy needs space for the entire database. The original remains active until the copy is complete. A concurrent edit stops activation. If the table structure or linked pages have changed, restore the matching catalog in isolation.
 
-### Restore the whole Server on Cloudflare
+### Restore the whole Server with the offline tool
 
 Use a fresh, isolated destination. Keep the original backup bucket, Server UUID and `AUTH_SECRET`. A release record or D1-only checkpoint cannot restore a whole Server. For basic storage without R2, use a manual export for off-site recovery.
 

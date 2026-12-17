@@ -23,6 +23,18 @@ const storeId = ref('')
 const choices = computed(() => inventory.value?.databases.map(db => ({ label: db.tables.join(', ') || db.storeId, value: db.storeId })) ?? [])
 const confirming = ref(false)
 const working = ref(false)
+const keyDialog = ref(false)
+const recoveryKey = ref('')
+async function rotateKey() {
+  working.value = true
+  error.value = ''
+  try {
+    const result = await api<{ key: string }>(url.value, { method: 'POST', body: { action: 'rotateKey' }, retry: 0 })
+    recoveryKey.value = result.key
+  } catch (cause) { keyDialog.value = false; error.value = errorMessage(cause) }
+  finally { working.value = false }
+}
+watch(keyDialog, open => { if (!open) recoveryKey.value = '' })
 let recoveryTimer: ReturnType<typeof setTimeout> | undefined
 watch(selected, () => { inventory.value = undefined; storeId.value = ''; confirming.value = false })
 async function inspect() {
@@ -91,6 +103,20 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); clearTimeout(recoveryT
     <UAlert v-if="error || job?.error" color="error" :title="error || job?.error" />
     <div class="flex flex-wrap gap-2">
       <UButton label="Create snapshot" :loading="!!running" :disabled="loading || !!running" @click="refresh('start')" />
+      <UButton v-if="!local" color="neutral" variant="outline" icon="i-ph-key" :disabled="working" @click="keyDialog = true">Server recovery key</UButton>
+      <UModal v-model:open="keyDialog" title="Server recovery key" :dismissible="!working" :close="!working" description="Save this key separately from R2. Anyone with the key and backup bucket can recover the entire Server, including encrypted credentials.">
+        <template #body>
+          <p v-if="!recoveryKey" class="text-sm">Create a key before losing access to this Server. Generating another replaces the previous key in the backup bucket. You must have signed in within the last ten minutes.</p>
+          <div v-else class="space-y-3">
+            <p class="text-sm">Save this key in a password manager now. It is shown only once. Use it on zugoid.com/create with your Cloudflare account.</p>
+            <code class="block select-all break-all">{{ recoveryKey }}</code>
+          </div>
+        </template>
+        <template #footer>
+          <UButton v-if="!recoveryKey" color="warning" :loading="working" @click="rotateKey">Create or replace key</UButton>
+          <UButton color="neutral" :disabled="working" @click="keyDialog = false">{{ recoveryKey ? 'Done' : 'Cancel' }}</UButton>
+        </template>
+      </UModal>
       <UButton label="Rescan storage" color="neutral" variant="outline" :disabled="loading || !!running" @click="refresh('start', false, true)" />
       <UButton v-if="error" label="Refresh" color="neutral" @click="refresh('status', true)" />
     </div>

@@ -104,7 +104,10 @@ export async function repository(store, serverId, secret) {
         db.exec('COMMIT')
         if (db.prepare('SELECT path FROM refs EXCEPT SELECT path FROM inventory LIMIT 1').get()) throw new Error('Retained snapshot is incomplete')
         if (await store.busy() || JSON.stringify(ids) !== JSON.stringify(await list())) throw new Error('Repository changed during cleanup')
-        for (const id of expired) await store.remove('snapshots/' + id + '.json')
+        for (const id of expired) {
+          await store.remove('snapshots/' + id + '.json')
+          if (!/-(code|core)$/.test(id)) await store.remove('releases/' + id + '.json')
+        }
         let removed = 0
         for (const { path } of db.prepare('SELECT path FROM inventory').iterate()) {
           if (!live.get(path)) { await store.remove(path); removed++ }

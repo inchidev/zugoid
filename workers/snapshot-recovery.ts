@@ -211,6 +211,7 @@ export class SnapshotRecovery {
         this.save(job)
         await this.env.DB.prepare('DELETE FROM server_settings WHERE key=? AND value=?').bind(recoverySetting, job.marker).run()
       }
+      if (job.marker && this.env.ZUGOID_RECOVERY) this.storage.kv.put('activated', job.marker)
       job.phase = 'complete'
       return
     }

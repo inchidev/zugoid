@@ -1,3 +1,4 @@
+import { encryptSecret } from '../shared/encrypted-secret'
 import { serverVersion } from '../server/utils/version'
 import type { SnapshotUpdate } from '../shared/server-updates'
 import { LocalSnapshotStore } from './local-snapshot-store'
@@ -320,6 +321,12 @@ export class IncrementalBackup {
     const signature = await signPart(await archiveKey(this.env.AUTH_SECRET!), 'snapshot:' + root.serverId + ':' + root.id, -2, JSON.stringify(root))
     const path = this.path(job, 'snapshots/' + root.id + '.json')
     const body = JSON.stringify(signature)
+    // The installer can identify the exact release without reading the
+    // manifest (which includes database and table names).
+    if (this.env.BACKUPS && (!root.update || root.update.scope === 'full')) {
+      const descriptor = this.path(job, 'releases/' + root.id + '.json')
+      await this.env.BACKUPS.put(descriptor, JSON.stringify(await encryptSecret(this.env.AUTH_SECRET!, descriptor, root.version)))
+    }
     await this.bucket.put(path, body)
     if (await (await this.bucket.get(path))?.text() !== body) throw new Error('Snapshot publication failed')
     await this.bucket.delete(this.path(job, 'writer'))

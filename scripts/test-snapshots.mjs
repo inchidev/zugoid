@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto'
+import { resolve } from 'node:path'
+import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
+import { decryptSecret } from '../shared/encrypted-secret.ts'
 import { repository } from './snapshots.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -23,7 +27,15 @@ export async function testSnapshots(api, id, runtime, origin, cookie) {
     return JSON.parse(signed.payload)
   }
   await files.put('fixture.snapshot', 'one copy only')
+  await api('alpha', endpoint, { method: 'POST', body: { action: 'rotateKey' }, actor: 'alpha-member', expected: 403 })
+  const { key } = await call('rotateKey')
+  assert.equal(key.split('.')[1], id)
+  const keyPath = prefix + 'recovery-key.json'
+  const secret = await decryptSecret(key.split('.')[2], keyPath, await (await bucket.get(keyPath)).json())
+  assert.equal(secret, 'alpha-server-secret-'.repeat(4))
   const first = await run()
+  const descriptor = prefix + 'releases/' + first.id + '.json'
+  assert.equal(await decryptSecret(secret, descriptor, await (await bucket.get(descriptor)).json()), first.version)
   assert.ok(first.databases.length && first.objects > 0)
   const next = await run()
   assert.deepEqual(next.databases, first.databases)
@@ -109,7 +121,7 @@ export async function testSnapshots(api, id, runtime, origin, cookie) {
 
 // Runs last on the disposable alpha runtime. Recreate the cold catalog's
 // pending references in Miniflare after testing the SQL import in clean SQLite.
-export async function testDirectRecovery(api, serverId, runtime, repo) {
+export async function testDirectRecovery(api, serverId, runtime, repo, classes) {
   const db = await runtime.getD1Database('DB')
   const files = await runtime.getR2Bucket('FILES')
   const bucket = await runtime.getR2Bucket('BACKUPS')
@@ -155,6 +167,7 @@ export async function testDirectRecovery(api, serverId, runtime, repo) {
   await restoreCatalog(view, dest, execute)
   await assert.rejects(restoreCatalog(view, dest, execute), /empty D1/)
   const marker = catalog.prepare("SELECT value FROM server_settings WHERE key='backup.restore'").get().value
+  await testInstallerRecovery(view, bucket, classes)
   const inventory = await call('inspect', { id })
   assert.equal(inventory.cold, false)
   const record = view.snapshot.databases.find(item => item.tables.includes('Customers'))
@@ -225,4 +238,81 @@ export async function testDirectRecovery(api, serverId, runtime, repo) {
   assert.deepEqual(await rows(), customers)
   await call('recover', { id }, 409)
   console.log('PASS: direct SQL import, selective Data replacement, corrupt block refusal, interrupted multipart recovery, cold activation and replay refusal without TAR')
+}
+
+// Simulate D1's signed upload and atomic import locally. Both Workers run
+// the actual deployment bundle with separate D1, R2 and DO namespaces.
+async function testInstallerRecovery(view, source, classes) {
+  const { serverId, id, version } = view.snapshot
+  const origin = 'https://recovered.example.com'
+  const prefix = 'servers/' + serverId + '/incremental/v1/'
+  const url = 'https://import.r2.cloudflarestorage.com/upload'
+  const config = { serverId, id, nonce: crypto.randomUUID(), worker: 'restored', bucket: 'backups', token: crypto.randomUUID() }
+  let upload
+  const target = new Miniflare(convertV4MiniflareOptions({ workers: [{
+    name: 'recovery', modules: true, scriptPath: resolve(import.meta.dirname, '../.installer/bundle/index.js'),
+    compatibilityDate: '2026-09-26', compatibilityFlags: ['nodejs_compat', 'global_fetch_strictly_public'],
+    d1Databases: { DB: 'restored' }, r2Buckets: { BACKUPS: 'backups', FILES: 'files' }, kvNamespaces: { TICKETS: 'tickets' },
+    durableObjects: Object.fromEntries(Object.entries(classes).map(([key, className]) => [key, { className, useSQLite: true }])),
+    bindings: { PUBLIC_ORIGIN: origin, AUTH_SECRET: 'alpha-server-secret-'.repeat(4), ZUGOID_VERSION: version, ZUGOID_RECOVERY: JSON.stringify(config) },
+    outboundService: async req => {
+      assert.equal(req.url, url)
+      assert.equal(req.method, 'PUT')
+      assert.equal(req.headers.has('Authorization'), false)
+      upload = Buffer.from(await req.arrayBuffer())
+      assert.equal(Number(req.headers.get('content-length')), upload.length)
+      return new Response(null, { headers: { etag: createHash('md5').update(upload).digest('hex') } })
+    },
+  }] }))
+  try {
+    const call = async (action, fields = {}) => (await target.dispatchFetch(origin + '/.zugoid/restore', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + config.token }, body: JSON.stringify({ action, ...fields }),
+    })).json()
+    const bucket = await target.getR2Bucket('BACKUPS')
+    const db = await target.getD1Database('DB')
+    const copy = async key => bucket.put(key, await (await source.get(key)).arrayBuffer())
+    await copy(prefix + 'snapshots/' + id + '.json')
+    let cursor
+    do {
+      const list = await source.list({ prefix: prefix + 'blocks/', cursor })
+      for (const { key } of list.objects) await copy(key)
+      cursor = list.truncated ? list.cursor : undefined
+    } while (cursor)
+    const discovery = () => target.dispatchFetch(origin + '/.well-known/zugoid')
+    assert.equal((await discovery()).status, 503)
+    assert.equal((await target.dispatchFetch(origin + '/.zugoid/restore', { method: 'POST' })).status, 503)
+    const plan = await call('prepare')
+    assert.match(plan.etag, /^[a-f0-9]{32}$/)
+    assert.equal((await call('upload', { url: 'https://example.com/', size: plan.size })).phase, 'rejected')
+    assert.equal((await call('upload', { url, size: plan.size })).etag, plan.etag)
+    assert.equal(upload.length, plan.size)
+    const sqlite = new DatabaseSync(':memory:')
+    sqlite.exec('BEGIN')
+    const batch = []
+    let sql = upload.toString().trimStart()
+    while (sql) {
+      const statement = sqlite.prepare(sql).sourceSQL
+      sqlite.exec(statement)
+      batch.push(db.prepare(statement))
+      sql = sql.slice(statement.length).trimStart()
+    }
+    sqlite.exec('COMMIT')
+    sqlite.close()
+    await db.batch(batch)
+    assert.equal((await discovery()).status, 503)
+    assert.equal((await call('begin')).phase, 'files')
+    let state
+    for (let i = 0; i < 600; i++) {
+      state = await call('status')
+      if (['complete', 'failed', 'rejected'].includes(state.phase)) break
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    assert.equal(state.phase, 'complete')
+    assert.equal((await (await discovery()).json()).id, serverId)
+    assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').first()).n, 0)
+    assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM server_setup').first()).n, 0)
+    assert.equal((await (await target.getR2Bucket('FILES')).head('test/large-model')).size, 9 * 1024 * 1024)
+    assert.equal((await call('prepare')).phase, 'complete')
+    console.log('PASS: /create isolated Worker, signed SQL stream, atomic D1 import, closed ingress, direct R2 and Data recovery, retained identity')
+  } finally { await target.dispose() }
 }

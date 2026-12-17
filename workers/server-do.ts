@@ -128,6 +128,10 @@ export class ServerDurableObject extends DurableObject<ZugoidEnv> {
   async recover(id: string, storeId?: string, replace?: boolean) {
     return this.ctx.blockConcurrencyWhile(() => this.recovery().start(id, storeId, replace))
   }
+  async recoveryActivated(marker: string) {
+    this.recovery()
+    return this.ctx.storage.kv.get('activated') === marker
+  }
   async recoveryStatus() { return this.recovery().status() }
 
   private backups() {

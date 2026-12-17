@@ -8,6 +8,7 @@ export type RecoveryStatus = {
 }
 export type RecoveryRunner = {
   recover(id: string, storeId?: string, replace?: boolean): Promise<RecoveryStatus>
+  recoveryActivated(marker: string): Promise<boolean>
   recoveryStatus(): Promise<RecoveryStatus | null>
 }
 export function recoveryStub(env: { SERVER_DO: DurableObjectNamespace }) {

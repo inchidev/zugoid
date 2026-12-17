@@ -1,3 +1,4 @@
+import { installerRecovery, recoveryLocked } from '../workers/installer-recovery'
 import { getServerId } from '../shared/server-id'
 import { snapshotStub } from '../shared/snapshots'
 import { PORTAL_SOCKET_PATH } from '../shared/portal'
@@ -32,6 +33,10 @@ const REQUEST_STALL_LOG_MS = 90_000
 
 export default {
   async fetch(incoming: Request, env: ZugoidEnv, context: ExecutionContext): Promise<Response> {
+    if (env.ZUGOID_RECOVERY) {
+      const gated = await installerRecovery(incoming, env)
+      if (gated) return gated
+    }
     const request = servedRequest(incoming, env)
     const url = new URL(request.url)
     const gateway = url.pathname.match(AGENT_GATEWAY_PATH)
@@ -93,9 +98,11 @@ export default {
     return timed
   },
   async email(message: ForwardableEmailMessage, env: ZugoidEnv): Promise<void> {
+    if (env.ZUGOID_RECOVERY && await recoveryLocked(env)) throw new Error('Recovery in progress')
     await routeServerEmail(message, env)
   },
   async scheduled(_controller: ScheduledController, env: ZugoidEnv, _context: ExecutionContext): Promise<void> {
+    if (env.ZUGOID_RECOVERY && await recoveryLocked(env)) return
     await runScheduled(env)
   },
 }

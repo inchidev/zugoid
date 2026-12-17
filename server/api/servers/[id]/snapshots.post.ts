@@ -1,3 +1,5 @@
+import { encryptSecret } from '../../../../shared/encrypted-secret'
+import { sessionAuthFromEvent } from '../../../utils/better-auth'
 import { z } from 'zod'
 import { snapshotBytes } from '../../../utils/update-snapshot'
 import { readServerSetting } from '../../../../shared/server-settings'
@@ -10,6 +12,7 @@ import { writeAudit } from '../../../utils/messages'
 import { parseBody } from '../../../utils/validate'
 
 const input = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('rotateKey') }),
   z.object({ action: z.literal('inspect'), id: z.string().regex(/^\d{17}-[0-9a-f-]{36}$/) }),
   z.object({ action: z.literal('recovery') }),
   z.object({ action: z.literal('recover'), id: z.string().regex(/^\d{17}-[0-9a-f-]{36}$/), storeId: z.string().min(1).max(200).optional(), replace: z.boolean().default(false) }),
@@ -32,6 +35,18 @@ export default defineEventHandler(async event => {
   const request = parseBody(input, await readBody(event))
   const prefix = snapshotPrefix(serverId)
   const runner = snapshotStub(env)
+  if (request.action === 'rotateKey') {
+    if (!bucket || !env.FILES) fail(409, 'r2_required', 'Use a separate R2 backup bucket')
+    const session = await (await sessionAuthFromEvent(event)).api.getSession({ headers: event.headers })
+    if (!session || session.user.id !== member.user.id || Date.now() - new Date(session.session.createdAt).getTime() > 600000)
+      fail(403, 'fresh_login_required', 'Sign in again to create a Server recovery key')
+    const code = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, '0')).join('')
+    const path = prefix + 'recovery-key.json'
+    const wrapped = await encryptSecret(code, path, env.AUTH_SECRET)
+    await writeAudit(env, { serverId, actorId: member.user.id, action: 'snapshot.rotateKey', targetType: 'server', targetId: serverId })
+    await bucket.put(path, JSON.stringify(wrapped))
+    return { key: 'zr1.' + serverId + '.' + code }
+  }
   if (request.action === 'recovery') return { recovery: await recoveryStub(env).recoveryStatus() }
   if (request.action === 'inspect' || request.action === 'recover') {
     const view = await readSnapshot(path => snapshotBytes(env, prefix + path), serverId, request.id, env.AUTH_SECRET)
