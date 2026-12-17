@@ -1,3 +1,4 @@
+import { trackedFiles } from '../../../../../shared/snapshots'
 import { updateOwner } from '../../../../utils/server-updates'
 import { fail } from '../../../../utils/cf'
 import { writeServerSetting } from '../../../../../shared/server-settings'
@@ -14,7 +15,7 @@ export default defineEventHandler(async event => {
     const bytes = await env.TICKETS.get(row.storage_key, 'arrayBuffer')
     if (!bytes) fail(503, 'file_propagating', 'A source file is temporarily unavailable. Retry migration shortly.')
     const metadata = JSON.parse(row.metadata)
-    await env.FILES.put(row.key, bytes, metadata)
+    await trackedFiles(env, [row.key], () => env.FILES!.put(row.key, bytes, metadata))
     const copied = await env.FILES.get(row.key)
     if (!copied || copied.size > 20 * 1024 * 1024) fail(502, 'copy_failed', 'The copied file could not be verified')
     const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await copied.arrayBuffer()))).map(byte => byte.toString(16).padStart(2, '0')).join('')

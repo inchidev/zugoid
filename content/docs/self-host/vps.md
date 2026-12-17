@@ -117,7 +117,27 @@ A backup stops the stack for consistency, archives `.env`, the deployment and CL
 > [!IMPORTANT]
 > The VPS disk and backup archives contain secrets such as `AUTH_SECRET`. Copy backups off the host, encrypted, and test a restore.
 
-Scheduled backups are not supported yet. Run `zugoid backup` yourself or from your own scheduler.
+### Incremental snapshots
+
+```bash
+sudo zugoid backup --incremental
+sudo zugoid snapshots
+sudo zugoid snapshots enable
+```
+
+The first run creates an encrypted restic repository under `restic/` in the backup directory. It backs up the installation files and all three Docker volumes. Later runs reuse unchanged content. The stack stops while restic reads the volumes and restarts before the repository check. Schedule a maintenance window, especially for the initial copy.
+
+Save a separate encrypted copy of `restic.password` and copy the repository off-host. Without that password you cannot recover any snapshot. To keep the key elsewhere, set `ZUGOID_RESTIC_PASSWORD_FILE` to an existing private password file for every operation and use your own scheduler.
+
+The optional systemd timer runs on Sundays at 03:00 in the host time zone. Use `sudo zugoid snapshots disable` to stop it. The timer does not prune old snapshots. Run `sudo zugoid snapshots check` for a full content check. After testing recovery, `sudo zugoid snapshots prune 12 --yes` keeps the last 12 snapshots for this installation and removes unused data. TAR rotation is independent.
+
+For a cold restore, copy the repository and password to a clean host. Use the CLI from a verified release, an unused installation directory and the ID from `zugoid snapshots`.
+
+```bash
+sudo env ZUGOID_BACKUP_DIR=/mnt/backups ZUGOID_DIR=/opt/zugoid-restored zugoid restore-snapshot <id>
+```
+
+The CLI verifies the configuration, loads the published runtime and restores each volume into an empty target with verification. Check the Server and private files before moving traffic.
 
 ## Upgrade
 

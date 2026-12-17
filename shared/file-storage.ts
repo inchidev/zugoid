@@ -1,10 +1,11 @@
 /// <reference types="@cloudflare/workers-types" />
+import { trackedFiles } from './snapshots.ts'
 import { createError } from 'h3'
 
 export const BASIC_FILE_LIMIT = 20 * 1024 * 1024
 export const BASIC_STORAGE_LIMIT = 500 * 1024 * 1024
 export type FileBody = Pick<R2ObjectBody, 'key' | 'size' | 'etag' | 'httpEtag' | 'uploaded' | 'httpMetadata' | 'customMetadata' | 'body' | 'text' | 'arrayBuffer'>
-type FileInfo = Pick<R2Object, 'key' | 'size' | 'etag' | 'httpEtag' | 'uploaded' | 'httpMetadata' | 'customMetadata'>
+type FileInfo = Pick<R2Object, 'key' | 'size' | 'etag' | 'httpEtag' | 'uploaded' | 'httpMetadata' | 'customMetadata'> & { storageClass?: string }
 type FileInput = string | ArrayBuffer | Uint8Array | ReadableStream<Uint8Array>
 type FileOptions = { httpMetadata?: R2HTTPMetadata; customMetadata?: Record<string, string> }
 type ReadOptions = { range?: { offset: number; length?: number }; onlyIf?: { etagMatches: string } }
@@ -15,7 +16,7 @@ export type FileStore = {
   delete(key: string | string[]): Promise<void>
   list(options?: { limit?: number; cursor?: string; prefix?: string; include?: ('httpMetadata' | 'customMetadata')[] }): Promise<{ objects: FileInfo[]; truncated: boolean; cursor?: string }>
 }
-export type FileStorageEnv = { DB?: D1Database; TICKETS?: KVNamespace; FILES?: R2Bucket }
+export type FileStorageEnv = { BACKUPS?: R2Bucket; SERVER_DO?: DurableObjectNamespace; DB?: D1Database; TICKETS?: KVNamespace; FILES?: R2Bucket }
 type StoredFile = { key: string; storage_key: string; size: number; etag: string; uploaded_at: string; metadata: string; copied: number }
 const unavailable = (code: string, message: string, statusCode = 409) => createError({ statusCode, statusMessage: message, data: { error: { code, message } } })
 const info = (row: StoredFile): FileInfo => ({ key: row.key, size: row.size, etag: row.etag, httpEtag: `"${row.etag}"`, uploaded: new Date(row.uploaded_at), ...JSON.parse(row.metadata) })
@@ -43,6 +44,18 @@ async function bytesOf(value: FileInput): Promise<Uint8Array> {
 
 /** Immutable KV objects; D1 owns the index, access-independent metadata and atomic quota reservations. */
 export function fileStorage(env: FileStorageEnv): FileStore {
+  const files = backend(env)
+  if (!env.BACKUPS || !env.SERVER_DO) return files
+  return {
+    get: (key, options) => files.get(key, options),
+    head: key => files.head(key),
+    list: options => files.list(options),
+    put: (key, value, options) => trackedFiles(env, [key], () => files.put(key, value, options)),
+    delete: keys => trackedFiles(env, Array.isArray(keys) ? keys : [keys], () => files.delete(keys)),
+  }
+}
+
+function backend(env: FileStorageEnv): FileStore {
   const db = env.DB, kv = env.TICKETS, r2 = env.FILES
   if (!r2 && (!db || !kv)) throw unavailable('files_disabled', 'File storage is unavailable. Ask the Server operator to configure storage.')
   if (!db || !kv) return r2!

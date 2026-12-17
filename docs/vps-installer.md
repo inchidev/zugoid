@@ -107,9 +107,13 @@ sudo zugoid uninstall --purge            # additionally removes this Server's li
 | `ZUGOID_BACKUP_DIR` | Separate `/var/backups/zugoid/<installation-key>`; never inside `ZUGOID_DIR`. |
 | `ZUGOID_BACKUP_KEEP` | `7`; first-install default saved to `.env`. |
 
-Inputs are used on first install; reruns preserve saved values. To add providers, edit private `.env` using [the supported integration keys](../self-host/.env.example), then `zugoid start`. Version selection happens through the installer/release command, not by editing a version environment variable. Automatic updates, scheduled backups, ARM64 release artifacts and sslip.io fallback are deferred; non-default `ZUGOID_AUTOUPDATE`/`ZUGOID_BACKUP_SCHEDULE` inputs fail explicitly. Local ARM64 development is supported independently.
+Inputs are used on first install; reruns preserve saved values. To add providers, edit private `.env` using [the supported integration keys](../self-host/.env.example), then `zugoid start`. Version selection happens through the installer/release command, not by editing a version environment variable. Use [incremental snapshots](../content/docs/self-host/vps.md#incremental-snapshots) for an optional weekly systemd timer. Automatic updates, ARM64 release artifacts and sslip.io fallback are deferred; non-default `ZUGOID_AUTOUPDATE`/`ZUGOID_BACKUP_SCHEDULE` inputs fail explicitly. Local ARM64 development is supported independently.
 
 LiveKit ships in the checksum-verified runtime archive. `zugoid doctor` checks that it answers through Caddy. Verify actual media with clients on separate networks. An optional Compute installation checks the RAM and disk available after the Server and LiveKit start. Free capacity and rerun the same installer with Compute selected if the first attempt skipped the node.
+
+## Incremental recovery
+
+The pinned restic container has no network access. It sees read-only live volumes and a temporary copy of the installation files during capture. The repository and password file are separate mounts. Backups and recovery use the installation lock. Uninstall removes the timer and retains the repository. Run `bash scripts/test-vps-snapshots.sh` on a local Docker host to exercise deduplication, clean restore and pruning on disposable volumes.
 
 ## Verification
 

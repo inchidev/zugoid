@@ -168,7 +168,7 @@ preflight() {
   [[ $(awk '/MemTotal:/ {print $2}' /proc/meminfo) -ge 1900000 ]] || fail 'At least 2 GiB RAM is required.'
   [[ $(df -Pk /var/tmp | awk 'END {print $4}') -ge 5242880 ]] || fail 'At least 5 GiB free disk space is required.'
   [[ ! -x /snap/bin/docker ]] || fail 'Snap Docker is unsupported; install Docker Engine from its official apt repository.'
-  [[ ${ZUGOID_AUTOUPDATE:-false} == false && -z ${ZUGOID_BACKUP_SCHEDULE:-} ]] || fail 'Scheduled updates/backups are not supported yet; use explicit zugoid upgrade and zugoid backup.'
+  [[ ${ZUGOID_AUTOUPDATE:-false} == false && -z ${ZUGOID_BACKUP_SCHEDULE:-} ]] || fail 'Use zugoid upgrade and zugoid snapshots enable instead of installation schedule variables.'
 }
 ensure_prerequisites() {
   if ! command -v jq >/dev/null || ! command -v openssl >/dev/null || ! command -v ss >/dev/null; then
@@ -579,13 +579,19 @@ unpack_backup() {
 }
 restore_volumes() {
   local key
+  local -a snapshot_mounts=()
   check_owned_volumes
   for key in "${volume_keys[@]}"; do
     if ! docker volume inspect "${project}_$key" >/dev/null 2>&1; then docker volume create --label "com.docker.compose.project=$project" --label "com.docker.compose.volume=$key" "${project}_$key" >/dev/null; fi
     docker run --rm --network none --read-only --mount "type=volume,src=${project}_$key,dst=/data" alpine:3.24 sh -c 'test -z "$(ls -A /data)"' || fail "Restore requires empty volume ${project}_$key"
   done
   for key in "${volume_keys[@]}"; do
-    docker run --rm -i --network none --read-only --mount "type=volume,src=${project}_$key,dst=/data" alpine:3.24 tar -C /data -xf - < "$stage/restore/$key.tar"
+    if [[ -n ${1:-} ]]; then
+      snapshot_mounts=(--mount "type=volume,src=${project}_$key,dst=/target")
+      snapshot_repo restore "$1:/$key" --target /target --verify
+    else
+      docker run --rm -i --network none --read-only --mount "type=volume,src=${project}_$key,dst=/data" alpine:3.24 tar -C /data -xf - < "$stage/restore/$key.tar"
+    fi
   done
 }
 restore_files() {
@@ -817,12 +823,115 @@ apply_upgrade() {
   say "Upgraded $version -> $pinned_version; backup: $backup_result"
   upgrade_factory
 }
+# The password is never a Docker argument or stored in the snapshot itself.
+snapshot_repo() {
+  local image='restic/restic:0.18.1@sha256:39d9072fb5651c80d75c7a811612eb60b4c06b32ffe87c2e9f3c7222e1797e76'
+  local password=${ZUGOID_RESTIC_PASSWORD_FILE:-$backup_dir/restic.password}
+  [[ -s $password && -f $password && ! -L $password ]] || fail 'Missing restic password file.'
+  docker run --rm --network none --read-only --tmpfs /tmp --env HOME=/tmp \
+    --mount "type=bind,src=$backup_dir/restic,dst=/repository" \
+    --mount "type=bind,src=$password,dst=/password,readonly" "${snapshot_mounts[@]}" \
+    "$image" --no-cache --repo /repository --password-file /password "$@"
+}
+incremental_backup() {
+  local key file
+  local -a snapshot_mounts=()
+  check_owned_volumes
+  mkdir -p "$backup_dir/restic"; chmod 700 "$backup_dir" "$backup_dir/restic"
+  if [[ ! -f $backup_dir/restic/config ]]; then
+    if [[ -z ${ZUGOID_RESTIC_PASSWORD_FILE:-} && ! -e $backup_dir/restic.password ]]; then
+      openssl rand -hex 48 > "$backup_dir/restic.password"
+      say "Save a separate encrypted copy of $backup_dir/restic.password. Losing this key loses every snapshot."
+    fi
+    snapshot_repo init
+  fi
+  snapshot_repo snapshots --latest 1 >/dev/null
+  mkdir "$stage/config"
+  for file in .env .zugoid-managed zugoid-compose.yml compose.vps.yml Caddyfile Caddyfile.vps zugoid-release.json zugoid; do cp -p "$dir/$file" "$stage/config/$file"; done
+  snapshot_mounts=(--mount "type=bind,src=$stage/config,dst=/config,readonly")
+  local -a sources=(/config)
+  for key in "${volume_keys[@]}"; do
+    docker volume inspect "${project}_$key" >/dev/null
+    snapshot_mounts+=(--mount "type=volume,src=${project}_$key,dst=/$key,readonly")
+    sources+=("/$key")
+  done
+  restart_needed=true
+  compose stop >/dev/null
+  snapshot_repo backup --host "$project" --tag zugoid "${sources[@]}"
+  compose_up
+  restart_needed=false
+  snapshot_mounts=()
+  snapshot_repo check
+}
+snapshot_timer() {
+  local unit="zugoid-snapshots-$project" units=${ZUGOID_UNIT_DIR:-/etc/systemd/system}
+  if [[ $1 == disable ]]; then
+    [[ -f $units/$unit.timer ]] || return 0
+    if systemd_available; then systemctl disable --now "$unit.timer"; fi
+    rm -f -- "$units/$unit.timer" "$units/$unit.service"
+    if systemd_available; then systemctl daemon-reload; fi
+    return 0
+  fi
+  systemd_available || fail 'Schedule sudo zugoid backup --incremental with the host scheduler.'
+  [[ -z ${ZUGOID_RESTIC_PASSWORD_FILE:-} ]] || fail 'For an external password file use your host scheduler.'
+  [[ -f $backup_dir/restic/config ]] || fail 'Run zugoid backup --incremental first.'
+  cat > "$units/$unit.service" <<UNIT
+[Unit]
+Description=Zugoid incremental snapshot ($project)
+After=docker.service
+[Service]
+Type=oneshot
+Environment=ZUGOID_DIR=$dir
+Environment=ZUGOID_BACKUP_DIR=$backup_dir
+ExecStart=$dir/zugoid backup --incremental
+TimeoutStartSec=infinity
+UNIT
+  cat > "$units/$unit.timer" <<UNIT
+[Unit]
+Description=Weekly Zugoid snapshots ($project)
+[Timer]
+OnCalendar=Sun *-*-* 03:00:00
+[Install]
+WantedBy=timers.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable --now "$unit.timer"
+}
+snapshots() {
+  local -a snapshot_mounts=()
+  case "${1:-list}" in
+    list) snapshot_repo snapshots ;;
+    check) snapshot_repo check --read-data ;;
+    enable|disable) snapshot_timer "$1" ;;
+    prune)
+      [[ ${2:-} =~ ^[1-9][0-9]*$ && ${3:-} == --yes ]] || fail 'Usage: zugoid snapshots prune <keep-last> --yes'
+      snapshot_repo check
+      snapshot_repo forget --host "$project" --tag zugoid --keep-last "$2" --prune ;;
+    *) fail 'Usage: zugoid snapshots [list|check|enable|disable|prune <keep-last> --yes]' ;;
+  esac
+}
 restore_server() {
   preflight
   validate_dir
   lock_installation
   [[ ! -e $dir ]] || fail 'Restore into a new ZUGOID_DIR on a fresh host; the target directory must not exist.'
-  unpack_backup "$1"
+  local snapshot='' file
+  local -a snapshot_mounts=()
+  if [[ $command == restore-snapshot ]]; then
+    [[ $1 =~ ^[a-f0-9]{8,64}$ ]] || fail 'Provide an explicit snapshot ID from zugoid snapshots.'
+    snapshot=$1
+    ensure_prerequisites
+    ensure_docker
+    mkdir "$stage/restore"
+    snapshot_mounts=(--mount "type=bind,src=$stage/restore,dst=/target")
+    snapshot_repo restore "$snapshot:/config" --target /target --verify
+    for file in .env .zugoid-managed zugoid-compose.yml compose.vps.yml Caddyfile Caddyfile.vps zugoid-release.json zugoid; do
+      [[ -f $stage/restore/$file && ! -L $stage/restore/$file ]] || fail 'Incomplete snapshot configuration'
+    done
+    grep -Fxq "ZUGOID_RUNTIME='workerd'" "$stage/restore/.env" || fail 'Snapshot requires workerd.'
+  else
+    unpack_backup "$1"
+  fi
   ensure_prerequisites
   # Download/verify/load the backup's pinned version before any data is restored.
   local restore_version hash rtc_ip=''
@@ -842,7 +951,7 @@ restore_server() {
   restore_files
   if [[ -n $rtc_ip ]]; then replace_env ZUGOID_LIVEKIT_IP "$rtc_ip" "$dir/.env"; fi
   load_installation
-  restore_volumes
+  restore_volumes "$snapshot"
   compose_up
   health "$version"
   install -m 700 "$dir/zugoid" /usr/local/bin/zugoid
@@ -860,6 +969,7 @@ uninstall_server() {
   if [[ $backup == true ]]; then backup_stack; fi
   if [[ -f $(factory_unit_file) ]] && systemd_available; then systemctl disable --now "$(factory_service)"; fi
   disable_host_updater
+  snapshot_timer disable
   compose down --remove-orphans >/dev/null
   if [[ $purge == true ]]; then
     for key in "${volume_keys[@]}"; do docker volume rm "${project}_$key" >/dev/null; done
@@ -1208,7 +1318,7 @@ main() {
     install) install_server ;;
     doctor) [[ $# == 0 ]] || fail 'Usage: zugoid doctor'; doctor_server ;;
     apply-upgrade) apply_upgrade ;;
-    restore) [[ $# == 1 ]] || fail 'Usage: ZUGOID_DIR=/opt/zugoid zugoid restore <backup>'; restore_server "$1" ;;
+    restore|restore-snapshot) [[ $# == 1 ]] || fail 'Usage: ZUGOID_DIR=/opt/zugoid zugoid restore <backup>'; restore_server "$1" ;;
     *)
       for option in docker jq curl flock; do need "$option"; done
       load_installation
@@ -1218,13 +1328,17 @@ main() {
         logs) compose logs --tail 100 --follow ;;
         start) compose_up; health "$version" ;;
         stop) compose stop ;;
-        backup) backup_stack ;;
+        backup)
+          if [[ $# == 0 ]]; then backup_stack
+          elif [[ $# == 1 && $1 == --incremental ]]; then incremental_backup
+          else fail 'Usage: zugoid backup [--incremental]'; fi ;;
+        snapshots) snapshots "$@" ;;
         upgrade) upgrade_server "${1:-}" ;;
         host-update) [[ $# == 0 ]] || fail 'Usage: zugoid host-update (run by the updater timer)'; host_update ;;
         domain) domain_command "$@" ;;
         compute|factory) factory_command "$@" ;;
         uninstall) uninstall_server "$@" ;;
-        *) fail 'Usage: zugoid doctor|status|logs|start|stop|backup|restore <file>|upgrade [version]|domain list|add <hostname>|remove <hostname>|primary <hostname>|uninstall [--purge] [--yes] [--no-backup]' ;;
+        *) fail 'Usage: zugoid doctor|status|logs|start|stop|backup [--incremental]|snapshots|restore-snapshot <id>|restore <file>|upgrade [version]|domain list|add <hostname>|remove <hostname>|primary <hostname>|uninstall [--purge] [--yes] [--no-backup]' ;;
       esac
       ;;
   esac

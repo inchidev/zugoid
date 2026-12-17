@@ -1,0 +1,301 @@
+import { version } from '../package.json'
+import { archiveKey, signPart } from '../shared/data-archive-signature'
+import type { StoreRpc } from '../shared/data-store'
+import { fileStorage } from '../shared/file-storage'
+import { getServerId } from '../shared/server-id'
+import { blocks, digest, encoder, snapshotPrefix, type Blocks, type DatabaseRecord, type FileRecord, type Snapshot } from '../shared/snapshot-store'
+import type { SnapshotPhase, SnapshotStatus } from '../shared/snapshots'
+import { snapshotSql, type SqlCursor } from '../shared/storage-backup'
+import type { ZugoidEnv } from './env'
+
+type Store = { id: string; key: string; catalog: string }
+type Cached = { key: string; revision: number; record: DatabaseRecord }
+type Job = {
+  root: Snapshot; phase: SnapshotPhase; failures: number; error?: string; cursor?: string
+  file?: { record: FileRecord; offset: number; token: string }
+  shard?: { id: string; after: string; pages: Blocks }
+  database?: Cached & { table: number; after: string }
+  stores?: Store[]; sql?: SqlCursor
+}
+const partSize = 8 * 1024 * 1024
+const json = (value: unknown) => encoder.encode(JSON.stringify(value))
+const status = (job: Job): SnapshotStatus => ({
+  id: job.root.id, createdAt: job.root.createdAt, added: job.root.added, phase: job.error ? 'failed' : job.phase, error: job.error,
+})
+
+// Only the dedicated Server DO owns these tables. They are a disposable
+// incremental index. A complete recovery uses just the separate bucket and key.
+export class IncrementalBackup {
+  constructor(private storage: DurableObjectStorage, private env: ZugoidEnv) {
+    if (!env.BACKUPS || env.BACKUPS === env.FILES || !env.AUTH_SECRET) throw new Error('A separate backup bucket and Server secret are required')
+    storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS writes (id TEXT PRIMARY KEY, keys TEXT NOT NULL, expires INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS dirty (key TEXT PRIMARY KEY, token TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS objects (key TEXT PRIMARY KEY, shard TEXT NOT NULL, record TEXT NOT NULL, size INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS by_shard ON objects(shard,key);
+      CREATE TABLE IF NOT EXISTS shards (id TEXT PRIMARY KEY, hash TEXT);
+      CREATE TABLE IF NOT EXISTS stores (id TEXT PRIMARY KEY, value TEXT NOT NULL);
+    `)
+  }
+  private get sql() { return this.storage.sql }
+  private get kv() { return this.storage.kv }
+  private get bucket() { return this.env.BACKUPS! }
+  private get job() { return this.kv.get<Job>('job') }
+  private path(job: Job, name: string) { return snapshotPrefix(job.root.serverId) + name }
+
+  dirty(keys: string[], write?: string, finished = false) {
+    if (write && !finished) {
+      this.sql.exec('INSERT OR REPLACE INTO writes VALUES (?,?,?)', write, JSON.stringify(keys), Date.now() + 15 * 60000)
+      return
+    }
+    if (write) this.sql.exec('DELETE FROM writes WHERE id=?', write)
+    for (const key of keys) this.sql.exec('INSERT OR REPLACE INTO dirty VALUES (?,?)', key, crypto.randomUUID())
+  }
+  status() { const job = this.job; return job ? status(job) : null }
+
+  async start(reconcile = false) {
+    const serverId = await getServerId(this.env.DB)
+    const old = this.job
+    if (old && old.phase !== 'complete' && !old.error) {
+      if (await this.storage.getAlarm() === null) await this.storage.setAlarm(Date.now())
+      return status(old)
+    }
+    const createdAt = new Date().toISOString()
+    const id = createdAt.replace(/[^0-9]/g, '') + '-' + crypto.randomUUID()
+    const scope = serverId + ':' + (this.env.BACKUP_BUCKET_NAME || 'binding')
+    const reset = reconcile || this.kv.get('scope') !== scope || !!old?.error
+    const job: Job = {
+      phase: reset ? 'inventory' : 'files', failures: 0,
+      root: { format: 1, id, serverId, version, createdAt, core: blocks(), databases: [], files: [], tables: 0, rows: 0, bytes: 0, objects: 0, added: 0 },
+    }
+    const lock = this.path(job, 'writer')
+    await this.bucket.put(lock, id)
+    if (await this.bucket.head(this.path(job, 'maintenance'))) {
+      await this.bucket.delete(lock)
+      throw new Error('Backup maintenance is running')
+    }
+    if (reset) {
+      this.sql.exec('DELETE FROM objects; DELETE FROM shards; DELETE FROM stores;')
+      this.kv.put('totals', { objects: 0, bytes: 0 })
+      this.kv.put('scope', scope)
+    }
+    this.kv.put('job', job)
+    await this.storage.setAlarm(Date.now())
+    return status(job)
+  }
+
+  // Checkpoint progress after each bounded batch. All writes are idempotent.
+  async step() {
+    const job = this.job
+    if (!job || job.error || job.phase === 'complete') return
+    await this.storage.setAlarm(Date.now() + 120000)
+    try {
+      if (job.root.version !== version) throw new Error('Release changed during backup. Start a new snapshot.')
+      switch (job.phase) {
+        case 'inventory': await this.inventory(job); break
+        case 'files': await this.files(job); break
+        case 'index': await this.index(job); break
+        case 'databases': await this.databases(job); break
+        case 'catalog': await this.catalog(job); break
+        case 'publish': await this.publish(job); break
+      }
+      job.failures = 0
+      this.kv.put('job', job)
+    } catch (error) {
+      const previous = this.job!
+      if (++previous.failures >= 5) previous.error = error instanceof Error ? error.message.slice(0, 300) : 'Snapshot failed'
+      this.kv.put('job', previous)
+      if (previous.error) { await this.storage.deleteAlarm(); return }
+      await this.storage.setAlarm(Date.now() + 1000 * 2 ** previous.failures)
+      return
+    }
+    if (this.job?.phase === 'complete') await this.storage.deleteAlarm()
+    else await this.storage.setAlarm(Date.now() + (job.phase === 'publish' ? 1000 : 10))
+  }
+
+  private async save(job: Job, bytes: Uint8Array<ArrayBuffer>) {
+    const hash = await digest(bytes)
+    const key = this.path(job, 'blocks/' + hash)
+    const known = await this.bucket.head(key)
+    if (known) {
+      if (known.size !== bytes.length) throw new Error('Incorrect backup block size')
+    } else {
+      const stored = await this.bucket.put(key, bytes, { sha256: hash })
+      if (!stored || stored.size !== bytes.length) throw new Error('Incomplete backup block')
+      job.root.added += bytes.length
+    }
+    return hash
+  }
+  private async append(job: Job, list: Blocks, bytes: Uint8Array<ArrayBuffer>) {
+    list.tail.push(await this.save(job, bytes))
+    if (list.tail.length === 256) {
+      list.pages.push(await this.save(job, json(list.tail)))
+      list.tail = []
+    }
+  }
+
+  private async inventory(job: Job) {
+    const page = await fileStorage(this.env).list({ cursor: job.cursor, limit: 500 })
+    this.dirty(page.objects.map(o => o.key))
+    job.cursor = page.cursor
+    if (!page.truncated) job.phase = 'files'
+  }
+
+  private async files(job: Job) {
+    const files = fileStorage(this.env)
+    let bytes = 0
+    for (let n = 0; n < 48 && bytes < 64 * 1024 * 1024; n++) {
+      const item = job.file
+      const row = this.sql.exec<{ key: string; token: string }>('SELECT key,token FROM dirty WHERE key>=? ORDER BY key LIMIT 1', item?.record.key ?? '').toArray()[0]
+      if (item && row?.token !== item.token) { job.file = undefined; continue }
+      if (!row) { job.phase = 'index'; return }
+      const { key, token } = row
+      if (!job.file) {
+        const meta = await files.head(key)
+        if (meta) {
+          const { size, etag, httpMetadata, customMetadata, storageClass, uploaded } = meta
+          job.file = { token, offset: 0, record: { key, size, etag, httpMetadata, customMetadata, storageClass, uploadedAt: uploaded.toISOString(), content: blocks() } }
+        }
+      }
+      const record = job.file?.record
+      if (record && job.file && job.file.offset < record.size) {
+        const length = Math.min(partSize, record.size - job.file.offset)
+        const obj = await files.get(key, { onlyIf: { etagMatches: record.etag }, range: { offset: job.file.offset, length } })
+        if (!obj?.body) throw new Error('File changed during backup')
+        const part = new Uint8Array(await obj.arrayBuffer())
+        if (part.length !== length) throw new Error('Incomplete file range')
+        await this.append(job, record.content, part)
+        bytes += length
+        job.file.offset += length
+        if (job.file.offset < record.size) continue
+      }
+      const shard = (await digest(encoder.encode(key))).slice(0, 2)
+      this.storage.transactionSync(() => {
+        if (!this.sql.exec('DELETE FROM dirty WHERE key=? AND token=? RETURNING key', key, token).toArray().length) return
+        const old = this.sql.exec<{ size: number }>('SELECT size FROM objects WHERE key=?', key).toArray()[0]
+        const totals = this.kv.get<{ objects: number; bytes: number }>('totals') ?? { objects: 0, bytes: 0 }
+        totals.objects += Number(!!record) - Number(!!old)
+        totals.bytes += (record?.size ?? 0) - (old?.size ?? 0)
+        this.kv.put('totals', totals)
+        if (record) this.sql.exec('INSERT OR REPLACE INTO objects VALUES (?,?,?,?)', key, shard, JSON.stringify(record), record.size)
+        else this.sql.exec('DELETE FROM objects WHERE key=?', key)
+        this.sql.exec('INSERT OR REPLACE INTO shards VALUES (?,NULL)', shard)
+      })
+      job.file = undefined
+    }
+  }
+
+  private async index(job: Job) {
+    for (let n = 0; n < 32; n++) {
+      if (!job.shard) {
+        const next = this.sql.exec<{ id: string }>('SELECT id FROM shards WHERE hash IS NULL LIMIT 1').toArray()[0]
+        if (!next) { job.phase = 'databases'; return }
+        job.shard = { id: next.id, after: '', pages: blocks() }
+      }
+      const shard = job.shard
+      const rows = this.sql.exec<{ key: string; record: string }>('SELECT key,record FROM objects WHERE shard=? AND key>? ORDER BY key LIMIT 128', shard.id, shard.after)
+      const page: FileRecord[] = []
+      let bytes = 0
+      for (const row of rows) {
+        page.push(JSON.parse(row.record))
+        shard.after = row.key
+        if ((bytes += row.record.length) > 256000) break
+      }
+      if (page.length) await this.append(job, shard.pages, json(page))
+      else {
+        const hash = await this.save(job, json(shard.pages))
+        this.sql.exec('UPDATE shards SET hash=? WHERE id=?', hash, shard.id)
+        job.shard = undefined
+      }
+    }
+  }
+
+  private async listStores() {
+    return (await this.env.DB.prepare('SELECT id,storage_key AS key,catalog_revision AS catalog FROM data_stores ORDER BY id').all<Store>()).results
+  }
+  private async databases(job: Job) {
+    job.stores ??= await this.listStores()
+    const store = job.stores[job.root.databases.length]
+    if (!store) { job.phase = 'catalog'; return }
+    if (/^(purge|restore):/.test(store.key)) throw new Error('Finish database recovery or deletion before backing up')
+    const db = this.env.DATA_DO!.getByName(store.key) as unknown as StoreRpc
+    const snapshot = await db.snapshot()
+    if (!job.database || job.database.revision !== snapshot.revision) {
+      const prior = this.sql.exec<{ value: string }>('SELECT value FROM stores WHERE id=?', store.id).toArray()[0]
+      const cached: Cached | undefined = prior && JSON.parse(prior.value)
+      if (cached && cached.key === store.key && cached.record.catalog === store.catalog && cached.revision === snapshot.revision) {
+        job.root.databases.push(cached.record)
+        job.database = undefined
+        return
+      }
+      const names = await this.env.DB.prepare('SELECT d.name FROM database_definitions d JOIN data_store_tables t ON d.id=t.table_id WHERE t.store_id=? ORDER BY d.created_at,d.id').bind(store.id).all<{ name: string }>()
+      const record = { archive: crypto.randomUUID(), storeId: store.id, catalog: store.catalog, tables: names.results.map(row => row.name), content: blocks() }
+      job.database = { record, key: store.key, revision: snapshot.revision, table: 0, after: '' }
+      await this.append(job, record.content, json(snapshot))
+    }
+    const current = job.database
+    for (let n = 0; n < 48; n++) {
+      const table = snapshot.tables[current.table]
+      if (!table) {
+        if (await db.revision() !== current.revision) throw new Error('Data changed during snapshot')
+        if (current.record.content.tail.length) {
+          current.record.content.pages.push(await this.save(job, json(current.record.content.tail)))
+          current.record.content.tail = []
+        }
+        this.sql.exec('INSERT OR REPLACE INTO stores VALUES (?,?)', store.id, JSON.stringify(current))
+        job.root.databases.push(current.record)
+        job.database = undefined
+        return
+      }
+      const chunk = await db.chunk(current.revision, table.id, current.after)
+      if (!chunk.rows.length) { current.table++; current.after = ''; continue }
+      await this.append(job, current.record.content, json(chunk))
+      current.after = String(chunk.rows.at(-1)![0])
+    }
+  }
+
+  private async catalog(job: Job) {
+    const archives = new Map(job.root.databases.map(db => [db.storeId, db.archive]))
+    const cursor = job.sql ??= { table: -1, offset: 0, rows: 0, tables: 0 }
+    let buffer = ''
+    for await (const sql of snapshotSql(this.env.DB, archives, cursor)) {
+      buffer += sql
+      if (buffer.length >= 256000) {
+        await this.append(job, job.root.core, encoder.encode(buffer))
+        buffer = ''
+      }
+    }
+    if (buffer) await this.append(job, job.root.core, encoder.encode(buffer))
+    if (cursor.table > cursor.tables) {
+      job.root.rows = cursor.rows
+      job.root.tables = cursor.tables
+      job.phase = 'publish'
+    }
+  }
+
+  private async publish(job: Job) {
+    // Reconcile interrupted writes too, including a crash immediately after
+    // the live PUT succeeded but before its completion notification.
+    for (const row of this.sql.exec<{ keys: string }>('DELETE FROM writes WHERE expires<=? RETURNING keys', Date.now()).toArray())
+      this.dirty(JSON.parse(row.keys))
+    if (this.sql.exec('SELECT 1 FROM writes LIMIT 1').toArray().length) return
+    if (this.sql.exec('SELECT 1 FROM dirty LIMIT 1').toArray().length || JSON.stringify(await this.listStores()) !== JSON.stringify(job.stores)) {
+      job.phase = 'files'
+      job.root.databases = []
+      job.root.core = blocks()
+      job.stores = undefined
+      job.sql = undefined
+      return
+    }
+    const root = job.root
+    root.files = this.sql.exec<{ hash: string }>('SELECT hash FROM shards ORDER BY id').toArray().map(row => row.hash)
+    Object.assign(root, this.kv.get('totals'))
+    const signature = await signPart(await archiveKey(this.env.AUTH_SECRET!), 'snapshot:' + root.serverId + ':' + root.id, -2, JSON.stringify(root))
+    const path = this.path(job, 'snapshots/' + root.id + '.json')
+    const body = JSON.stringify(signature)
+    await this.bucket.put(path, body)
+    if (await (await this.bucket.get(path))?.text() !== body) throw new Error('Snapshot publication failed')
+    await this.bucket.delete(this.path(job, 'writer'))
+    job.phase = 'complete'
+  }
+}

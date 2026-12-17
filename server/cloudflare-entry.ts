@@ -1,9 +1,6 @@
-import { fileStorage } from '../shared/file-storage'
 import { getServerId } from '../shared/server-id'
+import { snapshotStub } from '../shared/snapshots'
 import { PORTAL_SOCKET_PATH } from '../shared/portal'
-import { createStorageBackup } from '../shared/storage-backup'
-import { uploadBackupToR2 } from '../shared/r2-backup'
-import { version } from '../package.json'
 import './shims/create-task-guard'
 import '#nitro-internal-pollyfills'
 import { useNitroApp } from 'nitropack/runtime'
@@ -109,8 +106,7 @@ async function runScheduled(env: ZugoidEnv): Promise<void> {
   try { await renewCloudflareAccess(env) }
   catch (error) { console.warn('cloudflare.access.renew_failed', { code: (error as { data?: { error?: { code?: string } } })?.data?.error?.code ?? 'unknown' }) }
   if (env.BACKUPS && (env.FILES || env.TICKETS)) {
-    const createdAt = new Date().toISOString()
-    await uploadBackupToR2(env.BACKUPS, `servers/${await getServerId(env.DB)}/${createdAt.replaceAll(':', '-')}.tar`, createStorageBackup(env.DB, fileStorage(env), createdAt, version, env.DATA_DO, env.AUTH_SECRET))
+    await snapshotStub(env).startSnapshot()
   }
 }
 

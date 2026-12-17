@@ -47,7 +47,7 @@ It does **not** contain:
 
 ## Where Backups go
 
-On Cloudflare, the installer creates a separate backups bucket next to the files bucket. If it exists, the Server writes a full backup there every week and a checkpoint before every update. Without one, Settings downloads the archive to your computer. You can also save S3 credentials for a separate destination of your own; use a private bucket that is not the files bucket Zugoid already uses.
+On Cloudflare, the installer creates a separate backups bucket next to the files bucket. If it exists, the Server writes an incremental snapshot there every week and a checkpoint before every update. Without one, Settings downloads the archive to your computer. You can also save S3 credentials for a separate destination of your own; use a private bucket that is not the files bucket Zugoid already uses.
 
 On a VPS, `zugoid backup` archives the whole installation, including `.env` and all volumes. On Docker Compose or Coolify you stop the stack and archive the volumes yourself. See [VPS](../self-host/vps.md#backups) and [Docker Compose](../self-host/docker.md#back-up-and-restore).
 

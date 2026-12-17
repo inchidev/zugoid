@@ -1,4 +1,5 @@
 export type BackupDestinationDTO = {
+  incremental?: boolean
   source?: 'binding' | 's3'
   configured: boolean
   endpoint: string | null

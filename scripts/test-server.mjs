@@ -1,3 +1,4 @@
+import { testSnapshots } from './test-snapshots.mjs'
 import { testDataStores } from './test-data-stores.mjs'
 import { testData } from './test-data.mjs'
 import { testFactoryTransport } from './test-factory-transport.mjs'
@@ -425,6 +426,7 @@ try {
   await testAccounts({ api, ids, invite: invite.payload.invite.code, memberId, password, db: await runtimes.alpha.getD1Database('DB') })
   await testData({ api, ids })
   const verifyDataRecovery = await testDataStores({ api, ids, runtime: runtimes.alpha, origin: origins.alpha, db: await runtimes.alpha.getD1Database('DB') })
+  await testSnapshots(api, ids.alpha, runtimes.alpha, origins.alpha, cookies['alpha-owner'])
   await testInboundMail({ runtimes, origins, signingSecret: ('alpha-inbound-secret-').repeat(4) })
   await testAgentBudget({ api, runtimes, ids, signingSecret: ('alpha-server-secret-').repeat(4), channelId: general.id })
   await testAgentToolDiscovery({ api, runtimes, ids, signingSecret: ('alpha-server-secret-').repeat(4), channelId: general.id })

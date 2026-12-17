@@ -11,5 +11,5 @@ export default defineEventHandler(async (event): Promise<{ destination: BackupDe
   if (!member.isOwner) fail(403, 'forbidden', 'Only the owner can manage backup destinations')
   const { env } = cf(event)
   const serverSecret = authSecret(env, getRequestURL(event).origin)
-  return { destination: backupDestinationDto(await loadBackupDestination(env, serverSecret)) }
+  return { destination: { ...backupDestinationDto(await loadBackupDestination(env, serverSecret)), incremental: Boolean(env.BACKUPS && env.AUTH_SECRET && env.SERVER_DO) } }
 })

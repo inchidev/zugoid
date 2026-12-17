@@ -94,6 +94,38 @@ async function tableColumns(database: DatabaseSession, table: string) {
   return (result.results ?? []).map(column => column.name)
 }
 
+async function backupSchema(database: DatabaseSession) {
+  const schema = await schemaRows(database)
+  const tables = schema.filter(item => item.type === 'table')
+  if (tables.some(table => table.name === 'file_uploads') && (await database.prepare('SELECT id FROM file_uploads LIMIT 1').all()).results.length) throw new Error('A file upload is still in progress. Retry the backup after it completes.')
+  // Foreign keys can reference UNIQUE alternate keys (OAuth client/resource IDs).
+  // SQLite needs those indexes when preparing inserts, even with deferred checks.
+  const uniqueIndexes = schema.filter(item => item.type === 'index' && /^\s*CREATE\s+UNIQUE\s+INDEX\b/iu.test(item.sql))
+  const earlyIndexes = new Set(uniqueIndexes.map(item => item.name))
+  const deferred = schema.filter(item => item.type !== 'table' && !earlyIndexes.has(item.name))
+  return { tables, uniqueIndexes, deferred }
+}
+
+function portableRow(name: string, row: Record<string, unknown>, update: boolean, archives?: Map<string, string>) {
+  // A rollback on the same Server keeps every original physical reference.
+  if (update && name !== 'server_update_control') return row
+  // Payloads are restored by logical key. Never require the source namespace's physical KV keys.
+  if (name === 'data_stores') {
+    if (String(row.storage_key).startsWith('purge:')) throw new Error('Finish the pending database deletion before backing up.')
+    if (String(row.storage_key).startsWith('restore:')) throw new Error('Finish database recovery before backing up again.')
+    const archive = archives ? archives.get(String(row.id)) : crypto.randomUUID()
+    if (!archive) throw new Error('Database catalog changed during snapshot')
+    return { ...row, storage_key: 'restore:' + archive }
+  }
+  if (name === 'file_objects') return { ...row, copied: 1 }
+  if (name === 'server_settings' && row.key === 'storage.backend') return { ...row, value: 'r2' }
+  if (name === 'server_settings' && row.key === 'storage.migration') return { ...row, value: '' }
+  if (name !== 'server_update_control') return row
+  // Restoring a backup must never revive an in-flight Build or its capability.
+  const saved = readUpdateRecord(String(row.payload))
+  return { ...row, revision: 1, payload: JSON.stringify({ ...emptyUpdateRecord(), hook: saved.hook }) }
+}
+
 type BackupEnv = { checkpoint?: UpdateCheckpoint; DB: BackupDatabase; FILES?: BackupFiles; DATA_DO?: DurableObjectNamespace; AUTH_SECRET?: string }
 
 async function* backupEntries(env: BackupEnv, createdAt: string, version: string, position: { offset: number }): AsyncGenerator<TarEntry> {
@@ -102,7 +134,7 @@ async function* backupEntries(env: BackupEnv, createdAt: string, version: string
   if (update) {
     const database = update.scope === 'core' ? { format: 'ordered-sql-fragments-v1', path: 'database/' } : undefined
     yield textEntry('README.txt', [
-      'Zugoid update checkpoint. This archive cannot restore a Server on a new installation.',
+      'Zugoid update checkpoint. This archive cannot restore a Server on a new host.',
       'Use the previous published Worker release with the original bindings, secrets, files and Data stores.',
       database ? 'Recover the Server D1 from database/ in filename order before restarting the previous release.' : 'No D1 migration was required. No database or files were copied.',
     ].join('\n'), modifiedAt)
@@ -113,14 +145,7 @@ async function* backupEntries(env: BackupEnv, createdAt: string, version: string
     }
   }
   const database = env.DB.withSession('first-primary')
-  const schema = await schemaRows(database)
-  const tables = schema.filter(item => item.type === 'table')
-  if (tables.some(table => table.name === 'file_uploads') && (await database.prepare('SELECT id FROM file_uploads LIMIT 1').all()).results.length) throw new Error('A file upload is still in progress. Retry the backup after it completes.')
-  // Foreign keys can reference UNIQUE alternate keys (OAuth client/resource IDs).
-  // SQLite needs those indexes when preparing inserts, even with deferred checks.
-  const uniqueIndexes = schema.filter(item => item.type === 'index' && /^\s*CREATE\s+UNIQUE\s+INDEX\b/iu.test(item.sql))
-  const earlyIndexes = new Set(uniqueIndexes.map(item => item.name))
-  const deferred = schema.filter(item => item.type !== 'table' && !earlyIndexes.has(item.name))
+  const { tables, uniqueIndexes, deferred } = await backupSchema(database)
   let databaseRows = 0
   const index: DataArchiveIndex[] = []
   let r2Objects = 0
@@ -151,21 +176,7 @@ async function* backupEntries(env: BackupEnv, createdAt: string, version: string
         `SELECT * FROM ${sqlIdentifier(table.name)} LIMIT ? OFFSET ?`,
       ).bind(DATABASE_PAGE_ROWS, offset).all<Record<string, unknown>>()
       const rows = (result.results ?? []).map(row => {
-        // A same-installation rollback keeps every original physical reference.
-        if (update && table.name !== 'server_update_control') return row
-        // Payloads are restored by logical key. Never require the source namespace's physical KV keys.
-        if (table.name === 'data_stores') {
-          if (String(row.storage_key).startsWith('purge:')) throw new Error('Finish the pending database deletion before backing up.')
-          if (String(row.storage_key).startsWith('restore:')) throw new Error('Finish database recovery before backing up again.')
-          return { ...row, storage_key: 'restore:' + crypto.randomUUID() }
-        }
-        if (table.name === 'file_objects') return { ...row, copied: 1 }
-        if (table.name === 'server_settings' && row.key === 'storage.backend') return { ...row, value: 'r2' }
-        if (table.name === 'server_settings' && row.key === 'storage.migration') return { ...row, value: '' }
-        if (table.name !== 'server_update_control') return row
-        // Restoring a backup must never revive an in-flight Build or its capability.
-        const saved = readUpdateRecord(String(row.payload))
-        return { ...row, revision: 1, payload: JSON.stringify({ ...emptyUpdateRecord(), hook: saved.hook }) }
+        return portableRow(table.name, row, Boolean(update))
       })
       if (!rows.length) break
       page += 1
@@ -276,4 +287,39 @@ async function* indexedEntries(env: BackupEnv, createdAt: string, version: strin
 
 export function createStorageBackup(database: BackupDatabase, files: BackupFiles | undefined, createdAt: string, version: string, DATA_DO?: DurableObjectNamespace, AUTH_SECRET?: string, checkpoint?: UpdateCheckpoint) {
   return createTarStream(indexedEntries({ DB: database, FILES: files, DATA_DO, AUTH_SECRET, checkpoint }, createdAt, version))
+}
+
+// Alarm-sized pages using the same portable rows, FK ordering and SQL escaping
+// as the streamed TAR. Positions are committed together with their block IDs.
+export type SqlCursor = { table: number; offset: number; rows: number; tables: number; bookmark?: string }
+export async function* snapshotSql(db: D1Database, archives: Map<string, string>, cursor: SqlCursor) {
+  const database = db.withSession(cursor.bookmark || 'first-primary')
+  const { tables, uniqueIndexes, deferred } = await backupSchema(database)
+  if (cursor.table < 0) {
+    cursor.tables = tables.length
+    cursor.table = 0
+    yield 'PRAGMA defer_foreign_keys=ON;\n' + [...tables, ...uniqueIndexes].map(item => statement(item.sql)).join('\n\n') + '\n'
+  }
+  if (tables.length !== cursor.tables) throw new Error('The Server schema changed during backup')
+  let queries = 0
+  while (cursor.table < tables.length && queries < 90) {
+    const table = tables[cursor.table]!
+    const columns = await tableColumns(database, table.name)
+    queries++
+    while (queries < 90) {
+      const { results } = await database.prepare(`SELECT * FROM ${sqlIdentifier(table.name)} LIMIT ? OFFSET ?`)
+        .bind(DATABASE_PAGE_ROWS, cursor.offset).all<Record<string, unknown>>()
+      queries++
+      cursor.rows += results.length
+      cursor.offset += results.length
+      if (results.length < DATABASE_PAGE_ROWS) { cursor.table++; cursor.offset = 0 }
+      if (results.length) yield sqlPage(table.name, columns, results.map(row => portableRow(table.name, row, false, archives)))
+      if (results.length < DATABASE_PAGE_ROWS) break
+    }
+  }
+  cursor.bookmark = database.getBookmark?.() ?? undefined
+  if (cursor.table === tables.length) {
+    cursor.table++
+    yield deferred.map(item => statement(item.sql)).join('\n\n') + '\n'
+  }
 }
