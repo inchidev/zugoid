@@ -18,7 +18,8 @@ export default defineEventHandler(async (event) => {
     'Content-Type': 'text/html; charset=utf-8',
     // Chromium also applies form-action to the POST's redirect back to /create.
     'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${site}/create; frame-ancestors 'none'; base-uri 'none'`,
-    'Referrer-Policy': 'no-referrer',
+    // Keep a same-origin form's Origin header without sending the challenge in Referer.
+    'Referrer-Policy': 'strict-origin',
   })
   const user = await currentUser(event)
   if (user) {

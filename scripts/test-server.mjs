@@ -245,12 +245,13 @@ try {
     const document = await api(name, confirmation)
     assert.match(document.response.headers.get('content-type'), /text\/html/u)
     assert.equal(document.response.headers.get('cache-control'), 'no-store')
+    assert.equal(document.response.headers.get('referrer-policy'), 'strict-origin')
     assert.match(document.response.headers.get('content-security-policy'), /frame-ancestors 'none'/u)
     assert.ok(document.response.headers.get('content-security-policy').split('; ').includes(`form-action 'self' ${linkInput.site}/create`))
     assert.match(await document.response.text(), /Confirm as Owner/u)
     const approved = await api(name, linkPath, {
       method: 'POST', body: new URLSearchParams(linkInput), redirect: 'manual', expected: 303,
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: origins[name] },
     })
     const approval = new URL(approved.response.headers.get('location'))
     const approvalProof = new URLSearchParams(approval.hash.slice(1)).get('proof')
