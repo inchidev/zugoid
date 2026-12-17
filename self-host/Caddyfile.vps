@@ -8,7 +8,10 @@
 
 (zugoid-livekit-true) {
   handle_path /livekit/* {
-    reverse_proxy livekit:7880
+    reverse_proxy livekit:7880 {
+      header_up -Cookie
+      header_down -Set-Cookie
+    }
   }
 }
 
