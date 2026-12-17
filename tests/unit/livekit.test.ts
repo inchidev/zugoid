@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { liveKitHttpUrl, liveKitIdentity, liveKitRooms, liveKitToken, liveKitUserId, normalizeLiveKitUrl, testLiveKit, type LiveKitConfig } from '../../workers/livekit'
+import { liveKitHttpUrl, liveKitIdentity, liveKitRooms, liveKitToken, liveKitUserId, loadLiveKitConfig, normalizeLiveKitUrl, testLiveKit, type LiveKitConfig } from '../../workers/livekit'
+import type { ZugoidEnv } from '../../workers/env'
 
 const config: LiveKitConfig = { url: 'wss://live.example.com', apiKey: 'APIkey', apiSecret: 'a-secret-long-enough-for-hmac-signing', source: 'database' }
 const SERVER = '6f1c2e8a-1d2b-4c3d-8e4f-5a6b7c8d9e0f'
@@ -47,6 +48,13 @@ describe('LiveKit addresses', () => {
   it('reaches the room API over HTTP on the same host', () => {
     expect(liveKitHttpUrl('wss://live.example.com')).toBe('https://live.example.com')
     expect(liveKitHttpUrl('ws://127.0.0.1:7880')).toBe('http://127.0.0.1:7880')
+  })
+
+  it('uses the current primary Server origin for bundled LiveKit', async () => {
+    const env = { ZUGOID_MANAGED_LIVEKIT: 'true', PUBLIC_ORIGIN: 'https://chat.example.com', LIVEKIT_API_KEY: config.apiKey, LIVEKIT_API_SECRET: config.apiSecret } as ZugoidEnv
+    expect(await loadLiveKitConfig(env)).toMatchObject({ url: 'wss://chat.example.com/livekit', source: 'deployment' })
+    expect(await loadLiveKitConfig({ ...env, PUBLIC_ORIGIN: 'https://renamed.example.com' })).toMatchObject({ url: 'wss://renamed.example.com/livekit' })
+    expect(await loadLiveKitConfig({ ...env, LIVEKIT_URL: config.url })).toMatchObject({ url: config.url })
   })
 })
 

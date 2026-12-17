@@ -35,7 +35,8 @@ export function liveKitHttpUrl(url: string): string {
  * Null when LiveKit is not set up or its saved secret no longer opens with this Server's key.
  */
 export async function loadLiveKitConfig(env: ZugoidEnv): Promise<LiveKitConfig | null> {
-  const url = normalizeLiveKitUrl(env.LIVEKIT_URL ?? '')
+  const managedUrl = env.ZUGOID_MANAGED_LIVEKIT === 'true' && env.PUBLIC_ORIGIN ? `${env.PUBLIC_ORIGIN}/livekit` : ''
+  const url = normalizeLiveKitUrl(env.LIVEKIT_URL || managedUrl)
   const apiKey = env.LIVEKIT_API_KEY?.trim()
   const apiSecret = env.LIVEKIT_API_SECRET?.trim()
   if (url && apiKey && apiSecret) return { url, apiKey, apiSecret, source: 'deployment' }

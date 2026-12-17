@@ -1,12 +1,12 @@
 # VPS installer
 
-The installer uses [Docker Compose](../self-host/docker-compose.workerd.yml) to run one standalone Server on workerd behind Caddy. One private Docker volume stores D1, R2, KV and Durable Objects on the VPS. Only Caddy publishes HTTP and HTTPS ports. Mail, AI and other optional providers are configured in the private `.env`. Outbound connections from the Worker require publicly routable provider endpoints.
+The installer uses [Docker Compose](../self-host/docker-compose.workerd.yml) to run one standalone Server on workerd behind Caddy. One private Docker volume stores D1, R2, KV and Durable Objects on the VPS. Caddy publishes HTTP and HTTPS. LiveKit uses the same HTTPS address for signaling and publishes separate media ports. Mail, AI and other optional providers are configured in the private `.env`. Outbound connections from the Worker require publicly routable provider endpoints.
 
 Feature Previews intentionally return 404 for `/install.sh`; merging this feature does not publish it or change production. The VPS installer remains experimental until fresh-VM HTTPS and browser acceptance have been recorded.
 
 ## Requirements
 
-Use a dedicated amd64 VPS with Debian 12/13 or Ubuntu 22.04/24.04, at least 2 GiB RAM and 5 GiB free disk. Point a domain's A/AAAA records at it and open inbound TCP 80/443 (UDP 443 is optional HTTP/3). `bash`, `curl`, CA certificates and the distribution's standard core utilities must be present. The script installs missing jq/OpenSSL/iproute2, then Docker Engine and Compose from Docker's official apt repository if Docker is absent. Existing Docker requires Engine >=24 and Compose >=2.24.4; it is never replaced automatically. Snap Docker and remote daemons are refused.
+Use a dedicated amd64 VPS with Debian 12/13 or Ubuntu 22.04/24.04, at least 2 GiB RAM and 5 GiB free disk. Point a domain's A/AAAA records at it and open inbound TCP 80/443 (UDP 443 is optional HTTP/3). For calls, also open TCP 7881 and UDP 7882 at the provider firewall. `bash`, `curl`, CA certificates and the distribution's standard core utilities must be present. The script installs missing jq/OpenSSL/iproute2, then Docker Engine and Compose from Docker's official apt repository if Docker is absent. Existing Docker requires Engine >=24 and Compose >=2.24.4; it is never replaced automatically. Snap Docker and remote daemons are refused.
 
 A domain is required. There is no automatic public-IP lookup, shared DNS zone or sslip.io fallback. Caddy provisions and renews public certificates; no Docker socket is mounted in Caddy or the Server. [Caddy's HTTPS requirements](https://caddyserver.com/docs/automatic-https) include correct DNS and reachable ports. A VPS with another proxy should use the [raw Compose](../self-host/README.md#reverse-proxy-and-tls) instead.
 
@@ -102,10 +102,14 @@ sudo zugoid uninstall --purge            # additionally removes this Server's li
 | `ZUGOID_NO_TLS` | `false`; `true` enables HTTP for isolated tests/private development only. |
 | `SERVER_ID` | Generated UUIDv4 saved to `.env`; it names the Server, its resources and its backups. |
 | `ZUGOID_SKIP_DOCKER_INSTALL` | `false`; `true` requires an existing local Engine/Compose. |
+| `ZUGOID_LIVEKIT` | `true` on first install. Set `false` to use a separate media server. Existing installations keep their media configuration when upgraded. |
+| `ZUGOID_LIVEKIT_IP` | Advertised IPv4 for the bundled LiveKit. Defaults to the domain's sole IPv4 address and is looked up again on restore. Set this explicitly on install or restore to override it. |
 | `ZUGOID_BACKUP_DIR` | Separate `/var/backups/zugoid/<installation-key>`; never inside `ZUGOID_DIR`. |
 | `ZUGOID_BACKUP_KEEP` | `7`; first-install default saved to `.env`. |
 
 Inputs are used on first install; reruns preserve saved values. To add providers, edit private `.env` using [the supported integration keys](../self-host/.env.example), then `zugoid start`. Version selection happens through the installer/release command, not by editing a version environment variable. Automatic updates, scheduled backups, ARM64 release artifacts and sslip.io fallback are deferred; non-default `ZUGOID_AUTOUPDATE`/`ZUGOID_BACKUP_SCHEDULE` inputs fail explicitly. Local ARM64 development is supported independently.
+
+LiveKit ships in the checksum-verified runtime archive. `zugoid doctor` checks that it answers through Caddy. Verify actual media with clients on separate networks. An optional Compute installation checks the RAM and disk available after the Server and LiveKit start. Free capacity and rerun the same installer with Compute selected if the first attempt skipped the node.
 
 ## Verification
 

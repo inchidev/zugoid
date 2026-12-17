@@ -3,7 +3,17 @@
   {$ZUGOID_ACME_DIRECTIVE}
 }
 
+(zugoid-livekit-false) {
+}
+
+(zugoid-livekit-true) {
+  handle_path /livekit/* {
+    reverse_proxy livekit:7880
+  }
+}
+
 {$ZUGOID_SITE_ADDRESS} {
+  import zugoid-livekit-{$ZUGOID_MANAGED_LIVEKIT:false}
   respond /.zugoid/migrate 404
   # Only Cloudflare's edge may assert CF-Connecting-IP; never forward a client's copy.
   reverse_proxy zugoid:8080 {

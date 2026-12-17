@@ -42,6 +42,8 @@ In **User Settings → Voice & Video** you choose the **Input Device** and **Out
 
 Calls need a media server: Cloudflare RealtimeKit, or your own LiveKit. The Owner connects one in **Server settings → Live**.
 
+New installations with the [VPS installer](../self-host/vps.md) connect their bundled LiveKit automatically. Open TCP 7881 and UDP 7882 on the VPS for calls.
+
 - **With kept Cloudflare access:** if the Server keeps Cloudflare access (see [Cloudflare access](../cloudflare/access.md)), select **Connect using this Server's Cloudflare access**. No separate token is needed.
 - **With an API token:** select **Create token**, create a Cloudflare API token with the **Realtime Admin** permission for the account the Server runs in, paste it and select **Connect**. If the token reaches several accounts, choose one.
 
