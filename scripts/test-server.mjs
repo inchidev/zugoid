@@ -1,4 +1,4 @@
-import { testSnapshots } from './test-snapshots.mjs'
+import { testDirectRecovery, testSnapshots } from './test-snapshots.mjs'
 import { testDataStores } from './test-data-stores.mjs'
 import { testData } from './test-data.mjs'
 import { testFactoryTransport } from './test-factory-transport.mjs'
@@ -913,6 +913,7 @@ try {
   )
   assert.deepEqual(restored.prepare('PRAGMA foreign_key_check').all(), [])
   await verifyDataRecovery(restored, new Blob([await readFile(archive)]))
+  if (!process.argv.includes('--serve')) await testDirectRecovery(api, ids.alpha, runtimes.alpha, snapshotRepo)
   assert.equal(restored.prepare('SELECT credential_json FROM mcp_outbound_connections WHERE id=?').get(outboundMcp.connectionId).credential_json, outboundMcp.credentialJson)
   assert.ok(restored.prepare('SELECT s.untrusted_at FROM agent_sessions s JOIN agent_runs r ON r.session_id=s.id WHERE r.id=?').get(outboundMcp.runId).untrusted_at)
   assert.equal(restored.prepare('SELECT credential_json AS credential FROM git_connections WHERE id=?').get(gitFixture.connectionId).credential, gitFixture.credentialJson)

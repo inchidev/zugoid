@@ -46,6 +46,21 @@ export async function readSnapshot(read: ReadObject, serverId: string, id: strin
     for (const page of list.pages) yield* JSON.parse(decoder.decode(await block(page)))
     yield* list.tail
   }
+  // Backup lists consist of full 256-hash pages and a tail. Data seals
+  // its final short page too. Seek without reading every preceding block.
+  let cachedPage: { hash: string; items: string[] } | undefined
+  async function at(list: Blocks, index: number): Promise<string | undefined> {
+    const page = list.pages[Math.floor(index / 256)]
+    if (page) {
+      if (cachedPage?.hash !== page) cachedPage = { hash: page, items: JSON.parse(decoder.decode(await block(page))) }
+      if (index % 256 >= cachedPage.items.length && page !== list.pages.at(-1)) throw new Error('Short snapshot index')
+      return cachedPage.items[index % 256]
+    }
+    return list.tail[index - list.pages.length * 256]
+  }
+  async function* catalog() {
+    for await (const hash of hashes(snapshot.core)) yield await block(hash)
+  }
   async function* files(): AsyncGenerator<FileRecord> {
     for (const shard of snapshot.files) {
       const pages: Blocks = JSON.parse(decoder.decode(await block(shard)))
@@ -140,5 +155,5 @@ export async function readSnapshot(read: ReadObject, serverId: string, id: strin
     for (const db of snapshot.databases) yield* hashes(db.content)
     for await (const file of files()) yield* hashes(file.content)
   }
-  return { snapshot, files, body, payloads, block, archive: (storeId?: string) => createTarStream(entries(storeId)) }
+  return { snapshot, files, body, payloads, block, at, catalog, archive: (storeId?: string) => createTarStream(entries(storeId)) }
 }

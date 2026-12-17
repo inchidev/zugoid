@@ -126,6 +126,8 @@ Both backup formats use the online capture helper embedded in the verified insta
 
 The temporary `.zugoid-snapshot` tree lives on the local workerd volume. It needs space for database copies and files deleted or replaced during capture. The CLI releases it after use and discards leftovers on the next backup. This gives a consistent copy per database, with no global transaction across independent Durable Objects, KV, files and gateway state.
 
+Both `restore <snapshot-id>` and `restore-snapshot <snapshot-id>` resolve a full snapshot and restore directly into the three Docker volumes. The only staged payloads are the configuration and published runtime. The CLI keeps a private `.zugoid-restore` file in the new directory until volume recovery and configuration installation finish. A retry checks the full snapshot ID, a random token on the three volumes, Compose ownership and the absence of attached containers. Live installations and mismatches are refused. Restic restores with verification. Only `restore <archive-file>` invokes the legacy TAR reader.
+
 The pinned restic container has no network access. It reads the staged view and installation files through read-only mounts. The repository and password file are separate mounts. Explicit pruning retains the requested count per Server and tag group. Old TAR checkpoints are independent of restic retention. Backups and recovery use the installation lock. Uninstall removes the timer and retains the repository. Run `bash scripts/test-vps-snapshots.sh` on a local Docker host to exercise live workerd writes, TAR and restic recovery, deduplication, missing blobs and pruning on disposable volumes.
 
 ## Verification

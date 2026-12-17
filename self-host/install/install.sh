@@ -215,6 +215,7 @@ lock_installation() {
   flock -n 9 || { [[ ${1:-} == quiet ]] && exit 0; fail 'Another installer/CLI operation is running for this directory.'; }
 }
 load_installation() {
+  [[ ! -e $dir/.zugoid-restore ]] || fail 'A snapshot restore is incomplete. Repeat the original restore command.'
   [[ -f $dir/.env && -f $dir/.zugoid-managed ]] || fail "No managed installation in $dir"
   [[ $(get_env ZUGOID_RUNTIME) == workerd ]] || fail 'This installation requires its original celld VPS installer.'
   project=$(get_env ZUGOID_PROJECT)
@@ -610,21 +611,53 @@ unpack_backup() {
   for entry in .env .zugoid-managed zugoid-compose.yml compose.vps.yml Caddyfile Caddyfile.vps zugoid-release.json zugoid "${required[@]}"; do [[ -f $stage/restore/$entry ]] || fail "Incomplete backup: $entry"; done
   grep -Fxq "ZUGOID_RUNTIME='workerd'" "$stage/restore/.env" || fail 'Backup requires a workerd VPS installation.'
 }
+# Only this interrupted restore may reuse its nonempty volumes. The marker is
+# removed before Compose can start, so a later restore cannot rewind live data.
+restore_snapshot_volumes() {
+  local snapshot=$1 marker=$dir/.zugoid-restore token label key name
+  local -a snapshot_mounts=()
+  [[ $snapshot =~ ^[a-f0-9]{64}$ ]] || fail 'Expected a resolved snapshot ID.'
+  check_owned_volumes
+  if [[ -e $dir ]]; then
+    [[ -d $dir && -f $marker && ! -L $marker ]] || fail 'Restore requires a new target directory.'
+    read -r label token < "$marker"
+    [[ $label == "$snapshot" && $token =~ ^[a-f0-9]{32}$ ]] || fail 'Resume requires the original snapshot ID.'
+    say 'Resuming the interrupted snapshot restore.'
+  else
+    for key in "${volume_keys[@]}"; do
+      if docker volume inspect "${project}_$key" >/dev/null 2>&1; then fail "Restore needs a fresh host. Volume ${project}_$key exists."; fi
+    done
+    token=$(openssl rand -hex 16)
+    mkdir -p "$(dirname "$dir")"
+    mkdir -m 700 "$dir"
+    printf '%s %s\n' "$snapshot" "$token" > "$marker"
+  fi
+  for key in "${volume_keys[@]}"; do
+    name="${project}_$key"
+    if ! docker volume inspect "$name" >/dev/null 2>&1; then
+      docker volume create --label "com.docker.compose.project=$project" --label "com.docker.compose.volume=$key" \
+        --label "com.zugoid.restore=$token" "$name" >/dev/null
+    fi
+    label=$(docker volume inspect "$name" --format '{{index .Labels "com.zugoid.restore"}}')
+    [[ $label == "$token" ]] || fail "Refusing volume from a different restore: $name"
+    label=$(docker ps -aq --filter "volume=$name")
+    [[ -z $label ]] || fail "Refusing a volume attached to a container: $name"
+  done
+  for key in "${volume_keys[@]}"; do
+    say "Restoring and verifying $key directly from snapshot $snapshot"
+    snapshot_mounts=(--mount "type=volume,src=${project}_$key,dst=/target")
+    snapshot_repo restore "$snapshot:/$key" --target /target --overwrite always --verify
+  done
+}
 restore_volumes() {
   local key
-  local -a snapshot_mounts=()
   check_owned_volumes
   for key in "${volume_keys[@]}"; do
     if ! docker volume inspect "${project}_$key" >/dev/null 2>&1; then docker volume create --label "com.docker.compose.project=$project" --label "com.docker.compose.volume=$key" "${project}_$key" >/dev/null; fi
     docker run --rm --network none --read-only --mount "type=volume,src=${project}_$key,dst=/data" alpine:3.24 sh -c 'test -z "$(ls -A /data)"' || fail "Restore requires empty volume ${project}_$key"
   done
   for key in "${volume_keys[@]}"; do
-    if [[ -n ${1:-} ]]; then
-      snapshot_mounts=(--mount "type=volume,src=${project}_$key,dst=/target")
-      snapshot_repo restore "$1:/$key" --target /target --verify
-    else
-      docker run --rm -i --network none --read-only --mount "type=volume,src=${project}_$key,dst=/data" alpine:3.24 tar -C /data -xf - < "$stage/restore/$key.tar"
-    fi
+    docker run --rm -i --network none --read-only --mount "type=volume,src=${project}_$key,dst=/data" alpine:3.24 tar -C /data -xf - < "$stage/restore/$key.tar"
   done
 }
 restore_files() {
@@ -1015,7 +1048,7 @@ restore_server() {
   preflight
   validate_dir
   lock_installation
-  [[ ! -e $dir ]] || fail 'Restore into a new ZUGOID_DIR on a fresh host; the target directory must not exist.'
+  [[ ! -e $dir || ( $command == restore-snapshot && -f $dir/.zugoid-restore ) ]] || fail 'Restore into a new ZUGOID_DIR on a fresh host; the target directory must not exist.'
   local snapshot=''
   local -a snapshot_mounts=()
   if [[ $command == restore-snapshot ]]; then
@@ -1046,11 +1079,21 @@ restore_server() {
   ensure_docker
   docker load -i "$stage/zugoid-runtime-linux-amd64.tar.gz" >/dev/null
   [[ $(docker image inspect "zugoid-vps:$restore_version" --format '{{.Os}}/{{.Architecture}}') == linux/amd64 ]] || fail 'Runtime image architecture mismatch'
-  install -m 700 -d "$dir"
+  if [[ -n $snapshot ]]; then
+    local destination=$dir
+    dir=$stage/restore
+    load_installation
+    dir=$destination
+    [[ $version == "$restore_version" ]] || fail 'Snapshot configuration version mismatch.'
+    restore_snapshot_volumes "$snapshot"
+  else
+    install -m 700 -d "$dir"
+  fi
   restore_files
   if [[ -n $rtc_ip ]]; then replace_env ZUGOID_LIVEKIT_IP "$rtc_ip" "$dir/.env"; fi
+  if [[ -n $snapshot ]]; then rm "$dir/.zugoid-restore"; fi
   load_installation
-  restore_volumes "$snapshot"
+  if [[ -z $snapshot ]]; then restore_volumes; fi
   compose_up
   health "$version"
   install -m 700 "$dir/zugoid" /usr/local/bin/zugoid
@@ -1424,7 +1467,10 @@ main() {
     install) install_server ;;
     doctor) [[ $# == 0 ]] || fail 'Usage: zugoid doctor'; doctor_server ;;
     apply-upgrade) apply_upgrade ;;
-    restore|restore-snapshot) [[ $# == 1 ]] || fail 'Usage: ZUGOID_DIR=/opt/zugoid zugoid restore <backup>'; restore_server "$1" ;;
+    restore|restore-snapshot)
+      [[ $# == 1 ]] || fail 'Usage: ZUGOID_DIR=/opt/zugoid zugoid restore <snapshot-id|archive-file>'
+      if [[ $command == restore && $1 =~ ^[a-f0-9]{8,64}$ && ! -e $1 ]]; then command=restore-snapshot; fi
+      restore_server "$1" ;;
     *)
       for option in docker jq curl flock; do need "$option"; done
       load_installation
@@ -1444,7 +1490,7 @@ main() {
         domain) domain_command "$@" ;;
         compute|factory) factory_command "$@" ;;
         uninstall) uninstall_server "$@" ;;
-        *) fail 'Usage: zugoid doctor|status|logs|start|stop|backup [--incremental]|snapshots|restore-snapshot <id>|restore <file>|upgrade [version]|domain list|add <hostname>|remove <hostname>|primary <hostname>|uninstall [--purge] [--yes] [--no-backup]' ;;
+        *) fail 'Usage: zugoid doctor|status|logs|start|stop|backup [--incremental]|snapshots|restore <snapshot-id|archive-file>|restore-snapshot <id>|upgrade [version]|domain list|add <hostname>|remove <hostname>|primary <hostname>|uninstall [--purge] [--yes] [--no-backup]' ;;
       esac
       ;;
   esac

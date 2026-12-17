@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { snapshotBytes } from '../../../utils/update-snapshot'
-import { snapshotStub } from '../../../../shared/snapshots'
+import { readServerSetting } from '../../../../shared/server-settings'
+import { recoverySetting, recoveryStub, snapshotStub } from '../../../../shared/snapshots'
 import { readSnapshot, snapshotPrefix } from '../../../../shared/snapshot-store'
 import { getServerId } from '../../../../shared/server-id'
 import { cf, fail, originOk } from '../../../utils/cf'
@@ -9,6 +10,9 @@ import { writeAudit } from '../../../utils/messages'
 import { parseBody } from '../../../utils/validate'
 
 const input = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('inspect'), id: z.string().regex(/^\d{17}-[0-9a-f-]{36}$/) }),
+  z.object({ action: z.literal('recovery') }),
+  z.object({ action: z.literal('recover'), id: z.string().regex(/^\d{17}-[0-9a-f-]{36}$/), storeId: z.string().min(1).max(200).optional(), replace: z.boolean().default(false) }),
   z.object({ action: z.literal('start'), reconcile: z.boolean().optional() }),
   z.object({ action: z.literal('list'), cursor: z.string().max(4096).optional() }),
   z.object({ action: z.literal('status') }),
@@ -28,6 +32,23 @@ export default defineEventHandler(async event => {
   const request = parseBody(input, await readBody(event))
   const prefix = snapshotPrefix(serverId)
   const runner = snapshotStub(env)
+  if (request.action === 'recovery') return { recovery: await recoveryStub(env).recoveryStatus() }
+  if (request.action === 'inspect' || request.action === 'recover') {
+    const view = await readSnapshot(path => snapshotBytes(env, prefix + path), serverId, request.id, env.AUTH_SECRET)
+    if (view.snapshot.update && view.snapshot.update.scope !== 'full') fail(409, 'partial', 'Select a complete snapshot')
+    const marker = await readServerSetting(env.DB, recoverySetting)
+    const cold = !!marker?.startsWith(request.id + ':')
+    const databases = view.snapshot.databases.map(({ storeId, tables }) => ({ storeId, tables }))
+    if (request.action === 'inspect') return { databases, cold, objects: view.snapshot.objects, bytes: view.snapshot.bytes }
+    if (!request.storeId && !cold) fail(409, 'fresh_catalog', 'Import the catalog into an isolated Server first')
+    if (request.storeId && !databases.some(db => db.storeId === request.storeId)) fail(404, 'not_found', 'Database missing from snapshot')
+    if (request.storeId && !request.replace) fail(409, 'confirm_replace', 'Confirm database replacement first')
+    await writeAudit(env, { serverId, actorId: member.user.id, action: 'snapshot.recover', targetType: 'server', targetId: serverId,
+      meta: { id: request.id, storeId: request.storeId, replace: request.replace } })
+    try {
+      return { recovery: await recoveryStub(env).recover(request.id, request.storeId, request.replace) }
+    } catch (error) { fail(409, 'recovery_failed', error instanceof Error ? error.message : 'Recovery unavailable') }
+  }
   if (request.action === 'status') return { job: await runner.snapshotStatus() }
   if (request.action === 'list') {
     if (!bucket) return runner.localSnapshotList(prefix + 'snapshots/', request.cursor)

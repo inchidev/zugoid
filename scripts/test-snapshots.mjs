@@ -106,3 +106,123 @@ export async function testSnapshots(api, id, runtime, origin, cookie) {
   console.log('PASS: incremental alarms, owner-only access, independent snapshot roots, unchanged Data reuse, signed single database and full SQL TAR recovery')
   return repo
 }
+
+// Runs last on the disposable alpha runtime. Recreate the cold catalog's
+// pending references in Miniflare after testing the SQL import in clean SQLite.
+export async function testDirectRecovery(api, serverId, runtime, repo) {
+  const db = await runtime.getD1Database('DB')
+  const files = await runtime.getR2Bucket('FILES')
+  const bucket = await runtime.getR2Bucket('BACKUPS')
+  const prefix = 'servers/' + serverId + '/incremental/v1/'
+  const call = async (action, fields = {}, expected = 200, actor = 'alpha-owner') =>
+    (await api('alpha', '/api/servers/' + serverId + '/snapshots', { method: 'POST', body: { action, ...fields }, expected, actor })).payload
+  const wait = async (action, field) => {
+    for (let n = 0; n < 600; n++) {
+      const job = (await call(action))[field]
+      if (['failed', 'complete'].includes(job.phase)) return job
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    throw new Error('Snapshot timeout')
+  }
+  const model = Buffer.alloc(9 * 1024 * 1024, 55)
+  await files.put('test/large-model', model, { httpMetadata: { contentType: 'model/test' }, customMetadata: { version: 'large' } })
+  await files.put('test/empty', '')
+  await call('start', { reconcile: true })
+  const created = await wait('status', 'job')
+  assert.equal(created.phase, 'complete', created.error)
+  const { id } = created
+  const view = await repo.open(id)
+  const { restoreCatalog } = await import('./snapshots.mjs')
+  const { readFile } = await import('node:fs/promises')
+  const catalog = new DatabaseSync(':memory:')
+  const dest = crypto.randomUUID()
+  const execute = async (_, uuid, [kind, value]) => {
+    assert.equal(uuid, dest)
+    if (kind === '--command') return catalog.prepare(value).all()
+    assert.equal(kind, '--file')
+    catalog.exec('BEGIN;')
+    catalog.exec(await readFile(value, 'utf8'))
+    catalog.exec('COMMIT;')
+  }
+  const checkpoint = (await repo.list()).find(name => name.endsWith('-core'))
+  await assert.rejects(restoreCatalog(await repo.open(checkpoint), dest, execute), /complete snapshot/)
+  const sqlKey = prefix + 'blocks/' + await view.at(view.snapshot.core, 0)
+  const originalSql = await (await bucket.get(sqlKey)).arrayBuffer()
+  await bucket.put(sqlKey, 'incorrect SQL')
+  await assert.rejects(restoreCatalog(view, dest, execute), /Corrupt snapshot block/)
+  assert.equal(catalog.prepare('SELECT count(*) AS n FROM sqlite_master').get().n, 0)
+  await bucket.put(sqlKey, originalSql)
+  await restoreCatalog(view, dest, execute)
+  await assert.rejects(restoreCatalog(view, dest, execute), /empty D1/)
+  const marker = catalog.prepare("SELECT value FROM server_settings WHERE key='backup.restore'").get().value
+  const inventory = await call('inspect', { id })
+  assert.equal(inventory.cold, false)
+  const record = view.snapshot.databases.find(item => item.tables.includes('Customers'))
+  assert.ok(record)
+  const storeId = record.storeId
+  const original = async () => (await db.prepare('SELECT storage_key FROM data_stores WHERE id=?').bind(storeId).first()).storage_key
+  const prior = await original()
+  await call('recover', { id }, 409)
+  await call('recover', { id, storeId }, 409)
+  await call('recover', { id, storeId, replace: true }, 403, 'alpha-member')
+  // No file reads are needed for a single database restore.
+  const firstHash = await view.at(record.content, 0)
+  const block = prefix + 'blocks/' + firstHash
+  const saved = await (await bucket.get(block)).arrayBuffer()
+  await bucket.put(block, 'corrupt')
+  const select = { id, storeId, replace: true }
+  await call('recover', select)
+  const failed = await wait('recovery', 'recovery')
+  assert.equal(failed.phase, 'failed')
+  assert.match(failed.error, /Corrupt snapshot block/)
+  assert.equal(await original(), prior)
+  await bucket.put(block, saved)
+  await call('recover', select)
+  const single = await wait('recovery', 'recovery')
+  assert.equal(single.phase, 'complete', single.error)
+  assert.equal(single.databases, 1)
+  assert.equal(single.objects, 0)
+  assert.notEqual(await original(), prior)
+  const rows = async () => (await api('alpha', '/api/databases/' + storeId)).payload.items
+  const customers = await rows()
+  assert.ok(customers.length)
+  for (const entry of view.snapshot.databases) {
+    const pending = catalog.prepare('SELECT storage_key FROM data_stores WHERE id=?').get(entry.storeId)
+    assert.equal(pending.storage_key, 'restore:' + entry.archive)
+    await db.prepare('UPDATE data_stores SET storage_key=? WHERE id=?').bind(pending.storage_key, entry.storeId).run()
+  }
+  catalog.close()
+  await db.prepare("INSERT INTO server_settings VALUES ('backup.restore',?,datetime('now'))").bind(marker).run()
+  assert.equal((await call('inspect', { id })).cold, true)
+  await call('recover', { id }, 409)
+  for (;;) {
+    const page = await files.list({ limit: 100 })
+    if (!page.objects.length) break
+    await files.delete(page.objects.map(item => item.key))
+  }
+  let last
+  for await (const file of view.files()) if (file.key === 'test/large-model') last = await view.at(file.content, 1)
+  assert.ok(last)
+  const missing = prefix + 'blocks/' + last
+  const bytes = await (await bucket.get(missing)).arrayBuffer()
+  await bucket.delete(missing)
+  await call('recover', { id })
+  const interrupted = await wait('recovery', 'recovery')
+  assert.equal(interrupted.phase, 'failed')
+  assert.equal(await files.head('test/large-model'), null)
+  await bucket.put(missing, bytes)
+  await call('recover', { id })
+  const recovered = await wait('recovery', 'recovery')
+  assert.equal(recovered.phase, 'complete', recovered.error)
+  assert.equal(recovered.objects, inventory.objects)
+  assert.equal(recovered.bytes, inventory.bytes)
+  assert.equal(recovered.databases, inventory.databases.length)
+  const file = await files.get('test/large-model')
+  assert.equal(file.customMetadata.version, 'large')
+  assert.equal(file.httpMetadata.contentType, 'model/test')
+  assert.deepEqual(Buffer.from(await file.arrayBuffer()), model)
+  assert.equal((await files.head('test/empty')).size, 0)
+  assert.deepEqual(await rows(), customers)
+  await call('recover', { id }, 409)
+  console.log('PASS: direct SQL import, selective Data replacement, corrupt block refusal, interrupted multipart recovery, cold activation and replay refusal without TAR')
+}

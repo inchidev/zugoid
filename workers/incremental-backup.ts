@@ -6,7 +6,8 @@ import type { StoreRpc } from '../shared/data-store'
 import { fileStorage } from '../shared/file-storage'
 import { getServerId } from '../shared/server-id'
 import { blocks, digest, encoder, snapshotPrefix, type Blocks, type DatabaseRecord, type FileRecord, type Snapshot } from '../shared/snapshot-store'
-import type { SnapshotPhase, SnapshotStatus } from '../shared/snapshots'
+import { readServerSetting } from '../shared/server-settings'
+import { recoverySetting, type SnapshotPhase, type SnapshotStatus } from '../shared/snapshots'
 import { snapshotSql, type SqlCursor } from '../shared/storage-backup'
 import type { ZugoidEnv } from './env'
 
@@ -67,6 +68,7 @@ export class IncrementalBackup {
   }
 
   async start(reconcile = false, update?: SnapshotUpdate) {
+    if (await readServerSetting(this.env.DB, recoverySetting)) throw new Error('Finish Server recovery before taking a snapshot')
     const version = serverVersion(this.env)
     const serverId = await getServerId(this.env.DB)
     const old = this.job

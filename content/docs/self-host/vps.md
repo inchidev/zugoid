@@ -138,10 +138,12 @@ The optional systemd timer runs on Sundays at 03:00 in the host time zone. Use `
 For a cold restore, copy the repository and password to a clean host. Use the CLI from a verified release, an unused installation directory and an ID tagged `zugoid` in `zugoid snapshots`. The CLI rejects partial checkpoints tagged `zugoid-code` or `zugoid-core` before creating a Server.
 
 ```bash
-sudo env ZUGOID_BACKUP_DIR=/mnt/backups ZUGOID_DIR=/opt/zugoid-restored zugoid restore-snapshot <id>
+sudo env ZUGOID_BACKUP_DIR=/mnt/backups ZUGOID_DIR=/opt/zugoid-restored zugoid restore <id>
 ```
 
-The CLI verifies the configuration, loads the published runtime and restores each volume into an empty target with verification. Check the Server and private files before moving traffic.
+The CLI verifies the small configuration first, loads the published runtime and restores workerd and the two gateway volumes directly from restic. Allow space for the restored Server. You do not need a second copy as a TAR. The original `restore-snapshot <id>` spelling also works.
+
+If a volume transfer stops, repeat exactly the same command with the same directory, repository and snapshot ID. Leave the recovery marker and Docker volumes intact. The CLI checks that those volumes belong to the unfinished restore and that no container is using them. Restic can reuse matching data. Once volume recovery finishes, the CLI removes the marker and starts the Server. If startup fails, use `zugoid status` and `zugoid logs` on the recovered installation. Check the Server and private files before moving traffic.
 
 ## Upgrade
 

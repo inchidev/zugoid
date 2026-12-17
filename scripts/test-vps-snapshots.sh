@@ -152,7 +152,29 @@ mkdir "$stage/restore"
 snapshot_mounts=(--mount "type=bind,src=$stage/restore,dst=/target")
 snapshot_repo restore "$checkpoint:/config" --target /target --verify
 cmp "$dir/.env" "$stage/restore/.env"
-restore_volumes "$checkpoint"
+# Simulate a host interruption just after the largest volume. Only the
+# same snapshot can resume and a live installation has no recovery marker.
+resume_volume_test() {
+  local dir=$test_root/restored status=0
+  set +e
+  (
+    set -e
+    docker() {
+      if [[ $* == *":/caddy-data --target"* ]]; then exit 79; fi
+      command docker "$@"
+    }
+    restore_snapshot_volumes "$checkpoint"
+  )
+  status=$?
+  set -e
+  [[ $status == 79 && -f $dir/.zugoid-restore ]]
+  live 'test -f /data/.zugoid-version'
+  if (restore_snapshot_volumes "$(openssl rand -hex 32)"); then fail 'Accepted a different snapshot on resume'; fi
+  restore_snapshot_volumes "$checkpoint"
+  rm "$dir/.zugoid-restore"
+  if (restore_snapshot_volumes "$checkpoint"); then fail 'Accepted an existing installation'; fi
+}
+resume_volume_test
 check_restored
 rm -rf "$stage/restore"
 upgrade_checkpoint code

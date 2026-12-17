@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { SnapshotStatus } from '~~/shared/snapshots'
+import type { RecoveryStatus, SnapshotStatus } from '~~/shared/snapshots'
 import { formatBytes, formatDateTime } from '~~/shared/format'
 
 const props = defineProps<{ serverId: string; local?: boolean }>()
@@ -15,6 +15,42 @@ const running = computed(() => job.value && !['complete', 'failed'].includes(job
 const options = computed(() => ids.value.map(value => ({
   value, label: formatDateTime(value.slice(0, 17).replace(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{3})$/, '$1-$2-$3T$4:$5:$6.$7Z')) + (value.endsWith('-code') ? ' · Release record' : value.endsWith('-core') ? ' · D1 only' : ' · Complete'),
 })))
+type Inventory = { databases: { storeId: string; tables: string[] }[]; cold: boolean; objects: number; bytes: number }
+const recovery = shallowRef<RecoveryStatus | null>(null)
+const recovering = computed(() => recovery.value && ['files', 'databases'].includes(recovery.value.phase))
+const inventory = shallowRef<Inventory>()
+const storeId = ref('')
+const choices = computed(() => inventory.value?.databases.map(db => ({ label: db.tables.join(', ') || db.storeId, value: db.storeId })) ?? [])
+const confirming = ref(false)
+const working = ref(false)
+let recoveryTimer: ReturnType<typeof setTimeout> | undefined
+watch(selected, () => { inventory.value = undefined; storeId.value = ''; confirming.value = false })
+async function inspect() {
+  working.value = true
+  error.value = ''
+  const id = selected.value
+  try {
+    const details = await api<Inventory>(url.value, { method: 'POST', body: { action: 'inspect', id } })
+    if (id !== selected.value) return
+    inventory.value = details
+    storeId.value = details.databases[0]?.storeId ?? ''
+  } catch (cause) { error.value = errorMessage(cause) }
+  finally { working.value = false }
+}
+async function recover(start = false) {
+  clearTimeout(recoveryTimer)
+  confirming.value = false
+  working.value = true
+  if (start) error.value = ''
+  try {
+    const body = start ? { action: 'recover', id: selected.value, ...(inventory.value?.cold ? {} : { storeId: storeId.value, replace: true }) } : { action: 'recovery' }
+    const result = await api<{ recovery: RecoveryStatus | null }>(url.value, { method: 'POST', body, retry: 0 })
+    recovery.value = result.recovery
+    if (recovering.value && !disposed) recoveryTimer = setTimeout(() => recover(), 4000)
+    if (result.recovery?.phase === 'complete') inventory.value = undefined
+  } catch (cause) { error.value = errorMessage(cause) }
+  finally { working.value = false }
+}
 let timer: ReturnType<typeof setTimeout> | undefined
 let disposed = false
 async function refresh(action = 'status', list = false, reconcile = false) {
@@ -33,14 +69,14 @@ async function refresh(action = 'status', list = false, reconcile = false) {
         cursor = page.cursor
       } while (cursor && !disposed)
       ids.value = all.sort().reverse()
-      selected.value = ids.value[0] ?? ''
+      if (!ids.value.includes(selected.value)) selected.value = ids.value[0] ?? ''
     }
     if (running.value && !disposed) timer = setTimeout(() => refresh(), 4000)
   } catch (cause) { error.value = errorMessage(cause) }
   finally { loading.value = false }
 }
-onMounted(() => refresh('status', true))
-onUnmounted(() => { disposed = true; clearTimeout(timer) })
+onMounted(() => { void refresh('status', true); void recover() })
+onUnmounted(() => { disposed = true; clearTimeout(timer); clearTimeout(recoveryTimer) })
 </script>
 
 <template>
@@ -64,6 +100,24 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
       <input type="hidden" name="id" :value="selected">
       <USelect v-model="selected" :items="options" aria-label="Snapshot date" class="min-w-52" />
       <UButton type="submit" color="neutral" variant="outline" label="Download snapshot" icon="i-ph-download" />
+      <UButton v-if="!/-core$|-code$/.test(selected)" type="button" color="neutral" variant="outline" :disabled="!!recovering || working" @click="inspect">Restore from snapshot</UButton>
     </form>
+    <div v-if="inventory" class="space-y-2">
+      <p v-if="inventory.cold" class="text-sm">Restore {{ inventory.databases.length }} databases and {{ inventory.objects }} files ({{ formatBytes(inventory.bytes) }}) into this isolated Server.</p>
+      <USelect v-else-if="choices.length" v-model="storeId" :items="choices" aria-label="Database to restore" class="w-full" />
+      <p v-else class="text-sm">No separate Data databases in this snapshot. Whole Server recovery requires importing the catalog into an empty D1 first.</p>
+      <UButton v-if="inventory.cold || storeId" :disabled="!!recovering || working" @click="confirming = true">{{ inventory.cold ? 'Restore files and databases' : 'Restore selected database' }}</UButton>
+    </div>
+    <UModal v-model:open="confirming" :title="inventory?.cold ? 'Restore this Server?' : 'Replace this database?'" :description="inventory?.cold ? 'Use an isolated Server with an empty files bucket. Keep it offline until recovery completes.' : 'This will replace the selected database with its snapshot. Newer edits will be lost. Pause writes until recovery completes.'">
+      <template #footer>
+        <UButton color="neutral" variant="outline" label="Cancel" @click="confirming = false" />
+        <UButton color="error" :label="inventory?.cold ? 'Start recovery' : 'Replace database'" @click="recover(true)" />
+      </template>
+    </UModal>
+    <div v-if="recovery" class="space-y-1 text-sm">
+      <p>{{ recovery.phase === 'complete' ? 'Recovery complete' : recovery.phase === 'failed' ? 'Recovery paused' : 'Restoring ' + recovery.phase }} · {{ recovery.objects }} files · {{ formatBytes(recovery.bytes) }} · {{ recovery.databases }} databases · {{ recovery.parts }} parts</p>
+      <p v-if="recovering" class="text-muted">Recovery continues if you close this page.</p>
+      <UAlert v-if="recovery.error" color="error" :title="recovery.error" :description="'Select the same snapshot and retry after fixing the cause. Snapshot ' + recovery.id" />
+    </div>
   </div>
 </template>

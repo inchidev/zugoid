@@ -1,5 +1,19 @@
 import type { SnapshotUpdate } from './server-updates'
 
+export const recoveryRunner = 'backup:restore-v1'
+export const recoverySetting = 'backup.restore'
+export type RecoveryStatus = {
+  id: string; storeId?: string; phase: 'files' | 'databases' | 'complete' | 'failed'
+  objects: number; bytes: number; databases: number; parts: number; error?: string
+}
+export type RecoveryRunner = {
+  recover(id: string, storeId?: string, replace?: boolean): Promise<RecoveryStatus>
+  recoveryStatus(): Promise<RecoveryStatus | null>
+}
+export function recoveryStub(env: { SERVER_DO: DurableObjectNamespace }) {
+  return env.SERVER_DO.getByName(recoveryRunner) as unknown as RecoveryRunner
+}
+
 export const snapshotRunner = 'backup:incremental-v1'
 export type SnapshotPhase = 'inventory' | 'files' | 'index' | 'databases' | 'catalog' | 'publish' | 'complete' | 'failed'
 export type SnapshotStatus = { id: string; phase: SnapshotPhase; added: number; createdAt: string; error?: string }

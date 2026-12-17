@@ -1,11 +1,13 @@
 // Offline recovery must still work when the Worker and its DO index are gone.
 // Only the explicitly confirmed prune command can mutate the backup bucket.
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { AwsClient } from 'aws4fetch'
 import { build } from 'esbuild'
 import { DatabaseSync } from 'node:sqlite'
 import { pipeline } from 'node:stream/promises'
 import { createWriteStream } from 'node:fs'
-import { link, mkdtemp, rm } from 'node:fs/promises'
+import { link, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -114,14 +116,58 @@ export async function repository(store, serverId, secret) {
   return { list, open, prune }
 }
 
+// Wrangler imports a complete SQL file as one D1 operation. Only the catalog
+// goes through this machine. File and Data blocks stay in the backup bucket.
+async function remoteD1(dir, databaseId, args) {
+  assert.match(required('CLOUDFLARE_ACCOUNT_ID'), /^[a-f0-9]{32}$/)
+  required('CLOUDFLARE_API_TOKEN')
+  const config = join(dir, 'wrangler.json')
+  await writeFile(config, JSON.stringify({ d1_databases: [{ binding: 'DESTINATION', database_id: databaseId, database_name: 'restore-' + databaseId }] }), { mode: 0o600 })
+  const { stdout } = await promisify(execFile)('pnpm', ['exec', 'wrangler', 'd1', 'execute', 'DESTINATION',
+    '--config', config, '--remote', '--yes', '--json', ...args], { cwd: join(import.meta.dirname, '..'), maxBuffer: 8 * 1024 * 1024 })
+  const result = JSON.parse(stdout)
+  assert.ok(Array.isArray(result) && result.length && result.every(item => item.success === true), 'D1 operation failed')
+  return result[0].results
+}
+
+export async function restoreCatalog(view, databaseId, execute = remoteD1) {
+  const { id, serverId, update, tables } = view.snapshot
+  assert.match(databaseId, /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/)
+  assert.match(id, /^\d{17}-[a-f0-9-]{36}$/, 'Select a complete snapshot')
+  assert.ok(tables > 0 && (!update || update.scope === 'full'), 'Select a complete snapshot')
+  const dir = await mkdtemp(join(tmpdir(), 'zugoid-recovery-'))
+  const file = join(dir, 'catalog.sql')
+  const marker = id + ':' + crypto.randomUUID()
+  const query = sql => execute(dir, databaseId, ['--command', sql])
+  try {
+    async function* sql() {
+      yield* view.catalog()
+      yield "\nINSERT INTO server_settings(key,value,updated_at) VALUES('backup.restore','" + marker + "',datetime('now'));\n"
+    }
+    await pipeline(sql(), createWriteStream(file, { flags: 'wx', mode: 0o600 }))
+    const existing = await query("SELECT name FROM sqlite_master WHERE name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' LIMIT 1")
+    assert.deepEqual(existing, [], 'Restore needs an empty D1 database')
+    await execute(dir, databaseId, ['--file', file])
+    const [saved] = await query("SELECT id, (SELECT value FROM server_settings WHERE key='backup.restore') AS marker FROM server_identity")
+    assert.equal(saved?.id, serverId, 'Wrong Server after catalog import')
+    assert.equal(saved.marker, marker, 'Recovery marker missing')
+    assert.deepEqual(await query('PRAGMA foreign_key_check'), [], 'Catalog foreign key violation')
+  } finally { await rm(dir, { recursive: true, force: true }) }
+}
+
 async function main([command, id, selector, output]) {
   const serverId = required('SERVER_ID')
   assert.match(serverId, /^[a-f0-9-]{36}$/)
   const repo = await repository(r2('servers/' + serverId + '/incremental/v1/'), serverId, required('AUTH_SECRET'))
   if (command === 'list') return console.log((await repo.list()).join('\n'))
   if (command === 'prune' && selector === '--yes') return console.log(await repo.prune(Number(id)))
-  if (!id || !['check', 'export', 'database', 'file', 'inspect'].includes(command)) throw new Error('Usage: list | check ID | inspect ID | export ID PATH | database ID STORE PATH | file ID KEY PATH | prune KEEP --yes')
+  if (!id || !['check', 'restore', 'export', 'database', 'file', 'inspect'].includes(command)) throw new Error('Usage: list | restore ID --empty-d1 DATABASE_UUID | check ID | inspect ID | export ID PATH | database ID STORE PATH | file ID KEY PATH | prune KEEP --yes')
   const view = await repo.open(id)
+  if (command === 'restore') {
+    assert.equal(selector, '--empty-d1', 'Specify the UUID of an isolated, empty D1 database')
+    await restoreCatalog(view, output)
+    return console.log('Verified catalog restored. Connect the isolated Server with the original secret, backup bucket and empty files bucket. Finish recovery from Backups using snapshot', id)
+  }
   if (command === 'check') {
     for await (const hash of view.payloads()) await view.block(hash)
     return console.log('Verified', id)

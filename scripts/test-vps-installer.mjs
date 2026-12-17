@@ -75,14 +75,20 @@ const cmd = args.shift();
 if (cmd === 'version') { if (get('doctor-daemon-fail')) die('private Docker error'); console.log('28.0.0'); process.exit(); }
 if (cmd === 'load' || cmd === 'pull') { save('mutated', 'yes'); process.exit(); }
 if (cmd === 'image') { if (args.includes('--format')) console.log('linux/amd64'); process.exit(); }
+if (cmd === 'ps' && args.includes('-aq')) process.exit();
 if (cmd === 'volume') {
   const action = args.shift();
   const name = action === 'inspect' ? args[0] : args.at(-1);
   const path = join(state, name);
   if (action === 'inspect') {
     if (!exists(path)) process.exit(1);
-    if (args.includes('--format')) console.log(get(name + '.owner'));
-  } else if (action === 'create') { mkdir(path, { recursive: true }); save(name + '.owner', args[args.indexOf('--label') + 1].split('=')[1]); console.log(name); }
+    if (args.includes('--format')) console.log(get(name + (args.at(-1).includes('com.zugoid.restore') ? '.restore' : '.owner')));
+  } else if (action === 'create') {
+    mkdir(path, { recursive: true })
+    save(name + '.owner', args[args.indexOf('--label') + 1].split('=')[1])
+    save(name + '.restore', args.find(arg => arg.startsWith('com.zugoid.restore='))?.split('=')[1] || '')
+    console.log(name)
+  }
   else if (action === 'rm') { rm(path, { recursive: true }); rm(path + '.owner'); }
   else die('Unexpected volume operation');
   process.exit();
@@ -136,10 +142,21 @@ if (cmd === 'run') {
       const tag = args[args.indexOf('--tag') + 1];
       save(id, tag);
       cpSync(mounted('config'), join(repo, id), { recursive: true });
+      if (tag === 'zugoid') {
+        save('full-snapshot', id)
+        const project = envFile(join(repo, id, '.env')).ZUGOID_PROJECT
+        for (const key of ['workerd-data', 'caddy-data', 'caddy-config'])
+          cpSync(join(state, project + '_' + key), join(repo, id + '-' + key), { recursive: true })
+      }
       console.log(JSON.stringify({ message_type: 'summary', snapshot_id: id }));
     } else if (action === 'restore') {
-      const id = args[args.indexOf('restore')+1].split(':')[0];
-      cpSync(join(repo,id), mounted('target'), { recursive: true });
+      const [id, key] = args[args.indexOf('restore')+1].split(':/')
+      if (key === 'config') cpSync(join(repo,id), mounted('target'), { recursive: true })
+      else {
+        if (!args.includes('--verify')) die('Missing volume verification')
+        if (key === 'caddy-data' && get('interrupt-restore')) { save('interrupt-restore', ''); die('Interrupted volume restore') }
+        cpSync(join(repo, id + '-' + key), join(state, mounted('target')), { recursive: true })
+      }
     } else if (action === 'snapshots') {
       const id = args.at(-1);
       if (args.includes('--json')) console.log(JSON.stringify([{ id, tags: [get(id)] }]));
@@ -302,6 +319,7 @@ try {
   const partial = /Snapshot [(]code[)]: ([a-f0-9]{64})/.exec(upgrade.stdout)?.[1]
   assert.ok(partial)
   assert.match(run(cli, ['restore-snapshot', partial], { ZUGOID_DIR: join(fixture, 'partial-restore') }, false).stderr, /requires a complete Zugoid snapshot/)
+  assert.match(run(cli, ['restore', partial], { ZUGOID_DIR: join(fixture, 'partial-restore') }, false).stderr, /requires a complete Zugoid snapshot/)
   assert.ok(!existsSync(join(fixture, 'partial-restore')))
   assert.equal(JSON.parse(readFileSync(live)).id, server.id)
   assert.equal(readFileSync(file, 'utf8'), 'preserved private file')
@@ -372,6 +390,19 @@ try {
   assert.doesNotMatch(purgeCalls, /"(start|up)"/)
   assert.equal(existsSync(live), false)
   assert.ok(existsSync(join(env.ZUGOID_BACKUP_DIR, backup)), 'purge must preserve backups')
+  const complete = readFileSync(join(state, 'full-snapshot'), 'utf8')
+  const dest = { ZUGOID_DIR: join(fixture, 'direct-recovery'), ZUGOID_LIVEKIT_IP: '192.0.2.11' }
+  const offset = readFileSync(join(state, 'calls'), 'utf8').length
+  writeFileSync(join(state, 'interrupt-restore'), 'yes')
+  assert.match(run(cli, ['restore', complete], dest, false).stderr, /Interrupted volume restore/)
+  assert.ok(!existsSync(join(dest.ZUGOID_DIR, '.env')))
+  assert.match(run(cli, ['start'], dest, false).stderr, /incomplete/)
+  assert.match(run(cli, ['restore', complete], dest).stdout, /Resuming/)
+  assert.doesNotMatch(readFileSync(join(state, 'calls'), 'utf8').slice(offset), /"tar"/)
+  assert.equal(JSON.parse(readFileSync(live)).id, server.id)
+  assert.ok(!existsSync(join(dest.ZUGOID_DIR, '.zugoid-restore')))
+  run(cli, ['restore', complete], dest, false)
+  run(cli, ['uninstall', '--yes', '--purge', '--no-backup'], dest)
   // Restore into another directory on this simulated fresh host, same identity.
   const restored = join(fixture, 'restored')
   run(cli, ['restore', join(env.ZUGOID_BACKUP_DIR, backup)], { ZUGOID_DIR: restored, ZUGOID_LIVEKIT_IP: '192.0.2.11' })

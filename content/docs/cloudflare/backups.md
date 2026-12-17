@@ -87,7 +87,35 @@ A bucket chosen here is for manual backups. It does not replace the backups buck
 
 Backups are never deleted with a Server. When you [remove a Server](remove-a-server.md), keep its backups bucket and any downloaded archives until you are sure you no longer need them.
 
-## Restore a Data database
+## Restore from a snapshot
+
+### Restore a single Data database
+
+1. Open **Server settings → Deployment → Backups** as the Owner. In **Incremental snapshots**, select a complete snapshot and choose **Restore from snapshot**.
+2. Pause edits to the database, select it by its table names and choose **Restore selected database**. Confirm **Replace database** only if you want to discard newer changes.
+3. Check the records after recovery completes. You can close the page while the Server works.
+
+This works with R2 and with snapshots still available in basic storage. The Server reads only that database's blocks and checks their hashes. The new copy needs space for the entire database. The original remains active until the copy is complete. A concurrent edit stops activation. If the table structure or linked pages have changed, restore the matching catalog in isolation.
+
+### Restore the whole Server on Cloudflare
+
+Use a fresh, isolated destination. Keep the original backup bucket, Server UUID and `AUTH_SECRET`. A release record or D1-only checkpoint cannot restore a whole Server. For basic storage without R2, use a manual export for off-site recovery.
+
+1. Prepare an empty D1 database, an empty private files bucket and fresh Durable Object namespaces. Keep the destination off public traffic. Do not attach an initialized Server to D1 before importing the catalog.
+2. On the trusted machine described in [Offline recovery](#offline-recovery), also set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` for the destination. The token must allow D1 reads and writes. Run the following command with the complete snapshot ID and the UUID of the empty destination database.
+
+```sh
+node scripts/snapshots.mjs restore <snapshot-id> --empty-d1 <destination-database-uuid>
+```
+
+3. The tool verifies the signed manifest, checks the SQL blocks, imports the catalog through [Wrangler](https://developers.cloudflare.com/d1/best-practices/import-export-data/) and checks the Server ID and foreign keys. It uses temporary disk space only for the SQL catalog. The catalog must fit the provider's D1 import limits.
+4. Connect an isolated Server running the matching published release with that D1, the empty files bucket, the original backup bucket and the original Server secret. Keep other users and automated writers out. Sign in as the Owner.
+5. In **Incremental snapshots**, select the same snapshot, choose **Restore from snapshot**, then **Restore files and databases**. This option is available only for a catalog prepared by the restore command. The Server streams verified blocks into the files bucket and restores Data databases separately. No file payloads pass through the browser. Existing files are never cleared to make room.
+6. Wait for **Recovery complete**. Verify Accounts, Roles, messages, databases, encrypted settings and private files before moving traffic. Review the original Server's provider and domain settings. Restore does not switch DNS, provision resources or recover ephemeral sessions in Durable Objects.
+
+Keep the repository intact throughout recovery. Do not prune it. If a block is missing or fails verification, repair the backup first. Choose the same snapshot and repeat recovery. The Server keeps completed files and resumes the database import from stored progress. A failed multipart transfer may restart that one file. After completion the imported catalog no longer allows another whole Server restore.
+
+## Restore a Data database from a manual TAR
 
 The Owner can recover one database from a Zugoid TAR that contains separate Data snapshots. Keep the original `AUTH_SECRET` and use the same Server UUID. If the archive is in a bucket, download it first.
 
@@ -101,6 +129,6 @@ The browser reads the index locally and sends only the chosen database. The Serv
 
 All tables in the selected database switch together. Other databases, Accounts, messages, files, page bodies and permissions stay in place. If the field schema or attached pages have changed since the backup, recover the matching Server catalog in an isolated environment first.
 
-## Restore a whole Server
+## Restore a whole Server from a manual TAR
 
 Restore the catalog from `database/*.sql` and files from `r2/` into isolated resources as described in the archive's README. Keep the original Server UUID and `AUTH_SECRET`. Sign in as Owner and restore the Data databases from the same TAR in any order. Each becomes available as soon as it finishes. Verify Accounts, Roles, messages and files separately. Updates never roll data back automatically. See [Files and backups](../concepts/files-and-backups.md).
