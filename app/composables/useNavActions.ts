@@ -14,7 +14,6 @@ export function useNavActions() {
   const userSettingsSection = useState('nav:user-settings-section', () => 'account')
   const canOpenServerSettings = useState('nav:can-open-server-settings', () => false)
   const createBoardOpen = useState('nav:create-board', () => false)
-  const createStoreOpen = useState('nav:create-store', () => false)
   const createDatabaseOpen = useState('nav:create-database', () => false)
   const createDocumentOpen = useState('nav:create-document', () => false)
   const documentCreating = useState('nav:document-creating', () => false)
@@ -58,7 +57,6 @@ export function useNavActions() {
     createBoardOpen,
     openCreateBoard,
     createProjectOpen,
-    createStoreOpen,
     createDatabaseOpen,
     createDocumentOpen,
     documentCreating,

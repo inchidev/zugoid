@@ -1,3 +1,5 @@
+import { openTable, propertyPatch, storedValues } from './data-store'
+import { fieldColumn } from '../../shared/data-store'
 import { liveItemSql, requireItem } from './item-access'
 import { sha256Hex } from '../../shared/server-settings'
 import { z } from 'zod'
@@ -20,7 +22,7 @@ export const updateRecordSchema = z.object({
   version: z.number().int().positive(),
 }).refine(body => body.title !== undefined || body.values !== undefined || body.position !== undefined, 'No changes')
 
-/** Metadata is checked inside the write transaction, so a purged/reused slot cannot capture stale values. */
+/** Metadata is checked inside the write transaction, so a removed or reconfigured field cannot capture stale values. */
 function recordWriteGuard(databaseId: string, fields: StoredDatabaseField[], supplied: Record<string, unknown>) {
   const expected = fields.filter(field => Object.hasOwn(supplied, field.id)).map(field => ({ id: field.id, slot: field.slot, type: field.type, options: JSON.stringify(field.options), relation: field.relation?.databaseId ?? null }))
   return {
@@ -42,7 +44,7 @@ export async function readRecords(env: ZugoidEnv, authorization: AuthorizationCo
   return { ...data, view: input.viewId ? data.view : null, nextPage: input.page * input.pageSize < data.total ? input.page + 1 : null }
 }
 
-export async function createRecord(env: ZugoidEnv, authorization: AuthorizationContext, databaseId: string, input: z.input<typeof createRecordSchema>) {
+export async function createRecord(env: ZugoidEnv, authorization: AuthorizationContext, databaseId: string, input: z.input<typeof createRecordSchema>, deferSync = false) {
   authorize(authorization, ServerAction.writeRecords)
   authorizeResource(authorization, 'databases', databaseId)
   const body = createRecordSchema.parse(input)
@@ -73,13 +75,13 @@ export async function createRecord(env: ZugoidEnv, authorization: AuthorizationC
   const now = nowIso()
   const values: Array<string | number | null> = [id, space!.id, databaseId, body.title, (positionRow?.position ?? 0) + 1024, 1, authorization.principal.id, now, now]
   const prepared = await prepareRecordValues(env, fieldMap, body.values, () => fail(400, 'bad_request', 'A supplied field does not belong to this database'), targetId => authorizeResource(authorization, 'databases', targetId), authorization)
-  for (const column of prepared.columns) { columns.push(column.slot); values.push(column.value) }
   const placeholders = columns.map(() => '?').join(', ')
   const guard = recordWriteGuard(databaseId, fields, body.values)
   let saved: Parameters<typeof databaseItemDto>[0] | undefined
   try {
     const results = await env.DB.batch([
       env.DB.prepare(`INSERT INTO data_items (${columns.join(', ')}) SELECT ${placeholders} WHERE ${guard.sql} RETURNING *,database_id AS databaseId,created_by AS createdBy,created_at AS createdAt,updated_at AS updatedAt`).bind(...values, ...guard.values),
+      ...propertyPatch(env, databaseId, id, prepared.columns),
       ...linkStatements(env, id, prepared.links, now),
       ...(body.requestId ? [env.DB.prepare('INSERT INTO data_record_requests(principal_id,database_id,request_id,record_id,body_hash) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM data_items WHERE id=?)')
         .bind(authorization.principal.id, databaseId, body.requestId, id, bodyHash, id)] : []),
@@ -89,8 +91,10 @@ export async function createRecord(env: ZugoidEnv, authorization: AuthorizationC
   catch (error) { const committed = await replay(); if (committed) return committed; throw error }
   if (!saved) fail(409, 'schema_changed', 'The Database or its fields changed. Reload before retrying.')
   await writeAudit(env, { serverId: authorization.serverId, actorId: authorization.principal.id, action: 'database_item.create', targetType: 'database_item', targetId: id, meta: { databaseId, title: body.title }, authorization })
+  if (!deferSync) await openTable(env, databaseId)
   void signalDataChanged(env, 'item', id, databaseId)
-  return databaseItemDto(saved, fields, new Map(prepared.links.map(link => [link.field.id, link.targetIds])))
+  const properties = Object.fromEntries(prepared.columns.map(column => [fieldColumn(column.id), column.value]))
+  return databaseItemDto({ ...saved, ...properties }, fields, new Map(prepared.links.map(link => [link.field.id, link.targetIds])))
 }
 export async function updateRecord(env: ZugoidEnv, authorization: AuthorizationContext, id: string, input: z.input<typeof updateRecordSchema>) {
   authorize(authorization, ServerAction.writeRecords)
@@ -109,7 +113,7 @@ export async function updateRecord(env: ZugoidEnv, authorization: AuthorizationC
   if (body.title !== undefined) { assignments.push('title = ?'); values.push(body.title) }
   if (body.position !== undefined) { assignments.push('position = ?'); values.push(body.position) }
   const prepared = await prepareRecordValues(env, fieldMap, body.values ?? {}, () => fail(400, 'bad_request', 'A supplied field does not belong to this database'), targetId => authorizeResource(authorization, 'databases', targetId), authorization)
-  for (const column of prepared.columns) { assignments.push(`${column.slot} = ?`); values.push(column.value) }
+  const previous = fields.some(field => field.type !== 'relation') ? await storedValues(env, item.databaseId, id) : undefined
   const guard = recordWriteGuard(item.databaseId, fields, body.values ?? {})
   const results = await env.DB.batch([
     env.DB.prepare(
@@ -117,6 +121,7 @@ export async function updateRecord(env: ZugoidEnv, authorization: AuthorizationC
      RETURNING *, database_id as databaseId, created_by as createdBy,
      created_at as createdAt, updated_at as updatedAt`,
     ).bind(...values, id, body.version, ...guard.values),
+    ...propertyPatch(env, item.databaseId, id, prepared.columns, mutationId),
     ...linkStatements(env, id, prepared.links, now, mutationId),
     env.DB.prepare('SELECT field_id as fieldId, target_item_id as targetId FROM database_item_links WHERE item_id = ? ORDER BY position, created_at').bind(id),
   ])
@@ -129,6 +134,8 @@ export async function updateRecord(env: ZugoidEnv, authorization: AuthorizationC
     const link = row as { fieldId: string; targetId: string }
     links.set(link.fieldId, [...links.get(link.fieldId) ?? [], link.targetId])
   }
+  await openTable(env, item.databaseId)
   void signalDataChanged(env, 'item', id, item.databaseId)
-  return databaseItemDto(updated, fields, links)
+  const properties = Object.fromEntries(prepared.columns.map(column => [fieldColumn(column.id), column.value]))
+  return databaseItemDto({ ...previous, ...updated, ...properties }, fields, links)
 }

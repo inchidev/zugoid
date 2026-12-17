@@ -1,11 +1,12 @@
+import { fieldColumn } from '../../shared/data-store'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createError } from 'h3'
-import { d1 } from '../helpers/sqlite-d1'
+import { dataEnv } from '../helpers/data-env'
 import { INIT_SQL } from '../../server/utils/db'
 import { createRecord, updateRecord } from '../../server/utils/record-service'
 import { loadDatabasePage, normalizeDatabaseViewConfig } from '../../server/utils/database-views'
-import { allocateDatabaseSlot, databaseFieldsFor, loadDatabaseItem } from '../../server/utils/database-data'
+import { databaseFieldsFor, loadDatabaseItem } from '../../server/utils/database-data'
 import { createTable } from '../../server/utils/table-service'
 import { defaultDatabaseViewConfig } from '../../shared/database'
 import { ALL_PERMISSIONS } from '../../shared/permissions'
@@ -28,7 +29,7 @@ beforeEach(() => {
       ('owner','tasks','Owner','person','text_1','{"options":[]}','owner'),
       ('site','tasks','Site','url','text_2','{"options":[]}','owner');
     INSERT INTO data_items(id,database_id,title,created_by) VALUES('p1','projects','Website','owner'),('p2','projects','App','owner');`)
-  env = { DB: d1(db) } as ZugoidEnv
+  env = dataEnv(db) as ZugoidEnv
 })
 afterEach(() => { db.close(); vi.unstubAllGlobals() })
 
@@ -98,14 +99,6 @@ describe('relation, list and address fields', () => {
     expect((await updateRecord(env, limited, item.id, { values: { project: [] }, version: 1 })).values.project).toEqual([])
   })
 
-  it('shares one column pool between the types stored in it', async () => {
-    // text_1 and text_2 hold Owner and Site, so the next text-like field takes text_3.
-    expect(await allocateDatabaseSlot(env, 'tasks', 'email')).toBe('text_3')
-    expect(await allocateDatabaseSlot(env, 'tasks', 'text')).toBe('text_3')
-    expect(await allocateDatabaseSlot(env, 'tasks', 'select')).toBe('select_2')
-    expect(await allocateDatabaseSlot(env, 'tasks', 'relation')).toBe('links_2')
-  })
-
   it('creates a table whose relation points at itself', async () => {
     const table = await createTable(env, auth, { name: 'Pages', fields: [
       { name: 'Parent', type: 'relation', relation: { databaseId: 'self' } },
@@ -116,7 +109,7 @@ describe('relation, list and address fields', () => {
     expect(table.fields.map(field => [field.name, field.type, field.relation?.databaseId ?? null])).toEqual([
       ['Parent', 'relation', table.id], ['Site', 'url', null], ['Notes', 'text', null], ['Labels', 'multi_select', null],
     ])
-    expect(db.prepare('SELECT slot FROM database_fields WHERE database_id = ? ORDER BY position').all(table.id)).toEqual([{ slot: 'links_1' }, { slot: 'text_1' }, { slot: 'text_2' }, { slot: 'select_1' }])
+    expect(db.prepare('SELECT slot FROM database_fields WHERE database_id = ? ORDER BY position').all(table.id)).toEqual(table.fields.map(field => ({ slot: fieldColumn(field.id) })))
     await expect(createTable(env, auth, { name: 'Broken', fields: [{ name: 'Parent', type: 'relation', relation: { databaseId: 'missing' } }] })).rejects.toMatchObject({ statusCode: 404 })
   })
 })

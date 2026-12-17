@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { INIT_SQL } from '../../server/utils/db'
-import { d1 } from '../helpers/sqlite-d1'
+import { dataEnv } from '../helpers/data-env'
 import { Permission } from '../../shared/permissions'
 import type { ZugoidEnv } from '../../workers/env'
 import { loadAuthorizationContext } from '../../server/utils/authorization'
@@ -17,7 +17,7 @@ beforeEach(() => {
     INSERT INTO roles(id,key,name,permissions_bitmask) VALUES('data-role','custom:data','Researcher',${Permission.manageDatabases});
     INSERT INTO users(id,kind,display_name,status,role_id,joined_at) VALUES('agent-user','agent','Researcher','active','data-role','2026-10-21'),('owner-user','human','Owner','active','data-role','2026-10-21');
     INSERT INTO server(id,name,owner_id) VALUES('00000000-0000-4000-8000-000000000001','Test','owner-user');`)
-  env = { DB: d1(db) } as ZugoidEnv
+  env = dataEnv(db) as ZugoidEnv
 })
 afterEach(() => db.close())
 const actor = () => loadAuthorizationContext(env, { principalId: 'agent-user', credential: { kind: 'agent_runtime', id: 'research-run' }, delegatedBy: 'owner-user' })

@@ -24,7 +24,7 @@ A Server with basic file storage has no backups bucket and makes no automatic ba
 Each backup is a TAR archive with:
 
 - a logical D1 export of Accounts, Members, Roles, messages and settings
-- snapshots of multi-table databases, including fields, linked rows and versions
+- snapshots of Data tables, including fields, linked rows and versions
 - every stored file, from R2 or from basic KV storage.
 
 It does **not** contain:
@@ -66,6 +66,6 @@ Backups are never deleted with a Server. When you [remove a Server](remove-a-ser
 
 ## Restoring
 
-A logical restore stages multi-table database snapshots in D1. Allow enough space for the combined snapshots and the Server's own data. Open each database to load its tables into fresh SQLite storage. Large restores may need several retries. The Server removes the temporary pages once recovery finishes.
+A logical restore stages Data snapshots in D1. Allow enough space for the combined snapshots and the Server's own data. Open each database to load its tables into fresh SQLite storage. Large restores may need several retries. The Server removes the temporary pages once recovery finishes.
 
 Restore means bringing the Server's data back into new, isolated resources and checking that the same UUID, Accounts, Roles, messages and files are there. There is no restore button in Settings, and updates never roll data back automatically. If you might need to recover a Server, keep its archives and do not delete its original Worker, which holds `AUTH_SECRET`. See [Files and backups](../concepts/files-and-backups.md).

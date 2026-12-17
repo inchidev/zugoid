@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, afterEach, expect, it } from 'vitest'
 import { INIT_SQL } from '../../server/utils/db'
-import { d1 } from '../helpers/sqlite-d1'
+import { dataEnv } from '../helpers/data-env'
 import { ALL_PERMISSIONS } from '../../shared/permissions'
 import type { AuthorizationContext } from '../../shared/authorization'
 import type { ZugoidEnv } from '../../workers/env'
@@ -25,7 +25,7 @@ beforeEach(() => {
     INSERT INTO server(id,name,owner_id) VALUES('${auth.serverId}','Test','owner');
     INSERT INTO database_definitions(id,name,created_by) VALUES('db','Records','owner');
     INSERT INTO database_fields(id,database_id,name,type,slot,created_by) VALUES('score','db','Score','number','number_1','owner');`)
-  env = { DB: d1(db) } as ZugoidEnv
+  env = dataEnv(db) as ZugoidEnv
 })
 afterEach(() => db.close())
 

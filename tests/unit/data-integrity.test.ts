@@ -2,8 +2,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createError } from 'h3'
 import { INIT_SQL } from '../../server/utils/db'
-import { d1 } from '../helpers/sqlite-d1'
-import { createRecord, updateRecord } from '../../server/utils/record-service'
+import { dataEnv } from '../helpers/data-env'
+import { createRecord, readRecords, updateRecord } from '../../server/utils/record-service'
 import { insertDatabaseField } from '../../server/utils/database-field-service'
 import { ALL_PERMISSIONS } from '../../shared/permissions'
 import type { AuthorizationContext } from '../../shared/authorization'
@@ -22,7 +22,7 @@ beforeEach(() => {
     INSERT INTO database_definitions(id,name,created_by) VALUES('db','Records','owner');
     INSERT INTO database_fields(id,database_id,name,type,slot,config_json,created_by) VALUES('rel','db','Related','relation','links_1','{"relation":{"databaseId":"db"}}','owner');
     INSERT INTO data_items(id,database_id,title,created_by) VALUES('a','db','A','owner'),('b','db','B','owner');`)
-  env = { DB: d1(db) } as ZugoidEnv
+  env = dataEnv(db) as ZugoidEnv
 })
 afterEach(() => { db.close(); vi.unstubAllGlobals() })
 
@@ -58,11 +58,23 @@ it('returns the committed relation snapshot even when another transaction writes
   expect(db.prepare('SELECT COUNT(*) AS n FROM database_item_links WHERE item_id=?').get(item.id)).toEqual({ n: 0 })
 })
 
-it.each([['text', 'url'], ['select', 'multi_select'], ['text', 'text']] as const)('concurrent %s / %s creates claim distinct physical slots', async (first, second) => {
+it.each([['text', 'url'], ['select', 'multi_select'], ['text', 'text']] as const)('concurrent %s / %s creates create distinct physical columns', async (first, second) => {
   const insert = (id: string, type: DatabaseFieldType) => insertDatabaseField(env, { id, databaseId: 'db', name: id, type, options: [], relation: null, position: 0, createdAt: 'now', updatedAt: 'now' }, 'owner')
   await Promise.all([insert('one', first), insert('two', second)])
   const rows = db.prepare("SELECT slot FROM database_fields WHERE id IN ('one','two')").all()
   expect(rows).toHaveLength(2)
   expect(new Set(rows.map(row => row.slot)).size).toBe(2)
   expect(() => db.prepare('UPDATE database_fields SET slot=? WHERE id=?').run(rows[0]!.slot!, 'two')).toThrow()
+})
+
+it('writes and searches across more fields than a single SQL bind list', async () => {
+  const fields = Array.from({ length: 105 }, (_, i) => 'custom-' + i)
+  for (const id of fields) await insertDatabaseField(env, {
+    id, databaseId: 'db', name: id, type: 'text', options: [], relation: null, position: 0, createdAt: 'now', updatedAt: 'now',
+  }, 'owner')
+  const values = Object.fromEntries(fields.map(id => [id, 'value-' + id]))
+  const record = await createRecord(env, auth, 'db', { title: 'Wide table', values })
+  const page = await readRecords(env, auth, 'db', 1, { search: 'value-custom-104' })
+  expect(page.items).toMatchObject([{ id: record.id, values }])
+  expect(db.prepare('SELECT text_1 FROM data_items WHERE id=?').get(record.id)?.text_1).toBeNull()
 })

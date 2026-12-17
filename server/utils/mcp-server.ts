@@ -159,7 +159,7 @@ export function createZugoidMcpServer({ env, principal, schedule, origin = '' }:
   }, async () => dataResult(async () => ({ tables: await listAuthorizedTables(env, principal.authorization) })))
 
   if (!toolPaused('create_table')) tool('create_table', {
-    description: 'Create a table and typed fields. Requires the data:manage scope, role permission and unrestricted table creation.',
+    description: 'Create a table and typed fields. Pass storeId from list_tables for a sibling table or omit it for a new database. Requires the data:manage scope, role permission and unrestricted table creation.',
     inputSchema: createTableSchema.shape,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, async input => dataResult(async () => ({ database: await createTable(env, principal.authorization, input) })))

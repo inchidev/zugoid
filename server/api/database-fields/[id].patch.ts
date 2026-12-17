@@ -1,3 +1,5 @@
+import { openTable } from '../../utils/data-store'
+import { fieldColumn } from '../../../shared/data-store'
 import { getServerId } from '../../../shared/server-id'
 import { z } from 'zod'
 import { DatabaseOptionColors, decodeListValue, hasFieldOptions, normalizeDatabaseOptions } from '../../../shared/database'
@@ -33,11 +35,12 @@ export default defineEventHandler(async (event) => {
   if (body.options !== undefined) {
     if (!hasFieldOptions(field.type)) fail(400, 'bad_request', 'Only select fields have options')
     options = normalizeDatabaseOptions(body.options)
-    const values = await env.DB.prepare(
-      `SELECT DISTINCT ${field.slot} as value FROM data_items
-       WHERE database_id = ? AND ${field.slot} IS NOT NULL`,
-    ).bind(field.databaseId).all<{ value: string }>()
-    const used = (values.results ?? []).flatMap(row => field.type === 'multi_select' ? decodeListValue(row.value) : [row.value])
+    const db = await openTable(env, field.databaseId)
+    const column = fieldColumn(field.id)
+    const [values] = await db.query(field.databaseId, [{
+      sql: `SELECT DISTINCT ${column} AS value FROM data_items WHERE ${column} IS NOT NULL`, values: [],
+    }])
+    const used = (values?.results ?? []).flatMap(row => field.type === 'multi_select' ? decodeListValue(row.value) : [String(row.value)])
     if (used.some(value => !options.includes(value))) {
       fail(409, 'option_in_use', 'Remove or change existing cell values before deleting this option')
     }

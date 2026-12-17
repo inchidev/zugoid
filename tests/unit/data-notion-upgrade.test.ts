@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createError } from 'h3'
 import { INIT_SQL } from '../../server/utils/db'
-import { d1 } from '../helpers/sqlite-d1'
+import { dataEnv } from '../helpers/data-env'
 import { hasDocumentContent, sanitizeDocumentHtml } from '../../server/utils/document-content'
 import { createItem, getItem, updateItem } from '../../server/utils/item-service'
 import { createTable } from '../../server/utils/table-service'
@@ -81,7 +81,7 @@ describe('Core Notion Data upgrade', () => {
       INSERT INTO server(id,name,owner_id) VALUES('${serverId}','Test','owner');
     `)
     r2 = memoryR2()
-    env = { DB: d1(db), FILES: r2 as unknown as R2Bucket } as ZugoidEnv
+    env = { ...dataEnv(db), FILES: r2 as unknown as R2Bucket } as ZugoidEnv
   })
 
   afterEach(() => {

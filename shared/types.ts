@@ -230,6 +230,7 @@ export type DatabaseItemDTO = {
 }
 
 export type DatabaseDTO = {
+  storeId?: string
   id: string
   name: string
   position: number
@@ -369,7 +370,7 @@ export type CanvasSummaryDTO = Omit<CanvasDTO, 'nodes' | 'edges'> & {
   nodeCount: number
 }
 
-export type DatabaseSummaryDTO = Pick<DatabaseDTO, 'id' | 'name' | 'archivedAt'> & {
+export type DatabaseSummaryDTO = Pick<DatabaseDTO, 'id' | 'storeId' | 'name' | 'archivedAt'> & {
   itemCount: number
   views: DatabaseViewSummaryDTO[]
 }
@@ -384,7 +385,6 @@ export type DataBookmarkDTO = {
 }
 
 export type DataResourcesDTO = {
-  stores?: import('./data-store').StoreSummary[]
   items: import('./data-items').DataItemSummary[]
   databases: DatabaseSummaryDTO[]
   documents: DocumentSummaryDTO[]

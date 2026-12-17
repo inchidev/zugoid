@@ -1,5 +1,7 @@
+import { fieldColumn } from '../../shared/data-store'
+import { storedValues, storeIdSql } from './data-store'
 import { liveItemSql, readableItemSql, requireItem } from './item-access'
-import { DatabaseOptionColors, databaseSlotPeers, databaseSlots, decodeListValue, encodeListValue, isDatabaseSlot, normalizeDatabaseOptions, type DatabaseFieldType, type DatabaseOptionColor, type DatabaseValue } from '../../shared/database'
+import { DatabaseOptionColors, decodeListValue, encodeListValue, normalizeDatabaseOptions, type DatabaseOptionColor, type DatabaseValue } from '../../shared/database'
 import type { AuthorizationContext } from '../../shared/authorization'
 import { newId } from '../../shared/ids'
 import { spaceResourceDenied } from '../../shared/spaces'
@@ -52,7 +54,7 @@ export function databaseItemDto(row: ItemRow, fields: StoredDatabaseField[], lin
   const values: Record<string, DatabaseValue> = {}
   for (const field of fields) {
     if (field.type === 'relation') { values[field.id] = links?.get(field.id) ?? []; continue }
-    const raw = row[field.slot]
+    const raw = row[fieldColumn(field.id)]
     if (field.type === 'multi_select' || field.type === 'person' || field.type === 'media') values[field.id] = decodeListValue(raw)
     else values[field.id] = field.type === 'boolean' && raw !== null && raw !== undefined ? Boolean(raw) : (raw as DatabaseValue ?? null)
   }
@@ -63,7 +65,7 @@ export function databaseItemDto(row: ItemRow, fields: StoredDatabaseField[], lin
     title: row.title,
     icon: typeof row.icon === 'string' ? row.icon : null,
     cover: typeof row.cover === 'string' ? row.cover : null,
-    hasContent: hasDocumentContent(contentStr),
+    hasContent: Boolean(row.hasContent) || hasDocumentContent(contentStr),
     position: row.position,
     version: row.version,
     createdBy: row.createdBy,
@@ -123,12 +125,13 @@ export async function loadDatabaseItem(env: ZugoidEnv, itemId: string): Promise<
   await requireDatabase(env, row.databaseId)
   const fields = await databaseFieldsFor(env, row.databaseId)
   const links = fields.some(field => field.type === 'relation') ? await loadItemLinks(env, [itemId]) : null
-  return databaseItemDto(row, fields, links?.get(itemId))
+  const stored = await storedValues(env, row.databaseId, itemId)
+  return stored ? databaseItemDto({ ...row, ...stored }, fields, links?.get(itemId)) : null
 }
 
 export async function requireDatabase(env: ZugoidEnv, id: string, writable = false, authorization?: AuthorizationContext): Promise<DefinitionRow> {
   const database = await env.DB.prepare(
-    `SELECT id, name, position, created_by as createdBy, archived_at as archivedAt,
+    `SELECT id, ${storeIdSql} AS storeId, name, position, created_by as createdBy, archived_at as archivedAt,
      created_at as createdAt, updated_at as updatedAt FROM database_definitions WHERE deleted_at IS NULL AND id = ?`,
   ).bind(id).first<DefinitionRow>()
   if (!database || (authorization && spaceResourceDenied(authorization, 'databases', id))) fail(404, 'not_found', 'Database not found')
@@ -150,7 +153,6 @@ export async function requireDatabaseField(env: ZugoidEnv, id: string): Promise<
   ).bind(id).first<FieldRow>()
   if (!field) fail(404, 'not_found', 'Database field not found')
   await requireDatabase(env, field.databaseId)
-  if (!isDatabaseSlot(field.type, field.slot)) fail(500, 'invalid_field_slot', 'Database field has an invalid storage slot')
   return parseDatabaseField(field)
 }
 
@@ -174,19 +176,7 @@ export async function databaseFieldsFor(env: ZugoidEnv, databaseId: string): Pro
   return (result.results ?? []).map(parseDatabaseField)
 }
 
-/** Types sharing a column pool (text, url, email, phone, person; select and multi-select) share its slots. */
-export async function allocateDatabaseSlot(env: ZugoidEnv, databaseId: string, type: DatabaseFieldType): Promise<string> {
-  const peers = databaseSlotPeers(type)
-  const usedResult = await env.DB.prepare(
-    `SELECT slot FROM database_fields WHERE database_id = ? AND type IN (${peers.map(() => '?').join(', ')})`,
-  ).bind(databaseId, ...peers).all<{ slot: string }>()
-  const used = new Set((usedResult.results ?? []).map(row => row.slot))
-  const slot = databaseSlots(type).find(candidate => !used.has(candidate))
-  if (!slot) fail(409, 'field_limit', `This database has reached its ${type.replace('_', ' ')} field limit`)
-  return slot
-}
-
-/** The stored configuration of a field: its options, colors, and the target database of a relation. */
+/** The options, colors and optional relation target stored in the catalog. */
 export function databaseFieldConfig(field: Pick<DatabaseFieldDTO, 'type' | 'options' | 'optionColors' | 'relation'>): string {
   const isSelect = field.type === 'select' || field.type === 'multi_select'
   const optionColors = isSelect && field.optionColors
@@ -259,7 +249,7 @@ export function databaseSqlValue(field: DatabaseFieldDTO, value: unknown): strin
 }
 
 export type PreparedRecordValues = {
-  columns: Array<{ slot: string; value: string | number | null }>
+  columns: Array<{ id: string; value: string | number | null }>
   links: Array<{ field: StoredDatabaseField; targetIds: string[] }>
 }
 
@@ -289,7 +279,7 @@ export async function prepareRecordValues(
     }
     const column = databaseSqlValue(field, value)
     if (field.type === 'person') for (const id of decodeListValue(column)) people.add(id)
-    prepared.columns.push({ slot: field.slot, value: column })
+    prepared.columns.push({ id: field.id, value: column })
   }
   const databaseId = fields.values().next().value?.databaseId
   for (const chunk of chunks([...people])) {

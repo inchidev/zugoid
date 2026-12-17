@@ -1,3 +1,4 @@
+import { propertyPatch } from './data-store'
 import type { AuthorizationContext } from '../../shared/authorization'
 import type { GadgetBinding, GadgetRuntimeDTO, GadgetSpec } from '../../shared/gadgets'
 import { z } from 'zod'
@@ -7,7 +8,7 @@ import type { DatabaseItemDTO } from '../../shared/types'
 import type { ZugoidEnv } from '../../workers/env'
 import { canManageGadgets, canUseGadgets, getGadgetDetail, requireGadget, type GadgetRow } from './gadget-catalog'
 import { fail } from './cf'
-import { databaseFieldsFor, databaseItemDto, databaseSqlValue, loadDatabaseItem, requireDatabase, requireDatabaseItem } from './database-data'
+import { databaseFieldsFor, databaseSqlValue, loadDatabaseItem, requireDatabase, requireDatabaseItem } from './database-data'
 import { databaseItemMatchesView, loadDatabasePage } from './database-views'
 import { validateGadgetSpec } from './gadget-spec'
 import type { Membership } from './guards'
@@ -131,14 +132,17 @@ async function createRecord(
   const now = nowIso()
   const title = input.title?.trim() || 'Untitled'
   const values: Array<string | number | null> = [id, space!.id, binding.source.databaseId, title, position?.value ?? 1024, 1, actor.user.id, now, now]
+  const patch = []
   for (const [fieldId, value] of Object.entries(input.values ?? {})) {
     const field = fieldMap.get(fieldId)
     if (!field) fail(400, 'gadget_field_denied', 'The App cannot write one of the supplied Fields')
     if (field.type === 'relation') fail(400, 'gadget_field_denied', 'Apps cannot write relation Fields yet')
-    columns.push(field.slot)
-    values.push(databaseSqlValue(field, value))
+    patch.push({ id: fieldId, value: databaseSqlValue(field, value) })
   }
-  await env.DB.prepare(`INSERT INTO data_items (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`).bind(...values).run()
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO data_items (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`).bind(...values),
+    ...propertyPatch(env, binding.source.databaseId, id, patch),
+  ])
   await writeAudit(env, {
     serverId: actor.serverId,
     actorId: actor.user.id,
@@ -177,19 +181,24 @@ async function updateRecord(
     assignments.push('title = ?')
     values.push(title)
   }
+  const patch = []
   for (const [fieldId, value] of Object.entries(input.values ?? {})) {
     const field = fieldMap.get(fieldId)
     if (!field) fail(400, 'gadget_field_denied', 'The App cannot write one of the supplied Fields')
     if (field.type === 'relation') fail(400, 'gadget_field_denied', 'Apps cannot write relation Fields yet')
-    assignments.push(`${field.slot} = ?`)
-    values.push(databaseSqlValue(field, value))
+    patch.push({ id: fieldId, value: databaseSqlValue(field, value) })
   }
-  if (assignments.length === 2) fail(400, 'bad_request', 'No Record changes were supplied')
-  const updated = await env.DB.prepare(
-    `UPDATE data_items SET ${assignments.join(', ')} WHERE id = ? AND version = ?
-     RETURNING *, database_id as databaseId, created_by as createdBy, created_at as createdAt, updated_at as updatedAt`,
-  ).bind(...values, input.recordId, input.version).first<Parameters<typeof databaseItemDto>[0]>()
-  if (!updated) fail(409, 'stale_record', 'This Record changed elsewhere. Reload and try again.')
+  if (!patch.length && assignments.length === 2) fail(400, 'bad_request', 'No Record changes were supplied')
+  const mutation = newId()
+  assignments.push('mutation_id = ?')
+  const [updated] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE data_items SET ${assignments.join(', ')} WHERE id = ? AND version = ?
+       RETURNING id`,
+    ).bind(...values, mutation, input.recordId, input.version),
+    ...propertyPatch(env, current.databaseId, input.recordId, patch, mutation),
+  ])
+  if (!updated?.results.length) fail(409, 'stale_record', 'This Record changed elsewhere. Reload and try again.')
   await writeAudit(env, {
     serverId: actor.serverId,
     actorId: actor.user.id,
@@ -199,7 +208,7 @@ async function updateRecord(
     meta: { gadgetId, bindingId: binding.id, databaseId: binding.source.databaseId, fields: [...Object.keys(input.values ?? {}), ...(input.title !== undefined ? ['title'] : [])] },
     authorization: actor.authorization,
   })
-  return projectItem(databaseItemDto(updated, fields), binding)
+  return projectItem((await loadDatabaseItem(env, input.recordId))!, binding)
 }
 
 /** Invoke enforces published capabilities before dispatching a domain mutation. */

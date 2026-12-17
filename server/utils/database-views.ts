@@ -1,3 +1,5 @@
+import { fieldColumn, type Scalar } from '../../shared/data-store'
+import { openTable } from './data-store'
 import { liveItemSql, readableItemSql } from './item-access'
 import { DatabaseColumnSummaries, DatabaseColumnWidth, DatabaseViewFilterOperators, DatabaseViewLayouts, defaultDatabaseViewConfig, filterOperatorsFor, isListFieldType, isSystemSortField, type DatabaseColumnSummary, type DatabaseFieldType, type DatabaseScalarValue, type DatabaseViewConfig, type DatabaseViewFilter, type DatabaseViewFilterOperator, type DatabaseViewLayout } from '../../shared/database'
 import type { DatabasePageDTO, DatabaseViewDTO } from '../../shared/types'
@@ -172,7 +174,7 @@ function columnFor(fields: StoredDatabaseField[], fieldId: string): string | nul
   if (fieldId === 'createdAt') return 'created_at'
   if (fieldId === 'updatedAt') return 'updated_at'
   const field = fieldFor(fields, fieldId)
-  return field && field.type !== 'relation' ? field.slot : null
+  return field && field.type !== 'relation' ? fieldColumn(field.id) : null
 }
 
 function escapeLike(value: string): string {
@@ -189,14 +191,14 @@ function viewQuery(
   search: string,
   dateRange?: { from: string, to: string },
 ) {
-  const clauses = ['database_id = ?', liveItemSql()]
+  const clauses = ['database_id = ?', 'deleted_at IS NULL']
   const values: Array<string | number | null> = []
   for (const filter of config.filters) {
     const type = fieldType(fields, filter.fieldId)
     if (type === 'relation') {
       // Linked records are rows of their own; empty means no row for this field.
       if (filter.operator !== 'is_empty' && filter.operator !== 'is_not_empty') continue
-      clauses.push(`${filter.operator === 'is_empty' ? 'NOT ' : ''}EXISTS (SELECT 1 FROM database_item_links WHERE item_id = data_items.id AND field_id = ?)`)
+      clauses.push(`${filter.operator === 'is_empty' ? 'NOT ' : ''}EXISTS (SELECT 1 FROM json_each(links) WHERE value = ?)`)
       values.push(filter.fieldId)
       continue
     }
@@ -221,10 +223,11 @@ function viewQuery(
   }
   const needle = search.trim().toLocaleLowerCase()
   if (needle) {
-    const columns = ['title', ...fields.filter(field => field.type !== 'relation').map(field => field.slot)]
-    clauses.push(`(${columns.map(column => `lower(CAST(${column} AS TEXT)) LIKE ? ESCAPE '\\'`).join(' OR ')})`)
-    const pattern = `%${escapeLike(needle)}%`
-    values.push(...columns.map(() => pattern))
+    const columns = ['title', ...fields.filter(field => field.type !== 'relation').map(field => fieldColumn(field.id))]
+    // One bound pattern even on a wide table. database_id is the leading parameter.
+    const patternIndex = values.length + 2
+    clauses.push(`(${columns.map(column => `lower(CAST(${column} AS TEXT)) LIKE ?${patternIndex} ESCAPE '\\'`).join(' OR ')})`)
+    values.push(`%${escapeLike(needle)}%`)
   }
   if (dateRange && config.dateFieldId) {
     const column = columnFor(fields, config.dateFieldId)
@@ -235,7 +238,7 @@ function viewQuery(
   }
   const order = config.sorts.flatMap((sort) => {
     const column = columnFor(fields, sort.fieldId)
-    return column ? [`${column} IS NULL`, `${column} COLLATE NOCASE ${sort.direction.toUpperCase()}`] : []
+    return column ? [`${column} COLLATE NOCASE ${sort.direction.toUpperCase()} NULLS LAST`] : []
   })
   order.push('position', 'created_at', 'id')
   return { where: clauses.join(' AND '), values, order: order.join(', ') }
@@ -251,9 +254,13 @@ export async function databaseItemMatchesView(
   const view = (await loadDatabaseViews(env, databaseId, fields)).find(candidate => candidate.id === viewId)
   if (!view) return false
   const query = viewQuery(view.config, fields, '')
-  const match = await env.DB.prepare(`SELECT 1 FROM data_items WHERE id = ? AND ${query.where} LIMIT 1`)
-    .bind(itemId, databaseId, ...query.values).first()
-  return Boolean(match)
+  if (!await env.DB.prepare(`SELECT id FROM data_items WHERE id=? AND database_id=? AND ${liveItemSql()}`).bind(itemId, databaseId).first()) return false
+  const db = await openTable(env, databaseId)
+  const [match] = await db.query(databaseId, [{
+    sql: `SELECT 1 FROM data_items WHERE id = ? AND ${query.where} LIMIT 1`,
+    values: [itemId, databaseId, ...query.values],
+  }])
+  return Boolean(match?.results.length)
 }
 
 export async function loadDatabasePage(
@@ -262,6 +269,7 @@ export async function loadDatabasePage(
   options: { viewId?: string | null, page: number, pageSize: number, search?: string, dateFrom?: string, dateTo?: string, authorization?: AuthorizationContext, groupPages?: Record<string, number>, adHocFilters?: DatabaseViewFilter[], adHocSorts?: DatabaseViewConfig['sorts'] },
 ): Promise<DatabasePageDTO> {
   const definition = await requireDatabase(env, databaseId, false, options.authorization)
+  if (options.authorization && !resourceAllowed(options.authorization, 'databases', databaseId)) fail(404, 'not_found', 'Database not found')
   const fields = await databaseFieldsFor(env, databaseId)
   const views = await loadDatabaseViews(env, databaseId, fields)
   const requestedView = options.viewId ? views.find(candidate => candidate.id === options.viewId) : null
@@ -281,7 +289,13 @@ export async function loadDatabasePage(
     : undefined
   if (options.groupPages !== undefined && view.layout === 'calendar' && (!dateRange || !validCalendarRange(dateRange.from, dateRange.to))) fail(400, 'calendar_range_required', 'Grouped Calendar pages require a visible range of at most 62 days')
   const query = viewQuery(effectiveConfig, fields, options.search ?? '', dateRange)
-  query.where += ` AND ${readableItemSql(options.authorization)}`
+  const db = await openTable(env, databaseId)
+  // Top-level rows inherit the table grant. Nested pages must pass every ancestor check
+  // before counting, filtering or grouping, including when an ancestor is in Trash.
+  const nested = await env.DB.prepare(`SELECT id FROM data_items WHERE database_id=? AND parent_id IS NOT NULL AND ${readableItemSql(options.authorization)}`)
+    .bind(databaseId).all<{ id: string }>()
+  query.where += ' AND (parent_id IS NULL OR id IN (SELECT value FROM json_each(?)))'
+  query.values.push(JSON.stringify(nested.results.map(row => row.id)))
   const offset = (options.page - 1) * options.pageSize
   const boardGroupField = view.layout === 'board' && view.config.groupFieldId ? fieldFor(fields, view.config.groupFieldId) : null
   const groupColumn = boardGroupField
@@ -295,10 +309,11 @@ export async function loadDatabasePage(
         ? `CASE WHEN ${groupColumn} IS NOT NULL AND ${groupColumn} LIKE '[%' THEN COALESCE(CAST(json_extract(${groupColumn}, '$[0]') AS TEXT), '') ELSE '' END`
         : `COALESCE(CAST(${groupColumn} AS TEXT),'')`
   const grouped = groupExpr && options.groupPages !== undefined
+  const prepare = (sql: string) => ({ bind: (...values: Scalar[]) => ({ sql, values }) })
   const statements = [
-    env.DB.prepare(`SELECT COUNT(*) as total FROM data_items WHERE ${query.where}`).bind(databaseId, ...query.values),
+    prepare(`SELECT COUNT(*) as total FROM data_items WHERE ${query.where}`).bind(databaseId, ...query.values),
     grouped
-      ? env.DB.prepare(`WITH ranked AS (
+      ? prepare(`WITH ranked AS (
           SELECT *, database_id AS databaseId, created_by AS createdBy, created_at AS createdAt, updated_at AS updatedAt,
             ${groupExpr} AS _groupKey,
             ROW_NUMBER() OVER (PARTITION BY ${groupExpr} ORDER BY ${query.order}) AS _rank
@@ -306,21 +321,21 @@ export async function loadDatabasePage(
         ) SELECT ranked.* FROM ranked LEFT JOIN json_each(?) pages ON pages.key=ranked._groupKey
           WHERE _rank > (COALESCE(pages.value,1)-1)*10 AND _rank <= COALESCE(pages.value,1)*10 ORDER BY _groupKey,_rank`)
         .bind(databaseId, ...query.values, JSON.stringify(options.groupPages))
-      : env.DB.prepare(
+      : prepare(
         `SELECT *, database_id as databaseId, created_by as createdBy,
          created_at as createdAt, updated_at as updatedAt FROM data_items
          WHERE ${query.where} ORDER BY ${query.order} LIMIT ? OFFSET ?`,
       ).bind(databaseId, ...query.values, options.pageSize, offset),
   ]
   if (groupExpr) {
-    statements.push(env.DB.prepare(
+    statements.push(prepare(
       `SELECT ${groupExpr} as groupKey, COUNT(*) as total
        FROM data_items WHERE ${query.where} GROUP BY ${groupExpr}`,
     ).bind(databaseId, ...query.values))
   }
-  const [countResult, itemsResult, groupResult] = await env.DB.batch(statements)
+  const [countResult, itemsResult, groupResult] = await db.query(databaseId, statements)
   const count = (countResult?.results?.[0] as { total?: number } | undefined)?.total ?? 0
-  const items = (itemsResult?.results ?? []) as ItemRow[]
+  const items = (itemsResult?.results ?? []) as unknown as ItemRow[]
   const links = fields.some(field => field.type === 'relation') ? await loadItemLinks(env, items.map(item => item.id)) : new Map()
   const dtoItems = items.map(item => databaseItemDto(item, fields, links.get(item.id)))
   const mediaFieldIds = fields.filter(field => field.type === 'media').map(field => field.id)

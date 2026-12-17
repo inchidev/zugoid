@@ -62,7 +62,7 @@ Security
 This archive contains server messages, authentication records, and attachment bytes. Store it as sensitive data. Environment secrets such as AUTH_SECRET are not included and must be preserved separately.
 
 Scope
-Multi-table databases are included as data_restore_pages. Restore to an empty Server with enough D1 capacity to stage these pages. Opening each database hydrates fresh SQLite storage and removes its staging pages.
+Data tables are included as data_restore_pages. Restore to an empty Server with enough D1 capacity to stage these pages. Opening each database hydrates fresh SQLite storage and removes its staging pages.
 Other Durable Object live state, KV tickets, running Agent turns, and external RealtimeKit data are not included. Keep the server idle while downloading for the most consistent snapshot.
 `
 }

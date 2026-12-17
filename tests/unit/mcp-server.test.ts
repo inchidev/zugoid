@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { version as packageVersion } from '../../package.json'
 import { ALL_PERMISSIONS, Permission } from '../../shared/permissions'
-import { d1 } from '../helpers/sqlite-d1'
+import { dataEnv } from '../helpers/data-env'
 import { INIT_SQL } from '../../server/utils/db'
 import { mcpOutput, serveMcpRequest } from '../../server/utils/mcp-server'
 import { toolPaused } from '../../shared/features'
@@ -56,7 +56,7 @@ function ownerPrincipal(): McpPrincipal {
 }
 
 function createHandler(principal = ownerPrincipal()) {
-  return { fetch: (request: Request) => serveMcpRequest(request, { env: { DB: d1(sqlite) } as ZugoidEnv, principal, schedule: () => {} }) }
+  return { fetch: (request: Request) => serveMcpRequest(request, { env: dataEnv(sqlite) as ZugoidEnv, principal, schedule: () => {} }) }
 }
 
 async function call(handler: ReturnType<typeof createHandler>, message: Record<string, unknown>) {
@@ -78,6 +78,29 @@ async function call(handler: ReturnType<typeof createHandler>, message: Record<s
 }
 
 describe('Zugoid MCP server', () => {
+  it('creates sibling tables and reads typed updates through scoped MCP tools', async () => {
+    const principal = ownerPrincipal()
+    const scopes = ['data:manage', 'data:read', 'data:write'] as const
+    principal.scopes = [...scopes]
+    principal.authorization = { ...principal.authorization, credential: { kind: 'mcp', id: 'token', scopes } }
+    const handler = createHandler(principal)
+    const invoke = async (name: string, args: Record<string, unknown>) => {
+      const { payload } = await call(handler, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
+      expect(payload.result.isError, payload.result.content?.[0]?.text).not.toBe(true)
+      return JSON.parse(payload.result.content![0]!.text)
+    }
+    const { database } = await invoke('create_table', { name: 'Studio' })
+    const { database: assets } = await invoke('create_table', { storeId: database.storeId, name: 'Assets', fields: [{ name: 'Size', type: 'number' }] })
+    expect((await invoke('list_tables', {})).tables).toMatchObject([{ storeId: database.id }, { storeId: database.id }])
+    const field = assets.fields[0].id
+    const { item } = await invoke('create_record', { databaseId: assets.id, title: 'Mesh', values: { [field]: 21 } })
+    await invoke('update_record', { recordId: item.id, version: 1, values: { [field]: 42 } })
+    expect(await invoke('read_records', { databaseId: assets.id })).toMatchObject({ items: [{ version: 2, values: { [field]: 42 } }] })
+    expect(await invoke('read_records', { databaseId: database.id })).toMatchObject({ total: 0 })
+    const denied = await call(createHandler(), { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'read_records', arguments: { databaseId: assets.id } } })
+    expect(denied.payload.result.isError).toBe(true)
+  })
+
   it('refuses requests from another site or a rebound host', async () => {
     const request = (headers: Record<string, string>) => createHandler().fetch(new Request('https://localhost/mcp', {
       method: 'POST',

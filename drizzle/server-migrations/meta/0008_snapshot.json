@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "99415ec5-4b43-4915-a600-5935013a979f",
+  "id": "3ba92e47-7b1c-4b3d-a1eb-d2827036662f",
   "prevId": "bc4b6612-aba6-441f-88ed-da022c121057",
   "tables": {
     "account_recovery": {
@@ -6143,6 +6143,23 @@
         }
       },
       "indexes": {
+        "data_items_table_id_idx": {
+          "name": "data_items_table_id_idx",
+          "columns": [
+            "database_id",
+            "id"
+          ],
+          "isUnique": false
+        },
+        "data_items_nested_idx": {
+          "name": "data_items_nested_idx",
+          "columns": [
+            "database_id",
+            "parent_id"
+          ],
+          "isUnique": false,
+          "where": "\"data_items\".\"parent_id\" is not null"
+        },
         "data_items_parent_idx": {
           "name": "data_items_parent_idx",
           "columns": [
@@ -6462,6 +6479,142 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "data_store_changes": {
+      "name": "data_store_changes",
+      "columns": {
+        "seq": {
+          "name": "seq",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "table_id": {
+          "name": "table_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "item_id": {
+          "name": "item_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "patch": {
+          "name": "patch",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "removed": {
+          "name": "removed",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        }
+      },
+      "indexes": {
+        "data_store_changes_pending": {
+          "name": "data_store_changes_pending",
+          "columns": [
+            "table_id",
+            "seq"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "data_store_changes_table_id_database_definitions_id_fk": {
+          "name": "data_store_changes_table_id_database_definitions_id_fk",
+          "tableFrom": "data_store_changes",
+          "tableTo": "database_definitions",
+          "columnsFrom": [
+            "table_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "data_store_tables": {
+      "name": "data_store_tables",
+      "columns": {
+        "root_count": {
+          "name": "root_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "table_id": {
+          "name": "table_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "store_id": {
+          "name": "store_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "data_store_tables_store": {
+          "name": "data_store_tables_store",
+          "columns": [
+            "store_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "data_store_tables_table_id_database_definitions_id_fk": {
+          "name": "data_store_tables_table_id_database_definitions_id_fk",
+          "tableFrom": "data_store_tables",
+          "tableTo": "database_definitions",
+          "columnsFrom": [
+            "table_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "data_store_tables_store_id_data_stores_id_fk": {
+          "name": "data_store_tables_store_id_data_stores_id_fk",
+          "tableFrom": "data_store_tables",
+          "tableTo": "data_stores",
+          "columnsFrom": [
+            "store_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "data_stores": {
       "name": "data_stores",
       "columns": {
@@ -6472,96 +6625,16 @@
           "notNull": true,
           "autoincrement": false
         },
-        "space_id": {
-          "name": "space_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
         "storage_key": {
           "name": "storage_key",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
-        },
-        "deleted_at": {
-          "name": "deleted_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
         }
       },
-      "indexes": {
-        "data_stores_name_unique": {
-          "name": "data_stores_name_unique",
-          "columns": [
-            "space_id",
-            "lower(\"name\")"
-          ],
-          "isUnique": true
-        }
-      },
-      "foreignKeys": {
-        "data_stores_space_id_spaces_id_fk": {
-          "name": "data_stores_space_id_spaces_id_fk",
-          "tableFrom": "data_stores",
-          "tableTo": "spaces",
-          "columnsFrom": [
-            "space_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "data_stores_created_by_users_id_fk": {
-          "name": "data_stores_created_by_users_id_fk",
-          "tableFrom": "data_stores",
-          "tableTo": "users",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
+      "indexes": {},
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
@@ -15348,13 +15421,6 @@
       "agent_runs_root": {
         "columns": {
           "COALESCE(json_extract(mandate_json,'$.rootRunId'),id)": {
-            "isExpression": true
-          }
-        }
-      },
-      "data_stores_name_unique": {
-        "columns": {
-          "lower(\"name\")": {
             "isExpression": true
           }
         }

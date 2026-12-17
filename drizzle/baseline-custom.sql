@@ -114,3 +114,41 @@ INSERT INTO `project_policies` (`id`, `name`, `description`, `permissions_bitmas
 INSERT INTO `project_policies` (`id`, `name`, `description`, `permissions_bitmask`, `version`, `created_by`, `created_at`, `updated_at`) VALUES ('server-policy-admin', 'Server administrator', 'Manage the server.', 2130243583, 1, NULL, '2026-10-28T13:21:58.352Z', '2026-10-28T13:21:58.352Z');
 --> statement-breakpoint
 INSERT INTO `project_policies` (`id`, `name`, `description`, `permissions_bitmask`, `version`, `created_by`, `created_at`, `updated_at`) VALUES ('server-policy-member', 'Server member', 'Participate in server conversations.', 112, 1, NULL, '2026-10-28T13:21:58.352Z', '2026-10-28T13:21:58.352Z');
+--> statement-breakpoint
+CREATE TRIGGER data_store_insert AFTER INSERT ON data_items WHEN NEW.database_id IS NOT NULL
+BEGIN
+ UPDATE data_store_tables SET root_count=root_count+1 WHERE table_id=NEW.database_id AND NEW.parent_id IS NULL AND NEW.deleted_at IS NULL;
+ INSERT INTO data_store_changes(table_id,item_id,removed) SELECT NEW.database_id,NEW.id,0 WHERE EXISTS(SELECT 1 FROM database_definitions WHERE id=NEW.database_id);
+END;
+--> statement-breakpoint
+CREATE TRIGGER data_store_update AFTER UPDATE ON data_items WHEN NEW.database_id IS NOT NULL
+BEGIN
+ INSERT INTO data_store_changes(table_id,item_id,removed) SELECT NEW.database_id,NEW.id,0 WHERE EXISTS(SELECT 1 FROM database_definitions WHERE id=NEW.database_id);
+END;
+--> statement-breakpoint
+CREATE TRIGGER data_store_move AFTER UPDATE ON data_items WHEN OLD.database_id IS NOT NULL AND OLD.database_id IS NOT NEW.database_id
+BEGIN
+ INSERT INTO data_store_changes(table_id,item_id,removed) SELECT OLD.database_id,OLD.id,1 WHERE EXISTS(SELECT 1 FROM database_definitions WHERE id=OLD.database_id);
+END;
+--> statement-breakpoint
+CREATE TRIGGER data_store_delete AFTER DELETE ON data_items WHEN OLD.database_id IS NOT NULL
+BEGIN
+ UPDATE data_store_tables SET root_count=root_count-1 WHERE table_id=OLD.database_id AND OLD.parent_id IS NULL AND OLD.deleted_at IS NULL;
+ INSERT INTO data_store_changes(table_id,item_id,removed) SELECT OLD.database_id,OLD.id,1 WHERE EXISTS(SELECT 1 FROM database_definitions WHERE id=OLD.database_id);
+END;
+--> statement-breakpoint
+CREATE TRIGGER data_store_links_insert AFTER INSERT ON database_item_links
+BEGIN
+ INSERT INTO data_store_changes(table_id,item_id) SELECT database_id,id FROM data_items WHERE id=NEW.item_id AND database_id IS NOT NULL AND EXISTS(SELECT 1 FROM database_definitions WHERE id=database_id);
+END;
+--> statement-breakpoint
+CREATE TRIGGER data_store_links_delete AFTER DELETE ON database_item_links
+BEGIN
+ INSERT INTO data_store_changes(table_id,item_id) SELECT database_id,id FROM data_items WHERE id=OLD.item_id AND database_id IS NOT NULL AND EXISTS(SELECT 1 FROM database_definitions WHERE id=database_id);
+END;
+--> statement-breakpoint
+CREATE TRIGGER data_store_count AFTER UPDATE OF parent_id,database_id,deleted_at ON data_items
+BEGIN
+ UPDATE data_store_tables SET root_count=root_count-1 WHERE table_id=OLD.database_id AND OLD.parent_id IS NULL AND OLD.deleted_at IS NULL;
+ UPDATE data_store_tables SET root_count=root_count+1 WHERE table_id=NEW.database_id AND NEW.parent_id IS NULL AND NEW.deleted_at IS NULL;
+END;

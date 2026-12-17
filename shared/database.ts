@@ -1,8 +1,4 @@
-/**
- * Field types a database offers, like Notion's property types. Each one is stored
- * in one of five physical column pools of data_items (see DatabaseFieldStorage),
- * except relation, whose values are rows of database_item_links.
- */
+/** Typed columns in a Data table. Relations use the Server's link index. */
 export const DatabaseFieldTypes = ['text', 'number', 'boolean', 'date', 'select', 'multi_select', 'url', 'email', 'phone', 'person', 'relation', 'media'] as const
 
 export type DatabaseFieldType = (typeof DatabaseFieldTypes)[number]
@@ -22,11 +18,11 @@ export function isSystemSortField(fieldId: string): fieldId is DatabaseSystemSor
   return (DatabaseSystemSortFields as readonly string[]).includes(fieldId)
 }
 
-/** The physical column pools of data_items. */
+/** Legacy data_items columns, only for first import and clearing properties when a page moves. */
 export const DatabaseStorageTypes = ['text', 'number', 'boolean', 'date', 'select'] as const
 export type DatabaseStorageType = (typeof DatabaseStorageTypes)[number]
 
-/** Which column pool stores each type; relation has none. */
+/** Which legacy column to import for each field type. */
 export const DatabaseFieldStorage: Record<DatabaseFieldType, DatabaseStorageType | null> = {
   text: 'text',
   url: 'text',
@@ -142,18 +138,12 @@ export const DatabaseSlotCounts: Record<DatabaseStorageType | 'relation', number
   relation: 16,
 }
 
-/** The pool a type allocates from: its storage pool, or the virtual `links` pool for relations. */
+/** The legacy key for a type: its storage pool, or the virtual `links` pool for relations. */
 export function databaseSlotPool(type: DatabaseFieldType): DatabaseStorageType | 'relation' {
   return DatabaseFieldStorage[type] ?? 'relation'
 }
 
-/** Types that share a pool with this one, so their slots must not collide. */
-export function databaseSlotPeers(type: DatabaseFieldType): DatabaseFieldType[] {
-  const pool = databaseSlotPool(type)
-  return DatabaseFieldTypes.filter(candidate => databaseSlotPool(candidate) === pool)
-}
-
-/** Physical columns are allocated only from this server-known list. */
+// Released names are immutable. New fields never allocate from this list.
 export function databaseSlots(type: DatabaseFieldType): string[] {
   const pool = databaseSlotPool(type)
   const prefix = pool === 'relation' ? 'links' : pool

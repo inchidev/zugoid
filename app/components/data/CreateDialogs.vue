@@ -12,26 +12,6 @@ const nav = useNavActions()
 const route = useRoute()
 const qc = useQueryClient()
 const toast = useToast()
-const storeName = ref('')
-const firstTable = ref('')
-watch(nav.createStoreOpen, open => {
-  if (open) { storeName.value = ''; firstTable.value = '' }
-})
-
-async function createStore() {
-  if (saving.value || !serverId.value || !storeName.value.trim() || !firstTable.value.trim()) return
-  saving.value = true
-  try {
-    const { id } = await api<{ id: string }>(`/api/servers/${serverId.value}/data-stores`, {
-      method: 'POST', body: { name: storeName.value, table: firstTable.value },
-    })
-    nav.createStoreOpen.value = false
-    await qc.invalidateQueries({ queryKey: ['data-resources'] })
-    await navigateTo('/databases?store=' + id)
-  }
-  catch (error) { toast.add({ title: errorMessage(error), color: 'error' }) }
-  finally { saving.value = false }
-}
 const databaseName = ref('')
 const databaseTemplate = ref('empty')
 const documentGuard = inject(documentCreateGuardKey, null)
@@ -91,19 +71,7 @@ async function createCanvas() {
 </script>
 
 <template>
-  <UModal v-model:open="nav.createStoreOpen.value" title="New multi-table database" description="Keep related tables in one database. Add fields and link rows across tables.">
-    <template #body>
-      <form id="create-store" class="space-y-4" @submit.prevent="createStore">
-        <UFormField label="Database name"><UInput v-model="storeName" required autofocus :maxlength="80" placeholder="Sales" class="w-full" /></UFormField>
-        <UFormField label="First table"><UInput v-model="firstTable" required :maxlength="80" placeholder="Orders" class="w-full" /></UFormField>
-      </form>
-    </template>
-    <template #footer>
-      <UButton color="neutral" variant="ghost" label="Cancel" @click="nav.createStoreOpen.value = false" />
-      <UButton type="submit" form="create-store" label="Create database" :loading="saving" :disabled="!storeName.trim() || !firstTable.trim()" />
-    </template>
-  </UModal>
-  <UModal v-if="route.path !== '/databases' || route.query.store" v-model:open="nav.createDatabaseOpen.value" title="Create database">
+  <UModal v-if="route.path !== '/databases'" v-model:open="nav.createDatabaseOpen.value" title="Create database">
     <template #body><UFormField label="Name"><UInput v-model="databaseName" autofocus class="w-full" @keyup.enter="createDatabase" /></UFormField><UFormField label="Template" class="mt-4" :description="dataTemplates.find(item => item.value === databaseTemplate)?.description"><USelect v-model="databaseTemplate" :items="dataTemplates" class="w-full" /></UFormField></template>
     <template #footer>
       <UButton color="neutral" variant="ghost" label="Cancel" @click="nav.createDatabaseOpen.value = false" />

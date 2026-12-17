@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { groupDataTables } from '~/utils/data-tables'
 import { useQuery } from '@tanstack/vue-query'
 import { refDebounced } from '@vueuse/core'
 import type { DataSearchHit } from '~~/shared/data-search'
@@ -48,7 +49,6 @@ const recentItems = computed(() => [...(resources.data.value?.items ?? [])]
 const creators = computed(() => ({
   documents: { label: 'Page', icon: 'i-ph-file-text', can: can(Permission.writeData), open: () => { nav.createDocumentOpen.value = true } },
   databases: { label: 'Database', icon: 'i-ph-table', can: can(Permission.manageDatabases), open: () => { nav.createDatabaseOpen.value = true } },
-  stores: { label: 'Multi-table database', icon: 'i-ph-database', can: Boolean(resources.data.value?.stores) && can(Permission.manageDatabases), open: () => { nav.createStoreOpen.value = true } },
   canvases: { label: 'Canvas', icon: 'i-ph-selection-background', can: can(Permission.manageDatabases), open: () => { nav.createCanvasOpen.value = true } },
 }))
 const creatorList = computed(() => Object.values(creators.value).filter(item => item.can))
@@ -66,21 +66,23 @@ const groups = computed<Group[]>(() => [
   {
     key: 'databases', name: 'Databases', icon: 'i-ph-table', createLabel: 'New database', canCreate: creators.value.databases.can, create: creators.value.databases.open,
     hint: 'Structured records with table, board, calendar and list views.',
-    rows: [
-      ...(resources.data.value?.stores ?? []).map(store => ({ id: store.id, title: store.name, detail: 'Multi-table database', to: '/databases?store=' + store.id })),
-      ...databases.value.filter(item => !item.archivedAt).map(item => ({
-        id: item.id,
-        title: item.name,
-        detail: `${item.itemCount ? count('record', item.itemCount) : 'No records yet'} · ${count('view', item.views.length)}`,
-        to: databasePath(item.id, false, item.views[0]?.id),
-        views: item.views.map(view => ({
-          id: view.id,
-          name: view.name,
-          layout: view.layout,
-          to: databasePath(item.id, false, view.id),
-        })),
+    rows: groupDataTables(databases.value.filter(item => !item.archivedAt)).map(item => ({
+      id: item.id,
+      title: item.name,
+      detail: `${item.itemCount ? count('record', item.itemCount) : 'No records yet'} · ${item.tables.length > 1 ? count('table', item.tables.length) : count('view', item.views.length)}`,
+      to: databasePath(item.id, false, item.views[0]?.id),
+      views: item.tables.length > 1 ? item.tables.map(table => ({
+        id: table.id,
+        name: table.name,
+        layout: 'table',
+        to: databasePath(table.id, false, table.views[0]?.id),
+      })) : item.views.map(view => ({
+        id: view.id,
+        name: view.name,
+        layout: view.layout,
+        to: databasePath(item.id, false, view.id),
       })),
-    ],
+    })),
   },
   {
     key: 'canvases', name: 'Canvases', icon: 'i-ph-selection-background', createLabel: 'New canvas', canCreate: creators.value.canvases.can, create: creators.value.canvases.open,
@@ -108,7 +110,7 @@ const searching = computed(() => Boolean(search.value.trim()))
 const visibleBookmarks = computed(() => searching.value ? bookmarks.value.filter(bookmark => matches(bookmark.title)) : bookmarks.value)
 // While searching, a group without matches disappears instead of showing its "nothing yet" hint.
 const visibleGroups = computed(() => groups.value
-  .map(group => ({ ...group, rows: searching.value ? group.rows.filter(row => matches(row.title) || contentMatches.value.has(row.id)) : group.rows }))
+  .map(group => ({ ...group, rows: searching.value ? group.rows.filter(row => matches(row.title) || row.views?.some(view => matches(view.name)) || contentMatches.value.has(row.id)) : group.rows }))
   .filter(group => !searching.value || group.rows.length))
 const total = computed(() => groups.value.reduce((sum, group) => sum + group.rows.length, 0))
 const nothingYet = computed(() => !total.value && !bookmarks.value.length)

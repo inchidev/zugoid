@@ -1,3 +1,4 @@
+import { storeIdSql } from './data-store'
 import type { CanvasDTO, CanvasEdgeDTO, CanvasNodeDTO, CanvasNodeMeta, CanvasSummaryDTO, DataBookmarkDTO, DataResourcesDTO, DatabaseSummaryDTO, DatabaseViewSummaryDTO, DocumentSummaryDTO } from '../../shared/types'
 import { itemPath } from '../../shared/data-items'
 import { boardPath, databasePath } from '../../shared/paths'
@@ -18,8 +19,10 @@ export async function loadDataResources(env: ZugoidEnv, userId?: string, spaces?
   const andInSpaces = spaces ? `AND space_id IN (${spaces})` : ''
   const [databasesResult, viewsResult, documentsResult, canvasesResult, bookmarksResult] = await Promise.all([
     env.DB.prepare(
-      `SELECT id, name, archived_at as archivedAt,
-       (SELECT COUNT(*) FROM data_items WHERE database_id = database_definitions.id AND ${visible}) as itemCount
+      `SELECT id, name, ${storeIdSql} AS storeId, archived_at as archivedAt,
+       COALESCE((SELECT root_count FROM data_store_tables WHERE table_id=database_definitions.id),
+         (SELECT COUNT(*) FROM data_items WHERE database_id=database_definitions.id AND deleted_at IS NULL AND parent_id IS NULL))
+       + (SELECT COUNT(*) FROM data_items WHERE database_id=database_definitions.id AND parent_id IS NOT NULL AND ${visible}) as itemCount
        FROM database_definitions WHERE deleted_at IS NULL ${andInSpaces} ORDER BY position, created_at`,
     ).all<DatabaseSummaryDTO>(),
     env.DB.prepare(
@@ -44,7 +47,11 @@ export async function loadDataResources(env: ZugoidEnv, userId?: string, spaces?
       : Promise.resolve({ results: [] as DataBookmarkDTO[] }),
   ])
   const views = viewsResult.results ?? []
-  const items = (await env.DB.prepare(`SELECT ${ITEM_COLUMNS.replace('title,content,','title,')} FROM data_items WHERE ${visible} ${andInSpaces} ORDER BY position,created_at,id`).all<import('../../shared/data-items').DataItemSummary>()).results.map(item => ({ ...item, fullWidth: Boolean(item.fullWidth) }))
+  const items = (await env.DB.prepare(`SELECT ${ITEM_COLUMNS.replace('title,content,','title,')} FROM data_items WHERE
+    id IN (SELECT id FROM data_items WHERE database_id IS NULL
+      UNION SELECT id FROM data_items WHERE parent_id IS NOT NULL
+      UNION SELECT target_id FROM data_bookmarks WHERE target_type='item')
+    AND ${visible} ${andInSpaces} ORDER BY position,created_at,id`).all<import('../../shared/data-items').DataItemSummary>()).results.map(item => ({ ...item, fullWidth: Boolean(item.fullWidth) }))
   return {
     items,
     databases: (databasesResult.results ?? []).map(database => ({

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { groupDataTables } from '~/utils/data-tables'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { databasePath, documentPath } from '~~/shared/paths'
 import { Permission } from '~~/shared/permissions'
@@ -24,7 +25,8 @@ const resourcesQ = useQuery({
 })
 const databases = computed(() => {
   const list = resourcesQ.data.value?.databases ?? []
-  return list.filter(database => Boolean(database.archivedAt) === archived.value)
+  const visible = list.filter(database => Boolean(database.archivedAt) === archived.value)
+  return groupDataTables(archived.value ? visible.map(table => ({ ...table, storeId: table.id })) : visible)
 })
 const hasArchivedDatabases = computed(() => resourcesQ.data.value?.databases.some(database => database.archivedAt))
 const items = computed(() => resourcesQ.data.value?.items ?? [])
@@ -56,7 +58,7 @@ async function dropToRoot(event: DragEvent) {
     toast.add({ title: errorMessage(error), color: 'error' })
   }
 }
-const activeDatabaseId = computed(() => route.path === '/databases' && !route.query.store ? String(route.query.database || '') || databases.value[0]?.id || '' : '')
+const activeDatabaseId = computed(() => route.path === '/databases' ? String(route.query.database || '') || databases.value[0]?.id || '' : '')
 const bookmarks = computed(() => (resourcesQ.data.value?.bookmarks ?? []).flatMap((bookmark) => {
   if (bookmark.targetType === 'database_view') {
     for (const database of resourcesQ.data.value?.databases ?? []) {
@@ -139,26 +141,16 @@ const bookmarks = computed(() => (resourcesQ.data.value?.bookmarks ?? []).flatMa
     >
       <LayoutSkeleton v-if="resourcesQ.isPending.value" variant="nav" :rows="2" />
       <LayoutLoadError v-else-if="resourcesQ.error.value" inline message="Data did not load." :retry="resourcesQ.refetch" />
-      <p v-else-if="!databases.length && (archived || !resourcesQ.data.value?.stores?.length)" class="px-2 py-2 text-sm text-muted">{{ archived ? 'Nothing archived.' : 'No databases yet.' }}</p>
+      <p v-else-if="!databases.length" class="px-2 py-2 text-sm text-muted">{{ archived ? 'Nothing archived.' : 'No databases yet.' }}</p>
       <ul v-else>
-        <li v-for="store in archived ? [] : resourcesQ.data.value?.stores" :key="store.id">
-          <LayoutNavRow :to="'/databases?store=' + store.id" :active="route.query.store === store.id" :title="store.name">
-            <template #leading><UIcon name="i-ph-database" class="size-[18px] shrink-0 text-dimmed" /></template>
-            {{ store.name }}
-          </LayoutNavRow>
-        </li>
         <li v-for="database in databases" :key="database.id">
-          <LayoutNavRow :to="databasePath(database.id, archived, database.views[0]?.id)" :title="database.name" :active="database.id === activeDatabaseId">
+          <LayoutNavRow :to="databasePath(database.id, archived, database.views[0]?.id)" :title="database.name" :active="database.tables.some(table => table.id === activeDatabaseId)">
             <template #leading><UIcon name="i-ph-table" class="size-[18px] shrink-0 text-dimmed" /></template>
             {{ database.name }}
-            <template #trailing><span v-if="database.itemCount" class="shrink-0 text-[11px] text-dimmed">{{ database.itemCount }}</span></template>
+            <template #trailing><span v-if="database.tables.length > 1" class="shrink-0 text-[11px] text-dimmed">{{ database.tables.length }} tables</span><span v-else-if="database.itemCount" class="shrink-0 text-[11px] text-dimmed">{{ database.itemCount }}</span></template>
           </LayoutNavRow>
         </li>
       </ul>
-      <LayoutNavRow v-if="!archived && resourcesQ.data.value?.stores && can(Permission.manageDatabases)" @click="nav.createStoreOpen.value = true">
-        <template #leading><UIcon name="i-ph-plus" class="size-[18px] text-dimmed" /></template>
-        Multi-table database
-      </LayoutNavRow>
       <LayoutNavRow v-if="archived || hasArchivedDatabases" :to="databasePath(null, !archived)">
         <template #leading><UIcon :name="archived ? 'i-ph-table' : 'i-ph-archive'" class="size-[18px] shrink-0 text-dimmed" /></template>
         {{ archived ? 'Active databases' : 'Archived databases' }}

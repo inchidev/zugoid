@@ -1,3 +1,4 @@
+import { openTable } from './data-store'
 import { z } from 'zod'
 import { authorize, authorizeResource, ServerAction, type AuthorizationContext } from '../../shared/authorization'
 import { csvCell } from '../../shared/data-csv'
@@ -27,11 +28,12 @@ export async function bulkCreateRecords(env: ZugoidEnv, auth: AuthorizationConte
     try {
       const row = createRecordSchema.safeExtend({ requestId: z.string().min(1).max(120) }).parse(inputRow)
       if (body.preview) await prepareRecordValues(env, fields, row.values ?? {}, () => fail(400, 'unknown_field', 'A supplied field does not belong to this Database'), id => authorizeResource(auth, 'databases', id))
-      const item = body.preview ? null : await createRecord(env, auth, body.databaseId, row)
+      const item = body.preview ? null : await createRecord(env, auth, body.databaseId, row, true)
       results.push({ index, requestId: row.requestId, ok: true as const, recordId: item?.id ?? null })
     }
     catch (error) { results.push({ index, requestId, ok: false as const, error: dataError(error) }) }
   }
+  if (!body.preview && results.some(row => row.ok)) await openTable(env, body.databaseId)
   return { preview: body.preview, results }
 }
 

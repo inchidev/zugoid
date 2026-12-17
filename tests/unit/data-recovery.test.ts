@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, afterEach, expect, it } from 'vitest'
 import { INIT_SQL } from '../../server/utils/db'
-import { d1 } from '../helpers/sqlite-d1'
+import { dataEnv } from '../helpers/data-env'
 import { ALL_PERMISSIONS, Permission } from '../../shared/permissions'
 import type { AuthorizationContext } from '../../shared/authorization'
 import type { ZugoidEnv } from '../../workers/env'
@@ -23,11 +23,11 @@ beforeEach(() => {
     INSERT INTO server(id,name,owner_id) VALUES('${auth.serverId}','Test','owner');
     INSERT INTO database_definitions(id,name,created_by) VALUES('db','Records','owner');
     INSERT INTO database_fields(id,database_id,name,type,slot,created_by) VALUES('field','db','Text','text','text_1','owner');`)
-  env = { DB: d1(db) } as ZugoidEnv
+  env = dataEnv(db) as ZugoidEnv
 })
 afterEach(() => db.close())
 
-it('hides trashed records, restores their values, and retains field slots until purge', async () => {
+it('hides trashed records, restores their values, and retains typed fields until purge', async () => {
   const item = await createRecord(env, auth, 'db', { title: 'Keep', values: { field: 'precious' } })
   await changeDataTrash(env, auth, 'item', item.id, 'trash')
   expect((await readRecords(env, auth, 'db')).total).toBe(0)
@@ -36,7 +36,7 @@ it('hides trashed records, restores their values, and retains field slots until 
   expect((await readRecords(env, auth, 'db')).items[0]?.values.field).toBe('precious')
   await changeDataTrash(env, auth, 'field', 'field', 'trash')
   expect(await databaseFieldsFor(env, 'db')).toEqual([])
-  expect(db.prepare('SELECT text_1 FROM data_items WHERE id=?').get(item.id)?.text_1).toBe('precious')
+  expect(db.prepare('SELECT text_1 FROM data_items WHERE id=?').get(item.id)?.text_1).toBeNull()
   await changeDataTrash(env, auth, 'field', 'field', 'restore')
   expect((await readRecords(env, auth, 'db')).items[0]?.values.field).toBe('precious')
   await changeDataTrash(env, auth, 'field', 'field', 'trash')
@@ -109,8 +109,9 @@ it('does not clear a field when a concurrent restore wins before purge', async (
     db.exec("UPDATE database_fields SET deleted_at=NULL WHERE id='field'")
     return batch(statements)
   }
-  await changeDataTrash(env, auth, 'field', 'field', 'purge')
-  expect(db.prepare('SELECT text_1 FROM data_items').get()?.text_1).toBe('precious')
+  await expect(changeDataTrash(env, auth, 'field', 'field', 'purge')).rejects.toMatchObject({ statusCode: 409 })
+  env.DB.batch = batch
+  expect((await readRecords(env, auth, 'db')).items[0]?.values.field).toBe('precious')
   expect(db.prepare("SELECT id FROM database_fields WHERE id='field'").get()).toBeTruthy()
 })
 
@@ -124,4 +125,16 @@ it.each(['trash-parent', 'reuse-slot'] as const)('rejects record creation if %s 
   await expect(createRecord(env, auth, 'db', { requestId: 'stable', title: 'Stale create', values: { field: 'wrong field' } })).rejects.toMatchObject({ statusCode: 409 })
   expect(db.prepare('SELECT COUNT(*) AS n FROM data_items').get()?.n).toBe(0)
   expect(db.prepare('SELECT COUNT(*) AS n FROM data_record_requests').get()?.n).toBe(0)
+})
+
+it('recovers a committed patch when the acknowledgement fails and never applies stale work twice', async () => {
+  db.exec("CREATE TRIGGER interrupt_drain BEFORE DELETE ON data_store_changes BEGIN SELECT RAISE(ABORT, 'lost acknowledgement'); END")
+  const request = { requestId: 'retry', title: 'Persist me', values: { field: 'first' } }
+  await expect(createRecord(env, auth, 'db', request)).rejects.toThrow('lost acknowledgement')
+  expect(db.prepare('SELECT count(*) AS n FROM data_store_changes').get()?.n).toBe(1)
+  db.exec('DROP TRIGGER interrupt_drain')
+  const item = await createRecord(env, auth, 'db', request)
+  expect(item.values.field).toBe('first')
+  expect((await readRecords(env, auth, 'db')).total).toBe(1)
+  expect(db.prepare('SELECT count(*) AS n FROM data_store_changes').get()?.n).toBe(0)
 })

@@ -42,7 +42,7 @@ async function act(entry: DataTrashEntry, action: 'restore' | 'purge') {
       <p v-else-if="!trash.data.value?.entries.length" class="text-muted">Trash is empty.</p>
       <ul v-else class="divide-y divide-default">
         <li v-for="entry in trash.data.value.entries" :key="`${entry.type}:${entry.id}`" class="flex flex-wrap items-center gap-2 py-3">
-          <div class="min-w-0 flex-1"><p class="truncate font-medium">{{ entry.title }}</p><p class="text-xs text-muted">{{ entry.type === 'store' ? 'Multi-table database' : entry.type }} · {{ new Date(entry.deletedAt).toLocaleDateString() }}</p></div>
+          <div class="min-w-0 flex-1"><p class="truncate font-medium">{{ entry.title }}</p><p class="text-xs text-muted">{{ entry.type }} · {{ new Date(entry.deletedAt).toLocaleDateString() }}</p></div>
           <UButton label="Restore" color="neutral" variant="soft" :disabled="busy" @click="act(entry, 'restore')" />
           <UButton aria-label="Delete permanently" icon="i-ph-trash" color="error" variant="ghost" :disabled="busy" @click="purging = entry" />
         </li>

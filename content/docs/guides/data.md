@@ -6,20 +6,11 @@ order: 7
 
 **Data** in the rail holds a Server's shared knowledge: pages, Databases and Canvases. A page, a database record and a Canvas each have one identity: an **Item**. Everything stays inside one Server and its Space. Tasks keep their own workflow.
 
-## Multi-table databases
-
-Choose **Data → New → Multi-table database**. Give the database and its first table a name. For example, create **Studio** with a **Projects** table. Use **New row** to add a project. Click **+** next to the table tabs to add **Assets**. In Assets, choose **Add field → Relation**, select Projects and give the field a name. Each asset can now point to a project in the same database.
-
-- Every row has a **Name**. Add text, numbers, dates, checkboxes and single-row links. Each database supports up to 64 tables with up to 64 additional fields per table.
-- Search by the beginning of a name. Click a column heading to change sort order. The table loads 50 rows at a time.
-- Click the row name to edit. If someone else saves first, close the editor and reopen the latest row before applying your changes.
-- Deleting a row is permanent. Remove incoming links first. To remove a whole database, open its menu and choose **Move database to Trash**. You can restore it from **Data → Trash**.
-
-These rows live in their database. For page bodies, saved views, CSV, Apps, Agent and MCP record tools, use **Database** below. Existing databases and their links stay in place.
-
 ## Databases
 
-A Database gives its records a shared set of properties. Create one with **New database**, then add fields with **+** in the header. Every record has a **Title**, and can also have formatted content and pages inside it.
+Choose **New database** to create a database and its first table. Use **Add table** above the saved views to add a related table. For example, create **Projects**, add **Assets** and give Assets a **Relation** field that points to Projects. Each table has its own fields, views and access grants.
+
+Add fields with **+** in the header. Every record has a **Title** and can also have formatted content and pages inside it. Apps bind to a saved view and its allowed fields. Agents and MCP clients use `list_tables` to discover accessible tables and their `storeId`. Pass that ID to `create_table` to add a table to the same database. Use the table's own `id` as `databaseId` for record operations.
 
 | Field | Holds |
 | --- | --- |
