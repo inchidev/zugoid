@@ -150,7 +150,7 @@ const needsDownload = computed(() => status.value?.updateControl?.backupDestinat
           </ol>
           <p v-if="job.stage === 'complete'" class="text-sm text-muted">Updated from {{ job.sourceVersion }} · {{ formatDateTime(job.updatedAt) }}</p>
           <p v-else-if="job.stage === 'queued' && hostMode" class="text-sm text-muted">The request is saved. The updater on this Server's VPS starts it within a minute.</p>
-          <p v-else-if="hostMode && active" class="text-sm text-muted">The VPS backs up the Server, installs the verified release and checks it; if anything fails, it restores the previous Server. The Server is offline for a few minutes. You can close this page and check back later.</p>
+          <p v-else-if="hostMode && active" class="text-sm text-muted">The Server stays online during backup. Access pauses while the new version starts, applies migrations and passes its health checks. If startup fails, the VPS rolls back to the previous version. You can close this page and check back later.</p>
           <p v-else-if="job.stage === 'queued'" class="text-sm text-muted">{{ selfMode ? 'The request is saved. Start it here; this Server runs the update itself.' : 'The request is saved on this Server. Continue on zugoid.com to authorize Cloudflare for this one update.' }}</p>
           <p v-else-if="selfRun && active" class="text-sm text-muted">This Server is updating itself. You can close this page and check back later.</p>
           <p v-else-if="job.stage === 'backing_up'" class="text-sm text-muted">Keep Server activity low while the update checkpoint is prepared.</p>

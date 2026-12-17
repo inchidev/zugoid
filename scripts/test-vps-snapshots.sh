@@ -10,6 +10,7 @@ test_root=$(mktemp -d "$PWD/.snapshot-test-XXXXXXXX")
 stage=$test_root/stage dir=$test_root/instance backup_dir=$test_root/backups backup_result=
 mkdir "$dir" "$stage"
 finish() {
+  if [[ -n $guard_pid ]]; then close_guard; fi
   if [[ -n $writer ]]; then kill "$writer" 2>/dev/null || true; fi
   docker rm -f "$project" >/dev/null 2>&1 || true
   for key in "${volume_keys[@]}"; do docker volume rm "${project}_$key" >/dev/null || true; done
@@ -25,7 +26,8 @@ source "$test_root/functions"
 docker() { command docker "$@"; }
 compose() { fail 'Online backup invoked Compose'; }
 compose_up() { fail 'Online backup restarted the stack'; }
-for file in .env .zugoid-managed zugoid-release.json; do printf test > "$dir/$file"; done
+for file in .zugoid-managed zugoid-release.json; do printf test > "$dir/$file"; done
+echo "ZUGOID_RUNTIME='workerd'" > "$dir/.env"
 for key in "${volume_keys[@]}"; do
   docker volume create --label "com.docker.compose.project=$project" "${project}_$key" >/dev/null
 done
@@ -52,6 +54,10 @@ export default {
   async fetch(req, env) {
     const path = new URL(req.url).pathname
     if (path === '/health') return new Response('ok')
+    if (path === '/migrate') {
+      await env.DB.prepare('DROP TABLE x').run()
+      return new Response('ok')
+    }
     if (path === '/write') {
       await env.DB.prepare('INSERT INTO x VALUES (1)').run()
       await env.FILES.put('moving', crypto.randomUUID())
@@ -145,6 +151,35 @@ restore_volumes "$first"
 check_restored
 snapshots prune 1 --yes
 snapshots check
+
+# A late write must survive failure even after the candidate drops a table.
+rm -rf "$stage/restore"
+backup_stack core
+start_guard
+curl -fsS "$url/write" >/dev/null
+late=$(curl -fsS "$url/read")
+docker rm -f "$project" >/dev/null
+guard_request pin pinned
+start_runtime
+curl -fsS "$url/migrate" >/dev/null
+docker rm -f "$project" >/dev/null
+guard_request rollback restored
+close_guard
+start_runtime
+[[ $(curl -fsS "$url/read") == "$late" ]]
+echo 'PASS: D1 rollback preserved the last write after the online checkpoint'
+
+# Releasing the reader after a healthy start preserves the candidate commits.
+start_guard
+docker rm -f "$project" >/dev/null
+guard_request pin pinned
+start_runtime
+curl -fsS "$url/write" >/dev/null
+guard_request commit released
+close_guard
+after=$(curl -fsS "$url/read")
+[[ ${after%% *} -eq $((${late%% *} + 1)) ]]
+echo 'PASS: successful cutover retained candidate writes'
 
 # A broken object must fail capture, never stop workerd or publish a snapshot.
 rm -rf "$stage/gateway"

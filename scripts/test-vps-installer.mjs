@@ -105,7 +105,16 @@ if (cmd === 'compose') {
       die('Forced failure after persistent data mutation');
     }
     save('envpath', envpath); save('running', 'yes');
-  } else if (action === 'stop' || action === 'down') save('running', '');
+  } else if (action === 'stop' || action === 'down') {
+    if (action === 'stop' && get('late-write')) {
+      const file = join(state, project + '_workerd-data', 'd1', 'server.json');
+      const db = JSON.parse(read(file));
+      db.messages.push(get('late-write')); write(file, JSON.stringify(db));
+      write(join(state, project + '_workerd-data', 'file.txt'), get('late-write'));
+      save('late-write', '');
+    }
+    save('running', '');
+  }
   else if (action === 'config') { if (get('doctor-config-fail')) die('PRIVATE_CONFIG_SECRET'); }
   else if (action === 'exec') { if (get('doctor-health-fail') || !get('running')) die('PRIVATE_HEALTH_SECRET'); }
   else if (action === 'ps') {
@@ -120,6 +129,22 @@ if (cmd === 'run') {
   if (!exists(path)) die('Missing volume');
   if (args.includes('rm') && args.includes('/live/.zugoid-snapshot')) process.exit()
   if (args.includes('python')) {
+    if (args.at(-1) === 'guard') {
+      if (!get('running')) die('Rollback guard must be prepared online');
+      const file = join(path, 'd1', 'server.json');
+      const { createInterface } = await import('node:readline');
+      let saved;
+      console.log('ready');
+      for await (const action of createInterface({ input: process.stdin })) {
+        if (action === 'pin' && !get('running')) { saved = read(file); console.log('pinned'); }
+        else if (action === 'commit') { console.log('released'); break; }
+        else if (action === 'rollback' && !get('running')) { write(file, saved); console.log('restored'); break; }
+        else die('Unexpected guard action ' + action);
+      }
+      process.exit();
+    }
+    if (!get('running')) die('Backup must run online');
+    if (args.at(-1) === 'core') process.exit();
     const gateway = /src=([^,]+)/.exec(args.find(arg => arg.endsWith(',dst=/gateway')))[1];
     for (const key of ['caddy-data','caddy-config']) mkdir(join(gateway,key));
     process.exit();
@@ -240,7 +265,9 @@ try {
   assert.equal(readFileSync(join(state, 'running'), 'utf8'), 'yes')
   assert.equal(readFileSync(join(target, '.env'), 'utf8'), secrets)
   assert.deepEqual(readdirSync(join(env.ZUGOID_BACKUP_DIR, 'checkpoints')), [])
+  assert.doesNotMatch(readFileSync(join(state, 'calls'), 'utf8').slice(beforeBackup), /"stop"/)
   const upgrade = run(cli, ['upgrade', next])
+  assert.ok(!existsSync(join(target, '.zugoid-switch', 'hold')))
   assert.match(upgrade.stdout, /Backup [(]code[)]/)
   const checkpoints = join(env.ZUGOID_BACKUP_DIR, 'checkpoints')
   const partial = join(checkpoints, readdirSync(checkpoints)[0])
@@ -256,7 +283,11 @@ try {
   assert.match(serverId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
   assert.equal(new RegExp(`^SERVER_ID=.*$`, 'm').exec(upgradedEnv)[0], new RegExp(`^SERVER_ID=.*$`, 'm').exec(secrets)[0])
   run(cli, ['upgrade', first], {}, false)
+  writeFileSync(join(state, 'late-write'), 'during core backup')
   const failure = run(cli, ['upgrade', broken], {}, false)
+  assert.equal(JSON.parse(readFileSync(live)).messages.at(-1), 'during core backup')
+  assert.equal(readFileSync(file, 'utf8'), 'during core backup')
+  assert.ok(!existsSync(join(target, '.zugoid-switch', 'hold')))
   assert.match(failure.stdout, /Backup [(]core[)]/)
   assert.match(failure.stderr, /Recovered /)
   assert.equal(readFileSync(join(state, project + '_workerd-data', '.zugoid-version'), 'utf8'), next)
@@ -266,12 +297,13 @@ try {
   const previous = JSON.parse(readFileSync(legacy))
   delete previous.updateStorage
   writeFileSync(legacy, JSON.stringify(previous))
+  writeFileSync(join(state, 'late-write'), 'during full backup')
   const fallback = run(cli, ['upgrade', broken], {}, false)
   assert.match(fallback.stdout, /Backup [(]full[)]/)
   assert.match(fallback.stderr, /Recovered /)
   assert.equal(readFileSync(join(target, '.env'), 'utf8'), upgradedEnv, 'rollback must restore exact old env')
-  assert.deepEqual(JSON.parse(readFileSync(live)), { ...server, claimed: true, messages: ['preserved message'] })
-  assert.equal(readFileSync(file, 'utf8'), 'preserved private file')
+  assert.deepEqual(JSON.parse(readFileSync(live)), { ...server, claimed: true, messages: ['preserved message', 'during core backup', 'during full backup'] })
+  assert.equal(readFileSync(file, 'utf8'), 'during full backup')
   // Domain changes keep every address on the same Server and preserve the primary.
   run(cli, ['domain', 'add', 'alt.example.com'])
   let domainEnv = readFileSync(join(target, '.env'), 'utf8')

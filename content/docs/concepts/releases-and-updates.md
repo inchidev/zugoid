@@ -57,7 +57,7 @@ The update keeps the Server's bindings, secrets, UUID and Durable Objects. See [
 
 ### VPS installer
 
-The Owner chooses a release in **Server settings → Deployment → Updates**, as on Cloudflare; the updater on the VPS runs the upgrade within a minute and Settings shows how it goes. `sudo zugoid upgrade` does the same from the terminal. Either way it installs the release only if zugoid.com offers this Server new releases (see [Subscription and updates](#subscription-and-updates)); otherwise it stops before downloading anything and prints a link to subscribe. It saves a checkpoint first and restores the previous version and any migrated storage if the new one fails to start. See [VPS](../self-host/vps.md#upgrade).
+The Owner chooses a release in **Server settings → Deployment → Updates**, as on Cloudflare; the updater on the VPS runs the upgrade within a minute and Settings shows how it goes. `sudo zugoid upgrade` does the same from the terminal. Either way it installs the release only if zugoid.com offers this Server new releases (see [Subscription and updates](#subscription-and-updates)); otherwise it stops before downloading anything and prints a link to subscribe. It saves and verifies the checkpoint online. The Server restarts for the new version, migrations and health checks. If startup fails, the updater rolls back the version and any Server D1 migration. See [VPS](../self-host/vps.md#upgrade).
 
 ### Docker Compose and Coolify
 

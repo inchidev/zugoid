@@ -14,7 +14,7 @@ compose_up() {
   say 'Waiting for Server containers. This can take several minutes.'
   local pid status=0 elapsed=0 pause=${ZUGOID_COMPOSE_POLL:-15}
   [[ $pause =~ ^[0-9]+$ ]] || pause=15
-  compose up -d --wait --wait-timeout 600 >/dev/null &
+  compose up -d --wait --wait-timeout 600 "$@" >/dev/null &
   pid=$!
   # Poll every second. A finished Compose must not wait out the whole progress interval.
   while kill -0 "$pid" 2>/dev/null; do
@@ -30,6 +30,7 @@ compose_up() {
 cleanup() {
   local code=$?
   trap - EXIT
+  if [[ -n ${guard_pid:-} ]]; then close_guard; fi
   if [[ ${online_view:-false} == true ]]; then clear_online_view || say 'Could not release temporary snapshot links.' >&2; fi
   if [[ $restart_needed == true ]]; then compose start >/dev/null || say 'Could not restart; run zugoid start.' >&2; fi
   [[ -z $backup_work ]] || rm -rf -- "$backup_work"
@@ -515,82 +516,114 @@ clear_online_view() {
     alpine:3.24 rm -rf /live/.zugoid-snapshot
   online_view=false
 }
+online_helper() {
+  local scope=$1
+  local -a mounts=()
+  if [[ $scope == full ]]; then
+    mounts=(--mount "type=volume,src=${project}_caddy-data,dst=/caddy-data,readonly"
+      --mount "type=volume,src=${project}_caddy-config,dst=/caddy-config,readonly"
+      --mount "type=bind,src=$stage/gateway,dst=/gateway")
+  fi
+  docker run --rm -i --network none --read-only --security-opt=no-new-privileges \
+    --mount "type=volume,src=${project}_workerd-data,dst=/live" "${mounts[@]}" \
+    --mount "type=bind,src=$stage/online-backup.py,dst=/capture.py,readonly" \
+    python:3.13-alpine@sha256:8451adc2cf05f2fb0c76ef80e3a9f9b6866b1d20137f6d39e9dc955c41cb7f56 \
+    python -I /capture.py "$version" "$scope"
+}
 prepare_online_view() {
-  local key
+  local key scope=${1:-full}
   for key in "${volume_keys[@]}"; do docker volume inspect "${project}_$key" >/dev/null; done
-  mkdir "$stage/gateway"
+  if [[ $scope == full ]]; then mkdir "$stage/gateway"; fi
   clear_online_view
   online_view=true
-  say 'Capturing databases and pinning file versions online.'
-  docker run --rm -i --network none --read-only --security-opt=no-new-privileges \
-    --mount "type=volume,src=${project}_workerd-data,dst=/live" \
-    --mount "type=volume,src=${project}_caddy-data,dst=/caddy-data,readonly" \
-    --mount "type=volume,src=${project}_caddy-config,dst=/caddy-config,readonly" \
-    --mount "type=bind,src=$stage/gateway,dst=/gateway" \
-    python:3.13-alpine@sha256:8451adc2cf05f2fb0c76ef80e3a9f9b6866b1d20137f6d39e9dc955c41cb7f56 \
-    python -I - "$version" <<'PYTHON'
+  say 'Capturing databases online.'
+  cat > "$stage/online-backup.py" <<'PYTHON'
 @@ONLINE_BACKUP@@
 PYTHON
+  online_helper "$scope" </dev/null
+}
+# Start the helper and check WAL support while the old Server is still live.
+# The only operation between shutdown and migration is opening read transactions.
+start_guard() {
+  local reply
+  mkfifo "$stage/request" "$stage/reply"
+  online_helper guard < "$stage/request" > "$stage/reply" &
+  guard_pid=$!
+  exec 7>"$stage/request" 8<"$stage/reply"
+  read -r -t 60 reply <&8 && [[ $reply == ready ]] || fail 'Cannot prepare D1 rollback. The Server is unchanged.'
+}
+guard_request() {
+  local reply
+  (printf '%s\n' "$1" >&7) || return 1
+  read -r -t "${3:-30}" reply <&8 && [[ $reply == "$2" ]]
+}
+close_guard() {
+  exec 7>&- 8<&-
+  wait "$guard_pid" || true
+  rm -f "$stage/request" "$stage/reply"
+  guard_pid=''
 }
 backup_stack() {
   check_owned_volumes
-  local key file work archive scope=${1:-full} destination=$backup_dir
-  local -a paths=(.zugoid-version)
-  if [[ $scope != full ]]; then
-    destination="$backup_dir/checkpoints"
-    [[ $scope != core ]] || paths+=(d1)
-  fi
+  local key file work archive scope=${1:-manual} destination=$backup_dir
+  local -a config=(.env .zugoid-managed zugoid-compose.yml compose.vps.yml Caddyfile Caddyfile.vps zugoid-release.json zugoid)
+  case "$scope" in
+    core|code) destination="$backup_dir/checkpoints" ;;
+    full|manual|purge) ;;
+    *) fail 'Unknown backup scope.' ;;
+  esac
   local keep
   keep=$(get_env ZUGOID_BACKUP_KEEP); keep=${keep:-7}
   [[ $keep =~ ^[0-9]+$ && $keep -ge 1 ]] || fail 'ZUGOID_BACKUP_KEEP must be >= 1'
   docker image inspect alpine:3.24 >/dev/null 2>&1 || docker pull alpine:3.24 >/dev/null
   mkdir -p "$backup_dir"; chmod 700 "$backup_dir"
-  if [[ $scope != full ]]; then mkdir -p "$destination"; chmod 700 "$destination"; fi
+  if [[ $destination != "$backup_dir" ]]; then mkdir -p "$destination"; chmod 700 "$destination"; fi
   work=$(mktemp -d "$destination/.partial-XXXXXXXX")
   backup_work=$work
   archive="$destination/zugoid-backup-$project-$(date -u +%Y%m%dT%H%M%S)-$(openssl rand -hex 4).tar.gz"
   backup_partial="$archive.partial"
-  if [[ $# == 0 ]]; then
-    prepare_online_view
-  else
-    # Rollback and a final archive before purge must include the last write.
-    if [[ $scope == full ]]; then
-      docker volume inspect "${project}_workerd-data" >/dev/null
-      clear_online_view
-    fi
+  for file in "${config[@]}"; do cp -p "$dir/$file" "$work/$file"; done
+  docker volume inspect "${project}_workerd-data" >/dev/null
+  if [[ $scope == purge ]]; then
+    # Only permanent deletion needs a final, stopped archive.
+    clear_online_view
     restart_needed=true
     compose stop >/dev/null
-  fi
-  for file in .env .zugoid-managed zugoid-compose.yml compose.vps.yml Caddyfile Caddyfile.vps zugoid-release.json zugoid; do cp -p "$dir/$file" "$work/$file"; done
-  if [[ $# == 0 ]]; then
-    docker run --rm --network none --read-only --mount "type=volume,src=${project}_workerd-data,dst=/source,readonly" \
-      alpine:3.24 tar -C /source/.zugoid-snapshot/workerd-data -cf - . > "$work/workerd-data.tar"
-    clear_online_view
-    for key in caddy-data caddy-config; do tar -C "$stage/gateway/$key" -cf "$work/$key.tar" .; done
-  elif [[ $scope == full ]]; then
     for key in "${volume_keys[@]}"; do
       docker run --rm --network none --read-only --mount "type=volume,src=${project}_$key,dst=/source,readonly" alpine:3.24 tar -C /source -cf - . > "$work/$key.tar"
     done
+  elif [[ $scope == code ]]; then
+    docker run --rm --network none --read-only --mount "type=volume,src=${project}_workerd-data,dst=/source,readonly" \
+      alpine:3.24 tar -C /source -cf - .zugoid-version > "$work/code.tar"
   else
-    # Only these paths can be changed by the migration boot. Never walk R2,
-    # KV, Data Durable Objects or Caddy volumes for a compatible release.
-    docker run --rm --network none --read-only --mount "type=volume,src=${project}_workerd-data,dst=/source,readonly" alpine:3.24 tar -C /source -cf - "${paths[@]}" > "$work/$scope.tar"
+    local member=workerd-data
+    if [[ $scope == core ]]; then member=core; prepare_online_view core; else prepare_online_view; fi
+    docker run --rm --network none --read-only --mount "type=volume,src=${project}_workerd-data,dst=/source,readonly" \
+      alpine:3.24 tar -C /source/.zugoid-snapshot/workerd-data -cf - . > "$work/$member.tar"
+    clear_online_view
+    if [[ $scope != core ]]; then
+      for key in caddy-data caddy-config; do tar -C "$stage/gateway/$key" -cf "$work/$key.tar" .; done
+    fi
   fi
   (cd "$work"; sha256sum .env .zugoid-managed zugoid-compose.yml compose.vps.yml Caddyfile Caddyfile.vps zugoid-release.json zugoid ./*.tar > SHA256SUMS; tar -czf "$archive.partial" .)
   chmod 600 "$archive.partial"
   mv "$archive.partial" "$archive"
+  if [[ $scope == full || $scope == purge ]]; then
+    gzip -t "$archive"
+    if [[ $scope == full ]]; then
+      # Keep only the previous configuration ready for rollback. Never extract
+      # or replay a multi-terabyte archive across an upgrade restart.
+      mkdir "$stage/restore"
+      for file in "${config[@]}"; do cp -p "$work/$file" "$stage/restore/$file"; done
+    fi
+  elif [[ $scope == core || $scope == code ]]; then
+    unpack_backup "$archive" "$scope"
+    local marker=.zugoid-version
+    if [[ $scope == core ]]; then marker=./.zugoid-version; fi
+    [[ $(tar -xOf "$stage/restore/$scope.tar" "$marker") == "$version" ]] || fail 'The workerd volume version does not match the installed release.'
+  fi
   rm -rf -- "$work"
   backup_work='' backup_partial=''
-  if [[ $# -gt 0 && $scope == full ]]; then
-    # A fallback can be as large as the live volumes. Verify the compressed
-    # stream in place. Only extract the full copy if rollback is needed.
-    gzip -t "$archive"
-  elif [[ $# -gt 0 ]]; then
-    # Stay stopped until the new release starts. Check the saved checkpoint
-    # before applying anything and keep it ready for offline rollback.
-    unpack_backup "$archive" "$scope"
-    [[ $(tar -xOf "$stage/restore/$scope.tar" .zugoid-version) == "$version" ]] || fail 'The workerd volume version does not match the installed release.'
-  fi
   backup_result=$archive
   if [[ $# == 0 ]]; then say "Backup: $archive"; else say "Backup ($scope): $archive"; fi
   # Rotation is explicit, restricted to this installation's separate backup directory.
@@ -612,7 +645,7 @@ unpack_backup() {
   done < <(tar -tzf "$archive")
   [[ -z $(tar -tvzf "$archive" | awk 'substr($0,1,1)!="-" && substr($0,1,1)!="d"') ]] || fail 'Backup contains links or special files'
   tar -xzf "$archive" --no-same-owner -C "$stage/restore"
-  (cd "$stage/restore"; sha256sum --check --status SHA256SUMS) || fail 'Backup checksum verification failed'
+  (cd "$stage/restore"; sha256sum -c SHA256SUMS >/dev/null) || fail 'Backup checksum verification failed'
   for entry in .env .zugoid-managed zugoid-compose.yml compose.vps.yml Caddyfile Caddyfile.vps zugoid-release.json zugoid "${required[@]}"; do [[ -f $stage/restore/$entry ]] || fail "Incomplete backup: $entry"; done
   grep -Fxq "ZUGOID_RUNTIME='workerd'" "$stage/restore/.env" || fail 'Backup requires a workerd VPS installation.'
 }
@@ -638,35 +671,34 @@ restore_files() {
   for file in .env .zugoid-managed zugoid-compose.yml compose.vps.yml Caddyfile Caddyfile.vps zugoid-release.json zugoid; do install -m 600 "$stage/restore/$file" "$dir/$file"; done
   chmod 700 "$dir/zugoid"
 }
+restart_release() {
+  # The existing volume is already owned by workerd. Running workerd-perms
+  # again here would recursively chown every file during the restart.
+  local -a services=(zugoid gateway)
+  if [[ $(get_env ZUGOID_MANAGED_LIVEKIT) == true ]]; then services+=(livekit); fi
+  compose_up --no-deps "${services[@]}"
+}
 rollback() {
-  local scope=$1 key
-  say "Upgrade failed; restoring the previous image, configuration and $scope checkpoint." >&2
-  if [[ $scope == full ]]; then unpack_backup "$backup_result"; fi
-  # Use the backed-up Compose even when the failed release has invalid config.
+  local scope=$1
+  say "Upgrade failed. Recovering the previous release with the last committed writes." >&2
+  # Use the previous Compose even when the failed release has invalid config.
   restore_files
   compose down --remove-orphans >/dev/null
   check_owned_volumes
   load_installation
-  if [[ $scope == full ]]; then
-    for key in "${volume_keys[@]}"; do docker volume rm "${project}_$key" >/dev/null; done
-    restore_volumes
-  else
-    # Extract and validate before swapping directories on the same volume.
-    docker run --rm -i --network none --read-only --mount "type=volume,src=${project}_workerd-data,dst=/data" alpine:3.24 sh -ec '
-      cd "$1"
-      tmp=$(mktemp -d .rollback-XXXXXXXX)
-      tar -C "$tmp" -xf -
-      test -s "$tmp/.zugoid-version"
-      if [ "$2" = core ]; then
-        test -d "$tmp/d1"
-        mv d1 "$tmp/failed"
-        mv "$tmp/d1" d1 || { mv "$tmp/failed" d1; exit 1; }
-      fi
-      mv "$tmp/.zugoid-version" .zugoid-version
-      rm -rf "$tmp"
-    ' rollback /data "$scope" < "$stage/restore/$scope.tar"
+  if [[ $scope != code ]]; then
+    guard_request rollback restored 3600 || fail "D1 rollback failed. Server stopped. Keep the live volumes and $backup_result for recovery."
+    close_guard
   fi
-  compose_up
+  # The online archive predates cutover. Never replace newer R2, KV, Data
+  # or gateway volumes when reversing a Server D1 migration.
+  docker run --rm --network none --read-only --user 10001:10001 \
+    --mount "type=volume,src=${project}_workerd-data,dst=/data" alpine:3.24 sh -ec '
+      printf "%s\n" "$2" > "$1/.zugoid-version.new"
+      mv "$1/.zugoid-version.new" "$1/.zugoid-version"
+    ' rollback /data "$version"
+  rm -f "$dir/.zugoid-switch/hold"
+  restart_release
   health "$version"
   say "Recovered $version. Backup retained at $backup_result" >&2
 }
@@ -692,7 +724,7 @@ After=docker.service network-online.target
 Type=oneshot
 Environment=ZUGOID_DIR=$dir
 ExecStart=/usr/local/bin/zugoid host-update
-TimeoutStartSec=3h
+TimeoutStartSec=infinity
 UNIT
   cat > "$stage/$unit.timer" <<UNIT
 [Unit]
@@ -842,21 +874,39 @@ apply_upgrade() {
   ensure_docker
   docker load -i "$stage/zugoid-runtime-linux-amd64.tar.gz" >/dev/null
   [[ $(docker image inspect "zugoid-vps:$pinned_version" --format '{{.Os}}/{{.Architecture}}') == linux/amd64 ]] || fail 'Runtime image architecture mismatch'
-  # Fetch the helper before stopping the Server; backup/rollback work offline.
-  docker image inspect alpine:3.24 >/dev/null 2>&1 || docker pull alpine:3.24 >/dev/null
-  local scope
+  # Resolve the gateway image from the verified release before restarting.
+  local scope gateway_image
+  gateway_image=$(awk '$1 == "image:" && $2 ~ /^caddy:/ {print $2}' "$stage/zugoid-compose.yml")
+  [[ -n $gateway_image && $gateway_image != *$'\n'* ]] || fail 'Cannot identify the release gateway image.'
+  docker image inspect "$gateway_image" >/dev/null 2>&1 || docker pull "$gateway_image" >/dev/null
+  if [[ $(get_env ZUGOID_MANAGED_LIVEKIT) == true ]]; then
+    docker image inspect "zugoid-vps-livekit:$pinned_version" >/dev/null || fail 'Missing bundled LiveKit image.'
+  fi
+  mkdir -p "$dir/.zugoid-switch"
+  [[ ! -e $dir/.zugoid-switch/hold ]] || fail 'Unfinished upgrade. Inspect the installation before retrying.'
   scope=$(upgrade_scope)
-  [[ -z ${ZUGOID_HOST_UPDATE_ID:-} ]] || host_report "$ZUGOID_HOST_UPDATE_ID" updating
   backup_stack "$scope"
-  # An earlier release has no updater token; the Server gets it with this release.
-  ensure_host_token
+  if [[ $scope != code ]]; then start_guard; fi
+  [[ -z ${ZUGOID_HOST_UPDATE_ID:-} ]] || host_report "$ZUGOID_HOST_UPDATE_ID" updating
+  restart_needed=true
+  compose stop >/dev/null
+  if [[ $scope != code ]]; then
+    guard_request pin pinned || fail 'Could not pin the pre-migration D1 state. Restarting the existing Server.'
+  fi
+  # Keep client traffic out until discovery and LiveKit checks pass.
+  touch "$dir/.zugoid-switch/hold"
   restart_needed=false
   local result
   set +e
-  (trap - EXIT; set -e; apply_files; compose_up; health)
+  (trap - EXIT; set -e; ensure_host_token; apply_files; restart_release; health)
   result=$?
   set -e
   if [[ $result != 0 ]]; then rollback "$scope"; fail 'Upgrade did not succeed; previous Server restored.'; fi
+  rm -f "$dir/.zugoid-switch/hold"
+  if [[ $scope != code ]]; then
+    guard_request commit released || say 'The new release is healthy but the rollback reader exited early.' >&2
+    close_guard
+  fi
   install -m 700 "$dir/zugoid" /usr/local/bin/zugoid
   enable_host_updater
   say "Upgraded $version -> $pinned_version; backup: $backup_result"
@@ -1005,7 +1055,7 @@ uninstall_server() {
   check_owned_volumes
   if [[ $backup == true ]]; then
     if [[ $purge == true ]]; then
-      backup_stack full
+      backup_stack purge
       restart_needed=false
     else
       backup_stack
@@ -1343,7 +1393,7 @@ main() {
   asset_pins='@@ASSET_PINS@@'
   local -ar volume_keys=(workerd-data caddy-data caddy-config)
   # State outlives main so EXIT can restart a stack if backup was interrupted.
-  dir=${ZUGOID_DIR:-/opt/zugoid} project='' version='' os='' codename='' base='' stage='' online_view=false restart_needed=false backup_result='' backup_work='' backup_partial=''
+  dir=${ZUGOID_DIR:-/opt/zugoid} project='' version='' os='' codename='' base='' stage='' guard_pid='' online_view=false restart_needed=false backup_result='' backup_work='' backup_partial=''
   channel=${ZUGOID_CHANNEL:-stable} backup_dir=${ZUGOID_BACKUP_DIR:-} command=${1:-}
   local option
   [[ $channel == stable || $channel == prerelease ]] || fail 'ZUGOID_CHANNEL must be stable or prerelease'

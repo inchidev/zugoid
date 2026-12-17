@@ -8,6 +8,7 @@ import sqlite3
 import stat
 import struct
 import sys
+import tempfile
 import time
 from contextlib import ExitStack, closing
 from pathlib import Path
@@ -36,7 +37,7 @@ def read_transaction(stack, path):
     return db
 
 
-def save_database(db, path):
+def save_database(db, path, destination=VIEW):
     # Pin one WAL read transaction so a busy writer cannot restart the backup
     # forever. Close it before checking the copy or reading any large files.
     deadline = time.monotonic() + 30
@@ -48,7 +49,7 @@ def save_database(db, path):
         elif status != sqlite3.SQLITE_DONE and time.monotonic() > deadline:
             raise TimeoutError(f"Busy database at {path}")
 
-    target = VIEW / path.relative_to(LIVE)
+    target = destination / path.relative_to(LIVE)
     target.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(target)) as copy:
         db.backup(copy, pages=256, progress=progress)
@@ -136,9 +137,7 @@ def capture_r2_and_d1():
         for path in dirty:
             mirror(path)
         with ExitStack() as stack:
-            databases = [(read_transaction(stack, p), p) for p in (LIVE / "d1/D1Database").glob("*.sqlite")]
-            if not any(p.name != "metadata.sqlite" for _, p in databases):
-                raise ValueError("Missing workerd D1 database")
+            databases = [(read_transaction(stack, p), p) for p in d1_paths()]
             dirty = set(changes())
             if dirty:
                 continue
@@ -170,19 +169,80 @@ def validate_r2():
                     raise ValueError(f"Invalid blob at {path}")
 
 
-def capture():
-    # Keep gateway secrets out of the workerd volume.
-    for key in ("caddy-data", "caddy-config"):
-        shutil.copytree("/" + key, "/gateway/" + key, symlinks=True)
+def d1_paths():
+    paths = list((LIVE / "d1/D1Database").glob("*.sqlite"))
+    if not any(p.name != "metadata.sqlite" for p in paths):
+        raise ValueError("Missing workerd D1 database")
+    return paths
+
+
+def exchange(left, right):
+    # Linux renameat2(RENAME_EXCHANGE) on the same Docker volume. Both paths
+    # survive a failed exchange and the live D1 directory is never absent.
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.renameat2(-100, os.fsencode(left), -100, os.fsencode(right), 2) != 0:
+        raise OSError(ctypes.get_errno(), f"Cannot exchange {left} and {right}")
+
+
+def before_migration(version):
+    # The archive may predate the last request. A WAL reader at cutover
+    # preserves those commits while the candidate runs its migrations.
+    for path in d1_paths():
+        with ExitStack() as stack:
+            db = read_transaction(stack, path)
+            if db.execute("PRAGMA journal_mode").fetchone() != ("wal",):
+                raise ValueError("Online migration rollback requires D1 in WAL mode")
+    with tempfile.TemporaryDirectory(dir=LIVE, prefix=".probe-") as tmp:
+        left, right = Path(tmp) / "left", Path(tmp) / "right"
+        left.mkdir()
+        right.mkdir()
+        exchange(left, right)
+    print("ready", flush=True)
+    if sys.stdin.readline().strip() != "pin":
+        return
+    with ExitStack() as stack:
+        if (LIVE / ".zugoid-version").read_text().strip() != version:
+            raise ValueError("Volume version changed during backup")
+        readers = [(read_transaction(stack, path), path) for path in d1_paths()]
+        print("pinned", flush=True)
+        action = sys.stdin.readline().strip()
+        if action == "commit":
+            print("released", flush=True)
+            return
+        if action != "rollback":
+            return
+        # The candidate is now stopped. Materialize only on failure. Never
+        # overwrite live data with a potentially older online archive.
+        target = Path(tempfile.mkdtemp(dir=LIVE, prefix=".rollback-"))
+        for db, path in readers:
+            save_database(db, path, target)
+        exchange(LIVE / "d1", target / "d1")
+        shutil.rmtree(target)
+    print("restored", flush=True)
+
+
+def capture(version, scope):
+    if scope == "full":
+        # Keep gateway secrets out of the workerd volume.
+        for key in ("caddy-data", "caddy-config"):
+            shutil.copytree("/" + key, "/gateway/" + key, symlinks=True)
     # Use workerd's uid even when SQLite needs to create a WAL index.
     os.setgroups([])
     os.setgid(10001)
     os.setuid(10001)
     os.umask(0o077)
-    VIEW.mkdir(parents=True)
     regular(LIVE / ".zugoid-version")
-    if (LIVE / ".zugoid-version").read_text().strip() != sys.argv[1]:
+    if (LIVE / ".zugoid-version").read_text().strip() != version:
         raise ValueError("Unexpected workerd volume version")
+    if scope == "guard":
+        return before_migration(version)
+    VIEW.mkdir(parents=True)
+    if scope == "core":
+        shutil.copy2(LIVE / ".zugoid-version", VIEW / ".zugoid-version")
+        for path in d1_paths():
+            with ExitStack() as stack:
+                save_database(read_transaction(stack, path), path)
+        return
     capture_r2_and_d1()
     for directory, children, files in LIVE.walk(on_error=lambda error: sys.exit(str(error))):
         base = directory.relative_to(LIVE)
@@ -206,4 +266,4 @@ def capture():
     validate_r2()
 
 
-capture()
+capture(sys.argv[1], sys.argv[2])

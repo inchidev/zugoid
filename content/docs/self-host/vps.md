@@ -145,7 +145,7 @@ The CLI verifies the configuration, loads the published runtime and restores eac
 
 ## Upgrade
 
-The Owner updates the Server from **Server settings → Deployment → Updates**: choose a newer release and select **Back up and update**. A small updater the installer adds to the VPS (a systemd timer, `zugoid-updater-<project>`) asks the Server every half minute whether an update was requested, and runs the same upgrade as the command below. Settings shows its progress; the Server is offline for a few minutes while it restarts. The updater talks only to its own Server, with a token kept in `.env`, and installs only a published release the Owner chose. On a host without systemd, or to update from the terminal:
+The Owner updates the Server from **Server settings → Deployment → Updates**: choose a newer release and select **Back up and update**. A small updater the installer adds to the VPS (a systemd timer, `zugoid-updater-<project>`) asks the Server every half minute whether an update was requested, and runs the same upgrade as the command below. Settings shows progress. The Server keeps serving requests during backup and verification. It goes offline when the new version starts, applies any migrations and passes its health checks. The updater talks only to its own Server, with a token kept in `.env`, and installs only a published release the Owner chose. On a host without systemd, or to update from the terminal:
 
 ```bash
 sudo zugoid upgrade                                         # latest stable release
@@ -158,14 +158,16 @@ An upgrade:
 2. Downloads the selected release's installer and verifies it.
 3. Refuses a downgrade.
 4. Verifies and loads the new runtime image.
-5. Stops the stack and saves a verified checkpoint.
-6. Starts the new version and checks it.
+5. Saves and checks the checkpoint while the current Server is still online. A backup failure cancels the update before restart.
+6. Restarts into the new version and checks it before reopening access.
 
-For compatible releases the checkpoint contains the previous configuration, CLI and workerd version marker. When the Server schema changes it also includes the stopped D1 directory. Both paths skip file contents and separate Data databases. These archives rotate separately under `checkpoints/`. Use `sudo zugoid backup` to make a full backup for `zugoid restore`.
+For compatible releases the checkpoint contains the previous configuration, CLI and workerd version marker. When the Server schema changes it also includes an online SQLite copy of D1. Both paths skip file contents and separate Data databases. These archives rotate separately under `checkpoints/`. Use `sudo zugoid backup` to make a full backup for `zugoid restore`.
 
-If the storage layout changes or either release lacks compatibility information, the updater backs up all three volumes. You can also request this with `sudo env ZUGOID_FULL_UPDATE_BACKUP=true zugoid upgrade`.
+If the storage layout changes or either release lacks compatibility information, the updater backs up all three volumes online. A large full archive can take hours and needs space for both the uncompressed and compressed data. You can also request this with `sudo env ZUGOID_FULL_UPDATE_BACKUP=true zugoid upgrade`.
 
-If startup or discovery fails, the updater stops the failed stack, restores the previous configuration and the saved paths, then checks the old version again. The old image stays on the machine. Expect a short outage, because a single node restarts. If the rollback itself fails, the backup is kept and the command fails; read `zugoid logs` before you change anything else.
+For schema and full updates, the updater keeps a SQLite read transaction open from the last write before migration. If startup or discovery fails, it can recover D1 from that point, including changes made during backup. It restores the prior configuration and starts the previous image. Files and separate Data databases stay in place. A failed update can take longer to recover than a successful restart.
+
+If the host loses power or the rollback reader fails, the online archive may predate the last writes. Preserve the live volumes and the archive. Check `zugoid logs` before choosing a recovery point.
 
 A Server installed before 0.3.0 has no updater yet: run `sudo zugoid upgrade` once, and every later update can come from Settings. Updates never install on their own; the Owner chooses each one.
 
