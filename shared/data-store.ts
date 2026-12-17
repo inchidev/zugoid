@@ -26,7 +26,10 @@ export interface StoreRpc {
   drop(id: string, fieldId?: string): Promise<void>
   snapshot(): Promise<StoreSnapshot>
   chunk(revision: number, table: string, after: string): Promise<StoreChunk>
-  restore(part: number, payload: string): Promise<number>
+  revision(): Promise<number>
+  progress(storeId: string, key: string): Promise<number>
+  fence(revision: number, storeId: string, key: string): Promise<boolean>
+  restore(first: number, payloads: string[], storeId: string, key: string): Promise<number>
 }
 
 /** Row addresses carry their routing key. They never convey authority. */

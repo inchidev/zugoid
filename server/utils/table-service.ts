@@ -44,6 +44,8 @@ export async function createTable(env: ZugoidEnv, authorization: AuthorizationCo
       .bind(storeId, spaceId).first<{ id: string }>()
     if (!parent) fail(404, 'not_found', 'Database not found')
     authorizeResource(authorization, 'databases', parent.id)
+    if (await env.DB.prepare("SELECT 1 FROM data_stores WHERE id=? AND storage_key LIKE 'restore:%'").bind(storeId).first())
+      fail(409, 'restore_pending', 'Restore the database before adding a table.')
   }
   const fields: Array<DatabaseFieldDTO & { slot: string }> = []
   for (const [index, field] of body.fields.entries()) {

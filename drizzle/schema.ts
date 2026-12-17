@@ -1037,6 +1037,8 @@ export const auditLog = sqliteTable('audit_log', {
 export const dataStores = sqliteTable('data_stores', {
   id: text('id').primaryKey(),
   storageKey: text('storage_key').notNull(),
+  // Changes only for D1 pages, queued patches and catalog schema, never for standalone rows.
+  catalogRevision: text('catalog_revision').notNull().default('initial'),
 })
 
 /** The first table's id is also its store id. Sibling tables retain independent grants. */
@@ -1054,13 +1056,6 @@ export const dataStoreChanges = sqliteTable('data_store_changes', {
   patch: text('patch'),
   removed: integer('removed').notNull().default(0),
 }, table => [index('data_store_changes_pending').on(table.tableId, table.seq)])
-
-/** Empty on a live Server. A logical backup populates this queue on restore only. */
-export const dataRestorePages = sqliteTable('data_restore_pages', {
-  storeId: text('store_id').notNull().references(() => dataStores.id, { onDelete: 'cascade' }),
-  part: integer('part').notNull(),
-  payload: text('payload').notNull(),
-}, table => [primaryKey({ columns: [table.storeId, table.part] })])
 
 /** Table catalog shared by Data, Apps, agents and MCP. */
 export const databaseDefinitions = sqliteTable('database_definitions', {
@@ -2125,7 +2120,6 @@ export const schema = {
   dataStores,
   dataStoreTables,
   dataStoreChanges,
-  dataRestorePages,
   databaseDefinitions,
   databaseFields,
   dataItems,

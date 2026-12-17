@@ -41,8 +41,8 @@ export async function listDataTrash(env: ZugoidEnv, auth: AuthorizationContext):
       `SELECT 'item' AS type,id,title,COALESCE(database_id,id) AS resourceId,deleted_at AS deletedAt FROM data_items WHERE deleted_at IS NOT NULL AND ${permittedItemSql(auth)}`,
     ).all<DataTrashEntry>()
   ).results
-  const tables = await env.DB.prepare(`SELECT table_id AS id FROM data_store_tables JOIN database_definitions ON id=table_id
-    WHERE space_id IN (${spaces}) AND deleted_at IS NULL`).all<{ id: string }>()
+  const tables = await env.DB.prepare(`SELECT table_id AS id FROM data_store_tables JOIN database_definitions ON database_definitions.id=table_id
+    JOIN data_stores s ON s.id=store_id WHERE s.storage_key NOT LIKE 'restore:%' AND space_id IN (${spaces}) AND deleted_at IS NULL`).all<{ id: string }>()
   for (const { id } of tables.results) {
     if (!resourceAllowed(auth, 'databases', id)) continue
     const db = await openTable(env, id)

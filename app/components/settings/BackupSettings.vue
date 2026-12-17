@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DatabaseRestore from './DatabaseRestore.vue'
 import type { Form, FormSubmitEvent } from '@nuxt/ui'
 import * as z from 'zod'
 import type { BackupDestinationDTO, BucketBackupResultDTO } from '~~/shared/backups'
@@ -180,7 +181,7 @@ onMounted(load)
 <template>
   <div>
     <h1 class="text-xl font-semibold text-highlighted">Backups</h1>
-    <p class="mt-1 text-sm text-muted">Create a manual server archive.</p>
+    <p class="mt-1 text-sm text-muted">Back up this Server or restore one Data database.</p>
 
     <UAlert v-if="!filesEnabled" class="mt-5" color="warning" title="Backups are disabled" description="Ask the server operator to configure file storage for this server, then reload." />
     <div class="mt-8 rounded-lg border border-default bg-elevated p-5">
@@ -191,7 +192,7 @@ onMounted(load)
         <div class="min-w-0">
           <p class="font-medium text-highlighted">Download to this device</p>
           <p class="mt-1 text-sm leading-6 text-muted">
-            Download a TAR containing a logical D1 export and every object currently stored in R2.
+            Download a TAR with the Server catalog, separate Data snapshots and stored files.
           </p>
         </div>
       </div>
@@ -208,6 +209,8 @@ onMounted(load)
         <UButton type="submit" label="Download backup" :disabled="!filesEnabled" trailing-icon="i-ph-download-simple" />
       </form>
     </div>
+
+    <DatabaseRestore :server-id="serverId" />
 
     <div class="mt-5 rounded-lg border border-default bg-elevated p-5">
       <div class="flex items-start gap-3">
@@ -351,7 +354,7 @@ onMounted(load)
       color="neutral"
       variant="subtle"
       title="Archive scope"
-      description="Backups contain messages, authentication records, and R2 files. Environment secrets, live Durable Object state, KV tickets, and external RealtimeKit data are not included. Preserve AUTH_SECRET separately."
+      description="Archives include messages, authentication records, Data snapshots and files. Preserve AUTH_SECRET separately to verify snapshots and decrypt stored credentials. Other live Durable Object state, KV tickets and external RealtimeKit data are excluded."
     />
   </div>
 </template>

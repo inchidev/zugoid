@@ -152,3 +152,38 @@ BEGIN
  UPDATE data_store_tables SET root_count=root_count-1 WHERE table_id=OLD.database_id AND OLD.parent_id IS NULL AND OLD.deleted_at IS NULL;
  UPDATE data_store_tables SET root_count=root_count+1 WHERE table_id=NEW.database_id AND NEW.parent_id IS NULL AND NEW.deleted_at IS NULL;
 END;
+--> statement-breakpoint
+CREATE TRIGGER data_catalog_page_insert AFTER INSERT ON data_store_changes
+BEGIN
+ UPDATE data_stores SET catalog_revision=lower(hex(randomblob(16))) WHERE id=(SELECT store_id FROM data_store_tables WHERE table_id=NEW.table_id);
+END;
+--> statement-breakpoint
+CREATE TRIGGER data_catalog_page_delete AFTER DELETE ON data_store_changes
+BEGIN
+ UPDATE data_stores SET catalog_revision=lower(hex(randomblob(16))) WHERE id=(SELECT store_id FROM data_store_tables WHERE table_id=OLD.table_id);
+END;
+--> statement-breakpoint
+CREATE TRIGGER data_catalog_field_insert AFTER INSERT ON database_fields
+BEGIN
+ UPDATE data_stores SET catalog_revision=lower(hex(randomblob(16))) WHERE id=(SELECT store_id FROM data_store_tables WHERE table_id=NEW.database_id);
+END;
+--> statement-breakpoint
+CREATE TRIGGER data_catalog_field_update AFTER UPDATE ON database_fields
+BEGIN
+ UPDATE data_stores SET catalog_revision=lower(hex(randomblob(16))) WHERE id=(SELECT store_id FROM data_store_tables WHERE table_id=NEW.database_id);
+END;
+--> statement-breakpoint
+CREATE TRIGGER data_catalog_field_delete AFTER DELETE ON database_fields
+BEGIN
+ UPDATE data_stores SET catalog_revision=lower(hex(randomblob(16))) WHERE id=(SELECT store_id FROM data_store_tables WHERE table_id=OLD.database_id);
+END;
+--> statement-breakpoint
+CREATE TRIGGER data_catalog_table_insert AFTER INSERT ON data_store_tables
+BEGIN
+ UPDATE data_stores SET catalog_revision=lower(hex(randomblob(16))) WHERE id=NEW.store_id;
+END;
+--> statement-breakpoint
+CREATE TRIGGER data_catalog_table_delete AFTER DELETE ON data_store_tables
+BEGIN
+ UPDATE data_stores SET catalog_revision=lower(hex(randomblob(16))) WHERE id=OLD.store_id;
+END;

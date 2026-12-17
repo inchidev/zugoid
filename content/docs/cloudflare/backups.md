@@ -64,8 +64,20 @@ A bucket chosen here is for manual backups. It does not replace the backups buck
 
 Backups are never deleted with a Server. When you [remove a Server](remove-a-server.md), keep its backups bucket and any downloaded archives until you are sure you no longer need them.
 
-## Restoring
+## Restore a Data database
 
-A logical restore stages Data snapshots in D1. Allow enough space for the combined snapshots and the Server's own data. Open each database to load its tables into fresh SQLite storage. Large restores may need several retries. The Server removes the temporary pages once recovery finishes.
+The Owner can recover one database from a Zugoid TAR that contains separate Data snapshots. Keep the original `AUTH_SECRET` and use the same Server UUID. If the archive is in a bucket, download it first.
 
-Restore means bringing the Server's data back into new, isolated resources and checking that the same UUID, Accounts, Roles, messages and files are there. There is no restore button in Settings, and updates never roll data back automatically. If you might need to recover a Server, keep its archives and do not delete its original Worker, which holds `AUTH_SECRET`. See [Files and backups](../concepts/files-and-backups.md).
+1. Pause edits to the database. Keep enough space for a second copy of that database.
+2. Open **Server settings → Deployment → Backups**. Under **Restore a database**, select **Choose TAR**.
+3. Choose the database by its table names and check the backup date. Select **Restore database**.
+4. If the database is already live, confirm **Replace database** only if you want to discard newer records and edits in those tables. The existing database stays readable until the replacement is ready.
+5. Check the records after **Database restored** appears. Repeat for another database as needed.
+
+The browser reads the index locally and sends only the chosen database. The Server checks each signed part and writes it directly to a separate SQLite database. If interrupted, select the same TAR again to continue. Inactive temporary copies are eligible for cleanup after seven days. Changes to the live database during upload require restarting with the current state.
+
+All tables in the selected database switch together. Other databases, Accounts, messages, files, page bodies and permissions stay in place. If the field schema or attached pages have changed since the backup, recover the matching Server catalog in an isolated environment first.
+
+## Restore a whole Server
+
+Restore the catalog from `database/*.sql` and files from `r2/` into isolated resources as described in the archive's README. Keep the original Server UUID and `AUTH_SECRET`. Sign in as Owner and restore the Data databases from the same TAR in any order. Each becomes available as soon as it finishes. Verify Accounts, Roles, messages and files separately. Updates never roll data back automatically. See [Files and backups](../concepts/files-and-backups.md).

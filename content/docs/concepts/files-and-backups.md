@@ -31,19 +31,19 @@ If a Server has no file storage at all, uploads and full backups fail with "File
 The Server's own backup (**Server settings → Deployment → Backups**) is a TAR archive with:
 
 - A logical export of D1, including messages, authentication records, Roles and the Data catalog.
-- Schema and row snapshots for Data tables. Recovery temporarily stages these snapshots in the destination Server database. Check available space there before restoring a large catalog. Pause edits during backup. If a database changes during its export, the backup stops and you should retry.
+- A separate signed snapshot for each Data database. All its tables restore together into new SQLite storage. The Server catalog keeps the reference to the active copy. Pause edits during backup. If a database changes during its export, retry the backup.
 - The live files (R2 objects, or KV file payloads on Basic storage).
 - A summary of table, row, object and byte counts.
 
 It does **not** contain:
 
 - Environment secrets, including `AUTH_SECRET`.
-- Live Durable Object state.
+- Other live Durable Object state.
 - KV connection tickets.
 - Data held by external providers, such as RealtimeKit.
 
 > [!IMPORTANT]
-> Keep the original `AUTH_SECRET` (and any provider secrets) safe and separate from the archive. Stored credentials, such as model provider keys, backup keys and the Server's push notification identity, are encrypted with it. A restore with a different secret cannot decrypt them.
+> Keep the original `AUTH_SECRET` (and any provider secrets) safe and separate from the archive. Stored credentials, such as model provider keys, backup keys and the Server's push notification identity, are encrypted with it. A restore with a different secret cannot decrypt them or verify Data snapshots.
 
 ## Where Backups go
 
@@ -59,7 +59,7 @@ On a VPS, `zugoid backup` archives the whole installation, including `.env` and 
 - Removing a Server never deletes its backup bucket or backup archives.
 - Restoring a backup brings back the same Server UUID, Accounts, Roles, messages and files.
 
-Updates make a verified backup first. See [Releases and updates](releases-and-updates.md).
+To restore one database from a TAR, see [Restore a Data database](../cloudflare/backups.md#restore-a-data-database). Updates make a verified backup first. See [Releases and updates](releases-and-updates.md).
 
 ## Related
 

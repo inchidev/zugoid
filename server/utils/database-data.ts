@@ -165,6 +165,8 @@ export async function requireDatabase(env: ZugoidEnv, id: string, writable = fal
   ).bind(id).first<DefinitionRow>()
   if (!database || (authorization && spaceResourceDenied(authorization, 'databases', id))) fail(404, 'not_found', 'Database not found')
   if (writable && database.archivedAt) fail(409, 'database_archived', 'Restore the database before changing it')
+  if (writable && await env.DB.prepare("SELECT 1 FROM data_stores WHERE id=? AND storage_key LIKE 'restore:%'").bind(database.storeId ?? id).first())
+    fail(409, 'restore_pending', 'Restore the database before changing it.')
   return database
 }
 

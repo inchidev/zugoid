@@ -829,7 +829,7 @@ try {
     ids.alpha,
   )
   assert.deepEqual(restored.prepare('PRAGMA foreign_key_check').all(), [])
-  await verifyDataRecovery(restored)
+  await verifyDataRecovery(restored, new Blob([await readFile(archive)]))
   assert.equal(restored.prepare('SELECT credential_json FROM mcp_outbound_connections WHERE id=?').get(outboundMcp.connectionId).credential_json, outboundMcp.credentialJson)
   assert.ok(restored.prepare('SELECT s.untrusted_at FROM agent_sessions s JOIN agent_runs r ON r.session_id=s.id WHERE r.id=?').get(outboundMcp.runId).untrusted_at)
   assert.equal(restored.prepare('SELECT credential_json AS credential FROM git_connections WHERE id=?').get(gitFixture.connectionId).credential, gitFixture.credentialJson)

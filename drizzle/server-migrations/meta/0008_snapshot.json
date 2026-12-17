@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "3ba92e47-7b1c-4b3d-a1eb-d2827036662f",
+  "id": "3d60dd1a-9030-4f2b-b78b-dd03b43c2529",
   "prevId": "bc4b6612-aba6-441f-88ed-da022c121057",
   "tables": {
     "account_recovery": {
@@ -6426,59 +6426,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "data_restore_pages": {
-      "name": "data_restore_pages",
-      "columns": {
-        "store_id": {
-          "name": "store_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "part": {
-          "name": "part",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "payload": {
-          "name": "payload",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "data_restore_pages_store_id_data_stores_id_fk": {
-          "name": "data_restore_pages_store_id_data_stores_id_fk",
-          "tableFrom": "data_restore_pages",
-          "tableTo": "data_stores",
-          "columnsFrom": [
-            "store_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "data_restore_pages_store_id_part_pk": {
-          "columns": [
-            "store_id",
-            "part"
-          ],
-          "name": "data_restore_pages_store_id_part_pk"
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "data_store_changes": {
       "name": "data_store_changes",
       "columns": {
@@ -6631,6 +6578,14 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
+        },
+        "catalog_revision": {
+          "name": "catalog_revision",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'initial'"
         }
       },
       "indexes": {},

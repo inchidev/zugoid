@@ -375,6 +375,7 @@ export const ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
   'servers/[id]/backup-destination/test.post': onServer('backup-destination-test.create'),
   'servers/[id]/backup-to-bucket.post': onServer('backup-to-bucket.create'),
   'servers/[id]/backup.post': onServer('backup.create'),
+  'servers/[id]/restore-data.post': onServer('restore-data.create'),
   'servers/[id]/boards.get': inActiveSpace('boards.read'),
   'servers/[id]/boards.post': inActiveSpace('boards.create'),
   'servers/[id]/boards/reorder.patch': inActiveSpace('boards-reorder.update'),

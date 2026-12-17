@@ -12,6 +12,18 @@ export class DataSqlite {
     return this.storage.kv.get<StoreSnapshot>('schema') ?? { revision: 0, tables: [] }
   }
 
+  // Refuse stale writes between the last revision check and the catalog swap.
+  // A lost response cannot leave the old database frozen permanently.
+  fence(revision: number) {
+    if (this.state().revision !== revision) return false
+    this.storage.kv.put('fence', Date.now() + 60_000)
+    return true
+  }
+
+  private writable() {
+    if ((this.storage.kv.get<number>('fence') ?? 0) > Date.now()) throw new Error('Switching database. Reload and retry.')
+  }
+
   private createTable(table: StoreTable) {
     const name = physical(table)
     this.sql.exec(`CREATE TABLE ${name}(id TEXT PRIMARY KEY, database_id TEXT, parent_id TEXT, deleted_at TEXT,
@@ -94,6 +106,7 @@ export class DataSqlite {
         this.write(name, cols, values)
       }
       if (dirty) {
+        this.writable()
         state.revision++
         this.storage.kv.put('schema', state)
       }
@@ -106,6 +119,7 @@ export class DataSqlite {
       const state = this.state()
       const table = state.tables.find(t => t.id === id)
       if (!table || table.cursor !== null) throw new Error('Table not ready')
+      this.writable()
       const result = change(physical(table), table)
       state.revision++
       this.storage.kv.put('schema', state)
@@ -219,6 +233,7 @@ export class DataSqlite {
 
   drop(id: string, fieldId?: string) {
     this.storage.transactionSync(() => {
+      this.writable()
       const state = this.state()
       const table = state.tables.find(t => t.id === id)
       if (!table) return
@@ -246,41 +261,46 @@ export class DataSqlite {
     const keys = [...metadata, ...table.fields.map(f => fieldColumn(f.id))]
     const rows: Scalar[][] = []
     let bytes = 0
-    for (const row of this.sql.exec<StoreRow>(`SELECT * FROM ${physical(table)} WHERE id > ? ORDER BY id LIMIT 500`, after)) {
+    for (const row of this.sql.exec<StoreRow>(`SELECT * FROM ${physical(table)} WHERE id > ? ORDER BY id LIMIT 1000`, after)) {
       const values = keys.map(k => row[k] ?? null)
       rows.push(values)
       bytes += JSON.stringify(values).length
-      if (bytes >= 32000) break
+      if (bytes >= 256000) break
     }
     return { table: id, rows }
   }
 
-  // A restored catalog always names a fresh object. Progress and rows commit together.
-  restore(part: number, payload: string) {
+  progress() { return this.storage.kv.get<number>('next') ?? 0 }
+
+  // Signed, ordered parts go directly into the destination database. A retry
+  // observes either the whole previous batch or none of it, even after eviction.
+  restore(first: number, payloads: string[]) {
     return this.storage.transactionSync(() => {
-      const next = this.storage.kv.get<number>('next') ?? 0
-      if (next !== part) return next
-      if (part === 0) {
-        if (this.storage.kv.get('schema')) throw new Error('Recovery target already in use')
-        const state = JSON.parse(payload) as StoreSnapshot
-        for (const table of state.tables) {
-          table.seq = 0
-          this.createTable(table)
-          for (const field of table.fields) this.addField(table, field)
+      const next = this.progress()
+      if (first !== next) return next
+      let state = this.state()
+      for (const [index, payload] of payloads.entries()) {
+        if (first + index === 0) {
+          if (this.storage.kv.get('schema')) throw new Error('Recovery target already in use')
+          state = JSON.parse(payload) as StoreSnapshot
+          for (const table of state.tables) {
+            table.seq = 0
+            this.createTable(table)
+            for (const field of table.fields) this.addField(table, field)
+          }
+          this.storage.kv.put('schema', state)
+          continue
         }
-        this.storage.kv.put('schema', state)
-      }
-      else {
         const chunk = JSON.parse(payload) as StoreChunk
-        const table = this.state().tables.find(t => t.id === chunk.table)!
+        const table = state.tables.find(t => t.id === chunk.table)
+        if (!table) throw new Error('Unknown backup table')
         const keys = [...metadata, ...table.fields.map(f => fieldColumn(f.id))]
-        for (const row of chunk.rows) {
-          if (row.length !== keys.length || typeof row[0] !== 'string') throw new Error('Invalid Data backup row')
-          this.write(physical(table), keys, row)
-        }
+        if (chunk.rows.some(row => row.length !== keys.length || typeof row[0] !== 'string')) throw new Error('Invalid Data backup row')
+        const select = keys.map((_, i) => `json_extract(value,'$[${i}]')`)
+        this.sql.exec(`INSERT INTO ${physical(table)}(${keys}) SELECT ${select} FROM json_each(?)`, JSON.stringify(chunk.rows))
       }
-      this.storage.kv.put('next', next + 1)
-      return next + 1
+      this.storage.kv.put('next', next + payloads.length)
+      return next + payloads.length
     })
   }
 }

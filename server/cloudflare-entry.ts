@@ -110,7 +110,7 @@ async function runScheduled(env: ZugoidEnv): Promise<void> {
   catch (error) { console.warn('cloudflare.access.renew_failed', { code: (error as { data?: { error?: { code?: string } } })?.data?.error?.code ?? 'unknown' }) }
   if (env.BACKUPS && (env.FILES || env.TICKETS)) {
     const createdAt = new Date().toISOString()
-    await uploadBackupToR2(env.BACKUPS, `servers/${await getServerId(env.DB)}/${createdAt.replaceAll(':', '-')}.tar`, createStorageBackup(env.DB, fileStorage(env), createdAt, version, env.DATA_DO))
+    await uploadBackupToR2(env.BACKUPS, `servers/${await getServerId(env.DB)}/${createdAt.replaceAll(':', '-')}.tar`, createStorageBackup(env.DB, fileStorage(env), createdAt, version, env.DATA_DO, env.AUTH_SECRET))
   }
 }
 

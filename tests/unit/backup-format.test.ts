@@ -136,6 +136,7 @@ describe('backup format', () => {
       'database/999999-indexes.sql',
       'r2/00000001.json',
       'r2/00000001.bin',
+      'data/index.json',
       'summary.json',
     ])
     expect(ascii(files.get('database/000001-000001.sql')!)).toContain("VALUES ('note-1', 'owner''s note');")

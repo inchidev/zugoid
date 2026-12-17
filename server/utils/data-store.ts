@@ -22,28 +22,8 @@ export async function storeForTable(env: ZugoidEnv, tableId: string) {
     entry = await lookup()
   }
   if (!entry?.key) fail(404, 'not_found', 'Table not found')
-  const id = entry.id
-  const key = entry.key.replace(/^restore:/, '')
-  const db = asRpc<StoreRpc>(env.DATA_DO.getByName(key))
-  if (entry.key !== key) {
-    // Resume a logical restore without ever serving a partly imported database.
-    for (let part = 0, i = 0; i < 24; i++) {
-      const page = await env.DB.prepare('SELECT payload FROM data_restore_pages WHERE store_id=? AND part=?')
-        .bind(id, part).first<{ payload: string }>()
-      if (!page || page.payload === 'complete') {
-        if (page) await env.DB.batch([
-          env.DB.prepare('UPDATE data_stores SET storage_key=? WHERE id=? AND storage_key=?').bind(key, id, entry.key),
-          env.DB.prepare('DELETE FROM data_restore_pages WHERE store_id=?').bind(id),
-        ])
-        const ready = await env.DB.prepare('SELECT id FROM data_stores WHERE id=? AND storage_key=?').bind(id, key).first()
-        if (!ready) fail(503, 'restore_incomplete', 'Incomplete database backup')
-        return db
-      }
-      part = await db.restore(part, page.payload)
-    }
-    fail(503, 'restore_pending', 'Restoring database. Retry to continue.')
-  }
-  return db
+  if (entry.key.startsWith('restore:')) fail(503, 'restore_pending', 'Restore this database in Server settings → Backups.')
+  return asRpc<StoreRpc>(env.DATA_DO.getByName(entry.key))
 }
 
 /** Attach the typed values to the page change in its own D1 transaction. A failed
