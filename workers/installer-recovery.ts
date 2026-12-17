@@ -73,7 +73,7 @@ async function begin(env: ZugoidEnv, install: Install) {
   if (identity?.id !== serverId || await readServerSetting(env.DB, recoverySetting) !== id + ':' + nonce ||
       await db.prepare('PRAGMA foreign_key_check').first()) throw new Error('Invalid catalog')
   // This is a new origin. Never revive the previous grant, sessions,
-  // setup token or a request to move a domain on the original installation.
+  // setup token or a request to move a domain on the original Server.
   await db.batch([
     db.prepare('DELETE FROM auth_sessions'),
     db.prepare('DELETE FROM server_setup'),
