@@ -79,14 +79,19 @@ it('refuses a resume when the request is already claimed and refuses updates wit
   await expect(request()).rejects.toMatchObject({ statusCode: 409 })
 })
 
-it('allows KV-only updates but accepts a download receipt only for the complete matching archive', async () => {
+it('accepts only the matching incremental manifest for KV-only updates', async () => {
   delete context.env.FILES; delete context.env.BACKUPS; context.env.TICKETS = {}
   await request()
   const record = JSON.parse(context.stored!)
+  expect(record.job.backupProtocol).toBe(3)
   record.job.backup = { destination: 'download', bucket: '', key: 'backup.tar', sha256: 'a'.repeat(64), sizeBytes: 8192, createdAt: new Date().toISOString(), verified: false }
   context.stored = JSON.stringify(record)
   const confirm = (await import('../../server/api/servers/[id]/updates/downloaded.post')).default
-  context.body = { requestId, sha256: 'b'.repeat(64), sizeBytes: 8192 }
+  context.body = { requestId, sha256: record.job.backup.sha256, sizeBytes: 8192 }
+  await expect(confirm({} as H3Event)).rejects.toMatchObject({ statusCode: 409 })
+  Object.assign(record.job.backup, { format: 'incremental-v1', key: 'snapshot.json' })
+  context.stored = JSON.stringify(record)
+  context.body.sha256 = 'b'.repeat(64)
   await expect(confirm({} as H3Event)).rejects.toMatchObject({ statusCode: 409 })
   expect(JSON.parse(context.stored!).job.backup.verified).toBe(false)
   context.body.sha256 = 'a'.repeat(64); context.body.sizeBytes = 8191
