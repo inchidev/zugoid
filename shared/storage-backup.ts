@@ -1,3 +1,4 @@
+import type { StoreRpc } from './data-store'
 import { emptyUpdateRecord, readUpdateRecord } from './server-updates'
 import { createTarStream, sqlIdentifier, sqlInsertStatements, textEntry, type TarEntry } from '../server/utils/backup-format'
 type DatabaseStatement = {
@@ -61,7 +62,8 @@ Security
 This archive contains server messages, authentication records, and attachment bytes. Store it as sensitive data. Environment secrets such as AUTH_SECRET are not included and must be preserved separately.
 
 Scope
-Durable Object live state, KV tickets, running Agent turns, and external RealtimeKit data are not included. Keep the server idle while downloading for the most consistent snapshot.
+Multi-table databases are included as data_restore_pages. Restore to an empty Server with enough D1 capacity to stage these pages. Opening each database hydrates fresh SQLite storage and removes its staging pages.
+Other Durable Object live state, KV tickets, running Agent turns, and external RealtimeKit data are not included. Keep the server idle while downloading for the most consistent snapshot.
 `
 }
 
@@ -89,7 +91,7 @@ async function tableColumns(database: DatabaseSession, table: string) {
   return (result.results ?? []).map(column => column.name)
 }
 
-async function* backupEntries(env: { DB: BackupDatabase; FILES?: BackupFiles }, createdAt: string, version: string): AsyncGenerator<TarEntry> {
+async function* backupEntries(env: { DB: BackupDatabase; FILES?: BackupFiles; DATA_DO?: DurableObjectNamespace }, createdAt: string, version: string): AsyncGenerator<TarEntry> {
   const modifiedAt = new Date(createdAt)
   const database = env.DB.withSession('first-primary')
   const schema = await schemaRows(database)
@@ -101,6 +103,7 @@ async function* backupEntries(env: { DB: BackupDatabase; FILES?: BackupFiles }, 
   const earlyIndexes = new Set(uniqueIndexes.map(item => item.name))
   const deferred = schema.filter(item => item.type !== 'table' && !earlyIndexes.has(item.name))
   let databaseRows = 0
+  let recoverySequence = 0
   let r2Objects = 0
   let r2Bytes = 0
 
@@ -119,6 +122,8 @@ async function* backupEntries(env: { DB: BackupDatabase; FILES?: BackupFiles }, 
 
   for (let tableIndex = 0; tableIndex < tables.length; tableIndex += 1) {
     const table = tables[tableIndex]!
+    // Recovery pages are generated from the same catalog rows exported below.
+    if (table.name === 'data_restore_pages') continue
     const columns = await tableColumns(database, table.name)
     if (!columns.length) continue
     let offset = 0
@@ -129,6 +134,11 @@ async function* backupEntries(env: { DB: BackupDatabase; FILES?: BackupFiles }, 
       ).bind(DATABASE_PAGE_ROWS, offset).all<Record<string, unknown>>()
       const rows = (result.results ?? []).map(row => {
         // Payloads are restored by logical key. Never require the source namespace's physical KV keys.
+        if (table.name === 'data_stores') {
+          if (String(row.storage_key).startsWith('purge:')) throw new Error('Finish the pending database deletion before backing up.')
+          if (String(row.storage_key).startsWith('restore:')) throw new Error('Open all recovering databases before backing up again.')
+          return { ...row, storage_key: 'restore:' + crypto.randomUUID() }
+        }
         if (table.name === 'file_objects') return { ...row, copied: 1 }
         if (table.name === 'server_settings' && row.key === 'storage.backend') return { ...row, value: 'r2' }
         if (table.name === 'server_settings' && row.key === 'storage.migration') return { ...row, value: '' }
@@ -142,6 +152,31 @@ async function* backupEntries(env: { DB: BackupDatabase; FILES?: BackupFiles }, 
       databaseRows += rows.length
       const path = `database/${String(tableIndex + 1).padStart(6, '0')}-${String(page).padStart(6, '0')}.sql`
       yield textEntry(path, sqlPage(table.name, columns, rows), modifiedAt)
+      if (table.name === 'data_stores') {
+        if (!env.DATA_DO) throw new Error('Missing database storage binding')
+        for (const row of result.results) {
+          const db = env.DATA_DO.getByName(String(row.storage_key)) as unknown as StoreRpc
+          const snapshot = await db.snapshot()
+          let part = 0
+          const pageEntry = (payload: string) => {
+            const record = { store_id: row.id, part: part++, payload }
+            const path = `database/999998-${String(++recoverySequence).padStart(6, '0')}.sql`
+            databaseRows++
+            return textEntry(path, sqlPage('data_restore_pages', Object.keys(record), [record]), modifiedAt)
+          }
+          yield pageEntry(JSON.stringify(snapshot))
+          for (const table of snapshot.tables) {
+            let after = ''
+            for (;;) {
+              const chunk = await db.chunk(snapshot.revision, table.id, after)
+              if (!chunk.rows.length) break
+              yield pageEntry(JSON.stringify(chunk))
+              after = String(chunk.rows.at(-1)!.id)
+            }
+          }
+          yield pageEntry('complete')
+        }
+      }
       offset += rows.length
       if (rows.length < DATABASE_PAGE_ROWS) break
     }
@@ -193,6 +228,6 @@ async function* backupEntries(env: { DB: BackupDatabase; FILES?: BackupFiles }, 
   }, null, 2)}\n`, new Date())
 }
 
-export function createStorageBackup(database: BackupDatabase, files: BackupFiles | undefined, createdAt: string, version: string) {
-  return createTarStream(backupEntries({ DB: database, FILES: files }, createdAt, version))
+export function createStorageBackup(database: BackupDatabase, files: BackupFiles | undefined, createdAt: string, version: string, DATA_DO?: DurableObjectNamespace) {
+  return createTarStream(backupEntries({ DB: database, FILES: files, DATA_DO }, createdAt, version))
 }

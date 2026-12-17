@@ -384,6 +384,7 @@ export type DataBookmarkDTO = {
 }
 
 export type DataResourcesDTO = {
+  stores?: import('./data-store').StoreSummary[]
   items: import('./data-items').DataItemSummary[]
   databases: DatabaseSummaryDTO[]
   documents: DocumentSummaryDTO[]

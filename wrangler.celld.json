@@ -62,6 +62,7 @@
         "name": "AGENT_SCHEDULE_DO",
         "class_name": "AgentScheduleDurableObject"
       },
+      { "name": "DATA_DO", "class_name": "DataDurableObject" },
       {
         "name": "PORTAL_DO",
         "class_name": "PortalDurableObject"
@@ -99,7 +100,8 @@
     {
       "tag": "v8-portal",
       "new_sqlite_classes": ["PortalDurableObject"]
-    }
+    },
+    { "tag": "v9-data", "new_sqlite_classes": ["DataDurableObject"] }
   ],
   "vars": {
     "PUBLIC_ORIGIN": "http://127.0.0.1:8080",

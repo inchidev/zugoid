@@ -27,6 +27,7 @@ export type ZugoidEnv = {
   AGENT_SCHEDULE_DO?: DurableObjectNamespace
   /** One Durable Object per Portal. Absent on Servers installed before it. */
   PORTAL_DO?: DurableObjectNamespace
+  DATA_DO?: DurableObjectNamespace
   /** A Cloudflare Realtime TURN key for Portals; without it a Server in its own account makes one with its kept access. */
   REALTIME_TURN_KEY_ID?: string
   REALTIME_TURN_KEY_API_TOKEN?: string

@@ -24,6 +24,7 @@ export { NotificationDurableObject } from '../workers/notification-do'
 export { ZugoidAgent } from '../workers/zugoid-agent'
 export { AgentRunDurableObject } from '../workers/agent-run-do'
 export { AgentScheduleDurableObject } from '../workers/agent-schedule-do'
+export { DataDurableObject } from '../workers/data-do'
 export { PortalDurableObject } from '../workers/portal-do'
 export { AgentComputeDurableObject } from '../workers/agent-compute'
 export { AgentOutbound } from '../workers/agent-outbound'
@@ -109,7 +110,7 @@ async function runScheduled(env: ZugoidEnv): Promise<void> {
   catch (error) { console.warn('cloudflare.access.renew_failed', { code: (error as { data?: { error?: { code?: string } } })?.data?.error?.code ?? 'unknown' }) }
   if (env.BACKUPS && (env.FILES || env.TICKETS)) {
     const createdAt = new Date().toISOString()
-    await uploadBackupToR2(env.BACKUPS, `servers/${await getServerId(env.DB)}/${createdAt.replaceAll(':', '-')}.tar`, createStorageBackup(env.DB, fileStorage(env), createdAt, version))
+    await uploadBackupToR2(env.BACKUPS, `servers/${await getServerId(env.DB)}/${createdAt.replaceAll(':', '-')}.tar`, createStorageBackup(env.DB, fileStorage(env), createdAt, version, env.DATA_DO))
   }
 }
 

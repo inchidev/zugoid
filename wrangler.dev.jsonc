@@ -36,11 +36,13 @@
       { "name": "AGENT_DO", "class_name": "ZugoidAgent" },
       { "name": "AGENT_RUN_DO", "class_name": "AgentRunDurableObject" },
       { "name": "AGENT_SCHEDULE_DO", "class_name": "AgentScheduleDurableObject" },
+      { "name": "DATA_DO", "class_name": "DataDurableObject" },
       { "name": "PORTAL_DO", "class_name": "PortalDurableObject" },
     ]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ChannelDurableObject", "ServerDurableObject", "RateLimitDurableObject", "NotificationDurableObject", "ZugoidAgent", "ZugoidThink"] }, { "tag": "v2-agent-runs", "new_sqlite_classes": ["AgentRunDurableObject"] }, { "tag": "v3-agent-schedules", "new_sqlite_classes": ["AgentScheduleDurableObject"] }, { "tag": "v4-retire-think", "deleted_classes": ["ZugoidThink"] },
-    { "tag": "v5-factory-executor", "new_sqlite_classes": ["FactoryComputeDurableObject"] }, { "tag": "v6-lizard-compute", "new_sqlite_classes": ["LizardComputeDurableObject"] }, { "tag": "v7-retire-lizard-compute", "deleted_classes": ["LizardComputeDurableObject"] }, { "tag": "v8-portal", "new_sqlite_classes": ["PortalDurableObject"] }],
+    { "tag": "v5-factory-executor", "new_sqlite_classes": ["FactoryComputeDurableObject"] }, { "tag": "v6-lizard-compute", "new_sqlite_classes": ["LizardComputeDurableObject"] }, { "tag": "v7-retire-lizard-compute", "deleted_classes": ["LizardComputeDurableObject"] }, { "tag": "v8-portal", "new_sqlite_classes": ["PortalDurableObject"] },
+    { "tag": "v9-data", "new_sqlite_classes": ["DataDurableObject"] }],
   "vars": {
     "AGENT_MODEL": "@cf/zai-org/glm-5.3"
   }

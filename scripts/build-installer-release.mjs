@@ -136,6 +136,7 @@ const manifest = {
     { tag: 'v6-lizard-compute', new_sqlite_classes: ['LizardComputeDurableObject'] },
     { tag: 'v7-retire-lizard-compute', deleted_classes: ['LizardComputeDurableObject'] },
     { tag: 'v8-portal', new_sqlite_classes: ['PortalDurableObject'] },
+    { tag: 'v9-data', new_sqlite_classes: ['DataDurableObject'] },
   ],
   durableObjects: [
     { binding: 'CHANNEL_DO', className: 'ChannelDurableObject', migration: 'v1' },
@@ -145,6 +146,7 @@ const manifest = {
     { binding: 'AGENT_DO', className: 'ZugoidAgent', migration: 'v1' },
     { binding: 'AGENT_RUN_DO', className: 'AgentRunDurableObject', migration: 'v2-agent-runs' },
     { binding: 'AGENT_SCHEDULE_DO', className: 'AgentScheduleDurableObject', migration: 'v3-agent-schedules' },
+    { binding: 'DATA_DO', className: 'DataDurableObject', migration: 'v9-data' },
     { binding: 'PORTAL_DO', className: 'PortalDurableObject', migration: 'v8-portal' },
   ],
 

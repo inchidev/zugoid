@@ -1033,6 +1033,24 @@ export const auditLog = sqliteTable('audit_log', {
   index('audit_log_actor_id_idx').on(table.actorId),
 ])
 
+/** Space directory only. Each key addresses an independent SQLite Durable Object. */
+export const dataStores = sqliteTable('data_stores', {
+  id: text('id').primaryKey(),
+  spaceId: text('space_id').notNull().references(() => spaces.id),
+  name: text('name').notNull(),
+  storageKey: text('storage_key').notNull(),
+  deletedAt: text('deleted_at'),
+  createdBy: text('created_by').notNull().references(() => users.id),
+  ...isoTimestamps(),
+}, table => [uniqueIndex('data_stores_name_unique').on(table.spaceId, sql`lower(${table.name})`)])
+
+/** Empty on a live Server. A logical backup populates this queue on restore only. */
+export const dataRestorePages = sqliteTable('data_restore_pages', {
+  storeId: text('store_id').notNull().references(() => dataStores.id, { onDelete: 'cascade' }),
+  part: integer('part').notNull(),
+  payload: text('payload').notNull(),
+}, table => [primaryKey({ columns: [table.storeId, table.part] })])
+
 /** User-created databases are logical collections inside the server D1. */
 export const databaseDefinitions = sqliteTable('database_definitions', {
   spaceId: text('space_id').notNull().default(DEFAULT_SPACE_ID),
@@ -2091,6 +2109,8 @@ export const schema = {
   emailThreads,
   emailMessages,
   auditLog,
+  dataStores,
+  dataRestorePages,
   databaseDefinitions,
   databaseFields,
   dataItems,

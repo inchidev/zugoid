@@ -95,6 +95,7 @@ const SPACE_OF = {
   label: 'SELECT b.space_id AS spaceId FROM task_labels l JOIN task_boards b ON b.id = l.board_id WHERE l.id = ?',
   checklist: 'SELECT b.space_id AS spaceId FROM task_checklist_items i JOIN tasks t ON t.id = i.task_id JOIN task_boards b ON b.id = t.board_id WHERE i.id = ?',
   taskAttachment: 'SELECT b.space_id AS spaceId FROM task_attachments a JOIN tasks t ON t.id = a.task_id JOIN task_boards b ON b.id = t.board_id WHERE a.id = ?',
+  store: 'SELECT space_id AS spaceId FROM data_stores WHERE id = ?',
   database: 'SELECT space_id AS spaceId FROM database_definitions WHERE id = ?',
   field: 'SELECT d.space_id AS spaceId FROM database_fields f JOIN database_definitions d ON d.id = f.database_id WHERE f.id = ?',
   item: 'SELECT space_id AS spaceId FROM data_items WHERE id = ?',

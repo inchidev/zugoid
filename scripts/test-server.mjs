@@ -1,3 +1,4 @@
+import { testDataStores } from './test-data-stores.mjs'
 import { testData } from './test-data.mjs'
 import { testFactoryTransport } from './test-factory-transport.mjs'
 import { githubSetupFixture, testGitConnections } from './test-git-connections.mjs'
@@ -35,6 +36,7 @@ const classes = {
   RATE_LIMIT_DO: 'RateLimitDurableObject',
   NOTIFICATION_DO: 'NotificationDurableObject',
   AGENT_DO: 'ZugoidAgent',
+  DATA_DO: 'DataDurableObject',
   PORTAL_DO: 'PortalDurableObject',
 }
 const origins = {
@@ -411,6 +413,7 @@ try {
   })
   await testAccounts({ api, ids, invite: invite.payload.invite.code, memberId, password, db: await runtimes.alpha.getD1Database('DB') })
   await testData({ api, ids })
+  const verifyDataRecovery = await testDataStores({ api, ids, db: await runtimes.alpha.getD1Database('DB') })
   await testInboundMail({ runtimes, origins, signingSecret: ('alpha-inbound-secret-').repeat(4) })
   await testAgentBudget({ api, runtimes, ids, signingSecret: ('alpha-server-secret-').repeat(4), channelId: general.id })
   await testAgentToolDiscovery({ api, runtimes, ids, signingSecret: ('alpha-server-secret-').repeat(4), channelId: general.id })
@@ -826,6 +829,7 @@ try {
     ids.alpha,
   )
   assert.deepEqual(restored.prepare('PRAGMA foreign_key_check').all(), [])
+  await verifyDataRecovery(restored)
   assert.equal(restored.prepare('SELECT credential_json FROM mcp_outbound_connections WHERE id=?').get(outboundMcp.connectionId).credential_json, outboundMcp.credentialJson)
   assert.ok(restored.prepare('SELECT s.untrusted_at FROM agent_sessions s JOIN agent_runs r ON r.session_id=s.id WHERE r.id=?').get(outboundMcp.runId).untrusted_at)
   assert.equal(restored.prepare('SELECT credential_json AS credential FROM git_connections WHERE id=?').get(gitFixture.connectionId).credential, gitFixture.credentialJson)

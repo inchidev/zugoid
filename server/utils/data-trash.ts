@@ -10,12 +10,13 @@ import { permittedItemSql, requireItem } from './item-access'
 import { newId, nowIso } from '../../shared/ids'
 import { spaceSql } from '../../shared/spaces'
 import type { ZugoidEnv } from '../../workers/env'
-import { fail } from './cf'
+import { asRpc, fail } from './cf'
 import { requireDatabase } from './database-data'
 import { writeAudit } from './messages'
 import { signalDataChanged } from '../../workers/data-events'
 
 const sources = {
+  store: { table: 'data_stores', title: 'name', resource: 'databases', parent: false, version: false },
   database: { table: 'database_definitions', title: 'name', resource: 'databases', parent: false, version: false },
   field: { table: 'database_fields', title: 'name', resource: 'databases', parent: true, version: false },
   view: { table: 'database_views', title: 'name', resource: 'databases', parent: true, version: true },
@@ -25,7 +26,7 @@ export async function listDataTrash(env: ZugoidEnv, auth: AuthorizationContext):
   authorize(auth, ServerAction.manageData)
   const spaces = spaceSql(auth)
   const results = await env.DB.batch(
-    (['database', 'field', 'view'] as const).map((type) => {
+    (['database', 'field', 'view', 'store'] as const).map((type) => {
       const source = sources[type]
       const inSpaces = source.parent
         ? `database_id IN (SELECT id FROM database_definitions WHERE space_id IN (${spaces}))`
@@ -60,6 +61,7 @@ export async function changeDataTrash(
   if (action === 'purge' && (auth.principal.kind !== 'human' || auth.credential.kind !== 'session'))
     fail(403, 'forbidden', 'Permanent deletion requires a human session')
   if (type === 'item') return changeItemTrash(env, auth, id, action)
+  if (type === 'store') return changeStoreTrash(env, auth, id, action)
   const source = sources[type]
   const row = await env.DB.prepare(
     `SELECT id, ${source.title} as title, ${source.parent ? 'database_id' : 'id'} as resourceId, deleted_at as deletedAt FROM ${source.table} WHERE id = ?`,
@@ -137,6 +139,33 @@ export async function changeDataTrash(
     authorization: auth,
   })
   void signalDataChanged(env, 'database', row.resourceId, row.resourceId)
+  return { ok: true }
+}
+
+async function changeStoreTrash(env: ZugoidEnv, auth: AuthorizationContext, id: string, action: 'trash' | 'restore' | 'purge') {
+  authorizeResource(auth, 'databases', id)
+  const row = await env.DB.prepare(`SELECT storage_key AS key,deleted_at AS deletedAt FROM data_stores WHERE id=? AND space_id IN (${spaceSql(auth)})`)
+    .bind(id).first<{ key: string; deletedAt: string | null }>()
+  if (!row) fail(404, 'not_found', 'Database not found')
+  if (action === 'purge') {
+    if (!row.deletedAt) fail(409, 'not_in_trash', 'Move the database to Trash first')
+    if (!env.DATA_DO) fail(503, 'data_unavailable', 'Database storage is unavailable')
+    // Claim before erasing. Restore cannot race an in-progress purge. A retry uses the same key.
+    const key = row.key.replace(/^(purge:|restore:)/, '')
+    const claim = await env.DB.prepare('UPDATE data_stores SET storage_key=? WHERE id=? AND storage_key=? AND deleted_at=? RETURNING id')
+      .bind('purge:' + key, id, row.key, row.deletedAt).first()
+    if (!claim) fail(409, 'conflict', 'This database changed')
+    await asRpc<{ purge(): Promise<void> }>(env.DATA_DO.getByName(key)).purge()
+    await env.DB.prepare('DELETE FROM data_stores WHERE id=? AND storage_key=?').bind(id, 'purge:' + key).run()
+  }
+  else {
+    if (row.key.startsWith('purge:')) fail(409, 'conflict', 'Deletion is in progress')
+    const updated = await env.DB.prepare('UPDATE data_stores SET deleted_at=? WHERE id=? AND storage_key=? AND deleted_at IS ? RETURNING id')
+      .bind(action === 'trash' ? nowIso() : null, id, row.key, row.deletedAt).first()
+    if (!updated) fail(409, 'conflict', 'This database changed')
+  }
+  await writeAudit(env, { serverId: auth.serverId, actorId: auth.principal.id, action: `data.${action}`, targetType: 'database', targetId: id, authorization: auth })
+  void signalDataChanged(env, 'database', id, id)
   return { ok: true }
 }
 

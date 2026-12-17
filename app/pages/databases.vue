@@ -45,7 +45,8 @@ const resourcesQ = useQuery({
 })
 const allDatabases = computed(() => resourcesQ.data.value?.databases ?? [])
 const databases = computed(() => allDatabases.value.filter(database => Boolean(database.archivedAt) === showArchived.value))
-const activeDatabaseSummary = computed(() => databases.value.find(database => database.id === selectedDatabaseId.value) ?? databases.value[0] ?? null)
+const storeId = computed(() => typeof route.query.store === 'string' ? route.query.store : '')
+const activeDatabaseSummary = computed(() => storeId.value ? null : databases.value.find(database => database.id === selectedDatabaseId.value) ?? databases.value[0] ?? null)
 
 const search = ref('')
 const debouncedSearch = refDebounced(search, 250)
@@ -482,7 +483,7 @@ function updateRecord(item: DatabaseItemDTO, patch: { title?: string; values?: R
 const draggedItemId = ref<string | null>(null)
 
 watch([databases, selectedDatabaseId], ([list, id]) => {
-  if (!id || !list.length || list.some(database => database.id === id)) return
+  if (storeId.value || !id || !list.length || list.some(database => database.id === id)) return
   selectedDatabaseId.value = list[0]?.id ?? null
 }, { immediate: true })
 
@@ -496,7 +497,7 @@ watch([activeDatabaseSummary, selectedViewId], ([database, viewId]) => {
 watch([selectedDatabaseId, selectedViewId, debouncedSearch], () => { page.value = 1 })
 
 watch(() => nav.createDatabaseOpen.value, (open) => {
-  if (!open) return
+  if (!open || storeId.value) return
   nav.createDatabaseOpen.value = false
   openCreateDatabase()
 })
@@ -1350,7 +1351,8 @@ function retryLoad() {
 </script>
 
 <template>
-  <div class="flex h-full min-h-0 min-w-0 flex-col">
+  <DataStore v-if="storeId" :key="storeId" :store-id="storeId" :name="resourcesQ.data.value?.stores?.find(item => item.id === storeId)?.name" />
+  <div v-else class="flex h-full min-h-0 min-w-0 flex-col">
     <main class="flex min-h-0 min-w-0 flex-1 flex-col">
       <LayoutPageHeader
         icon="i-ph-stack"

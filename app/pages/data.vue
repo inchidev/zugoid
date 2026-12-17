@@ -48,6 +48,7 @@ const recentItems = computed(() => [...(resources.data.value?.items ?? [])]
 const creators = computed(() => ({
   documents: { label: 'Page', icon: 'i-ph-file-text', can: can(Permission.writeData), open: () => { nav.createDocumentOpen.value = true } },
   databases: { label: 'Database', icon: 'i-ph-table', can: can(Permission.manageDatabases), open: () => { nav.createDatabaseOpen.value = true } },
+  stores: { label: 'Multi-table database', icon: 'i-ph-database', can: Boolean(resources.data.value?.stores) && can(Permission.manageDatabases), open: () => { nav.createStoreOpen.value = true } },
   canvases: { label: 'Canvas', icon: 'i-ph-selection-background', can: can(Permission.manageDatabases), open: () => { nav.createCanvasOpen.value = true } },
 }))
 const creatorList = computed(() => Object.values(creators.value).filter(item => item.can))
@@ -65,18 +66,21 @@ const groups = computed<Group[]>(() => [
   {
     key: 'databases', name: 'Databases', icon: 'i-ph-table', createLabel: 'New database', canCreate: creators.value.databases.can, create: creators.value.databases.open,
     hint: 'Structured records with table, board, calendar and list views.',
-    rows: databases.value.filter(item => !item.archivedAt).map(item => ({
-      id: item.id,
-      title: item.name,
-      detail: `${item.itemCount ? count('record', item.itemCount) : 'No records yet'} · ${count('view', item.views.length)}`,
-      to: databasePath(item.id, false, item.views[0]?.id),
-      views: item.views.map(view => ({
-        id: view.id,
-        name: view.name,
-        layout: view.layout,
-        to: databasePath(item.id, false, view.id),
+    rows: [
+      ...(resources.data.value?.stores ?? []).map(store => ({ id: store.id, title: store.name, detail: 'Multi-table database', to: '/databases?store=' + store.id })),
+      ...databases.value.filter(item => !item.archivedAt).map(item => ({
+        id: item.id,
+        title: item.name,
+        detail: `${item.itemCount ? count('record', item.itemCount) : 'No records yet'} · ${count('view', item.views.length)}`,
+        to: databasePath(item.id, false, item.views[0]?.id),
+        views: item.views.map(view => ({
+          id: view.id,
+          name: view.name,
+          layout: view.layout,
+          to: databasePath(item.id, false, view.id),
+        })),
       })),
-    })),
+    ],
   },
   {
     key: 'canvases', name: 'Canvases', icon: 'i-ph-selection-background', createLabel: 'New canvas', canCreate: creators.value.canvases.can, create: creators.value.canvases.open,

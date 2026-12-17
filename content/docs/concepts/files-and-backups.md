@@ -8,11 +8,12 @@ A Server keeps its data in its own storage. A Backup is a recovery copy kept som
 
 ## Where data lives
 
-| Data | On Cloudflare | On a VPS (celld) |
+| Data | On Cloudflare | On a new VPS (workerd) |
 | --- | --- | --- |
-| Messages, Accounts, Roles, Tasks, Mail records, settings | The Server's D1 database | celld's D1, stored in the private RustFS bucket |
-| Files and attachments, raw email | The Server's private R2 files bucket, or Basic KV storage | The same RustFS bucket |
-| Live state (presence, typing, active calls) | Durable Objects | celld Durable Objects |
+| Messages, Accounts, Roles, Tasks, Mail records, settings | The Server's D1 database | D1 on the private data volume |
+| Files and attachments, raw email | The Server's private R2 files bucket, or Basic KV storage | R2 on the private data volume |
+| Multi-table database rows | A SQLite Durable Object per database | SQLite on the private data volume |
+| Live state (presence, typing, active calls) | Durable Objects | workerd Durable Objects |
 | Backups | A separate backups bucket, or a download | Archives outside the live volumes |
 
 Every file read goes through the Server's normal authorization. Files are never served from a public bucket.
@@ -29,7 +30,8 @@ If a Server has no file storage at all, uploads and full backups fail with "File
 
 The Server's own backup (**Server settings → Deployment → Backups**) is a TAR archive with:
 
-- A logical export of the D1 database: messages, authentication records, Roles and all other Server data.
+- A logical export of D1, including messages, authentication records, Roles and the Data catalog.
+- Schema and row snapshots for multi-table databases. Pause edits during backup. If a database changes during its export, the backup stops and you should retry.
 - The live files (R2 objects, or KV file payloads on Basic storage).
 - A summary of table, row, object and byte counts.
 

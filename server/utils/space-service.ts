@@ -126,6 +126,7 @@ export async function deleteSpace(env: ZugoidEnv, member: ServerMembership, spac
     (SELECT COUNT(*) FROM channels c WHERE c.space_id = ?1 AND (c.type <> 'text' OR EXISTS (SELECT 1 FROM messages m WHERE m.channel_id = c.id) OR EXISTS (SELECT 1 FROM email_mailboxes mb WHERE mb.channel_id = c.id)))
     + (SELECT COUNT(*) FROM projects WHERE space_id = ?1)
     + (SELECT COUNT(*) FROM task_boards b WHERE b.space_id = ?1 AND EXISTS (SELECT 1 FROM tasks t WHERE t.board_id = b.id))
+    + (SELECT COUNT(*) FROM data_stores WHERE space_id = ?1)
     + (SELECT COUNT(*) FROM database_definitions WHERE space_id = ?1)
     + (SELECT COUNT(*) FROM data_items WHERE space_id = ?1)
     + (SELECT COUNT(*) FROM gadgets WHERE space_id = ?1)
