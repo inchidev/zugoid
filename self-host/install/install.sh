@@ -30,6 +30,7 @@ compose_up() {
 cleanup() {
   local code=$?
   trap - EXIT
+  if [[ ${online_view:-false} == true ]]; then clear_online_view || say 'Could not release temporary snapshot links.' >&2; fi
   if [[ $restart_needed == true ]]; then compose start >/dev/null || say 'Could not restart; run zugoid start.' >&2; fi
   [[ -z $backup_work ]] || rm -rf -- "$backup_work"
   [[ -z $backup_partial ]] || rm -f -- "$backup_partial"
@@ -506,6 +507,31 @@ upgrade_scope() {
     elif $a.core != $b.core then "core" else "code" end
   ' "$dir/zugoid-release.json" "$stage/zugoid-release.json" 2>/dev/null || echo full
 }
+# The installation lock serializes access to this private scratch directory.
+# Release the links after success, interruption, or a previous unclean exit.
+clear_online_view() {
+  docker run --rm --network none --read-only --user 10001:10001 \
+    --mount "type=volume,src=${project}_workerd-data,dst=/live" \
+    alpine:3.24 rm -rf /live/.zugoid-snapshot
+  online_view=false
+}
+prepare_online_view() {
+  local key
+  for key in "${volume_keys[@]}"; do docker volume inspect "${project}_$key" >/dev/null; done
+  mkdir "$stage/gateway"
+  clear_online_view
+  online_view=true
+  say 'Capturing databases and pinning file versions online.'
+  docker run --rm -i --network none --read-only --security-opt=no-new-privileges \
+    --mount "type=volume,src=${project}_workerd-data,dst=/live" \
+    --mount "type=volume,src=${project}_caddy-data,dst=/caddy-data,readonly" \
+    --mount "type=volume,src=${project}_caddy-config,dst=/caddy-config,readonly" \
+    --mount "type=bind,src=$stage/gateway,dst=/gateway" \
+    python:3.13-alpine@sha256:8451adc2cf05f2fb0c76ef80e3a9f9b6866b1d20137f6d39e9dc955c41cb7f56 \
+    python -I - "$version" <<'PYTHON'
+@@ONLINE_BACKUP@@
+PYTHON
+}
 backup_stack() {
   check_owned_volumes
   local key file work archive scope=${1:-full} destination=$backup_dir
@@ -524,10 +550,24 @@ backup_stack() {
   backup_work=$work
   archive="$destination/zugoid-backup-$project-$(date -u +%Y%m%dT%H%M%S)-$(openssl rand -hex 4).tar.gz"
   backup_partial="$archive.partial"
-  restart_needed=true
-  compose stop >/dev/null
+  if [[ $# == 0 ]]; then
+    prepare_online_view
+  else
+    # Rollback and a final archive before purge must include the last write.
+    if [[ $scope == full ]]; then
+      docker volume inspect "${project}_workerd-data" >/dev/null
+      clear_online_view
+    fi
+    restart_needed=true
+    compose stop >/dev/null
+  fi
   for file in .env .zugoid-managed zugoid-compose.yml compose.vps.yml Caddyfile Caddyfile.vps zugoid-release.json zugoid; do cp -p "$dir/$file" "$work/$file"; done
-  if [[ $scope == full ]]; then
+  if [[ $# == 0 ]]; then
+    docker run --rm --network none --read-only --mount "type=volume,src=${project}_workerd-data,dst=/source,readonly" \
+      alpine:3.24 tar -C /source/.zugoid-snapshot/workerd-data -cf - . > "$work/workerd-data.tar"
+    clear_online_view
+    for key in caddy-data caddy-config; do tar -C "$stage/gateway/$key" -cf "$work/$key.tar" .; done
+  elif [[ $scope == full ]]; then
     for key in "${volume_keys[@]}"; do
       docker run --rm --network none --read-only --mount "type=volume,src=${project}_$key,dst=/source,readonly" alpine:3.24 tar -C /source -cf - . > "$work/$key.tar"
     done
@@ -541,14 +581,11 @@ backup_stack() {
   mv "$archive.partial" "$archive"
   rm -rf -- "$work"
   backup_work='' backup_partial=''
-  if [[ $# == 0 ]]; then
-    compose_up
-    restart_needed=false
-  elif [[ $scope == full ]]; then
+  if [[ $# -gt 0 && $scope == full ]]; then
     # A fallback can be as large as the live volumes. Verify the compressed
     # stream in place. Only extract the full copy if rollback is needed.
     gzip -t "$archive"
-  else
+  elif [[ $# -gt 0 ]]; then
     # Stay stopped until the new release starts. Check the saved checkpoint
     # before applying anything and keep it ready for offline rollback.
     unpack_backup "$archive" "$scope"
@@ -557,7 +594,9 @@ backup_stack() {
   backup_result=$archive
   if [[ $# == 0 ]]; then say "Backup: $archive"; else say "Backup ($scope): $archive"; fi
   # Rotation is explicit, restricted to this installation's separate backup directory.
-  mapfile -t old_backups < <(find "$destination" -maxdepth 1 -type f -name "zugoid-backup-$project-*.tar.gz" ! -path "$archive" | sort -r | tail -n "+$keep")
+  local old
+  local -a old_backups=()
+  while IFS= read -r old; do old_backups+=("$old"); done < <(find "$destination" -maxdepth 1 -type f -name "zugoid-backup-$project-*.tar.gz" ! -path "$archive" | sort -r | tail -n "+$keep")
   if [[ ${#old_backups[@]} -gt 0 ]]; then rm -- "${old_backups[@]}"; fi
 }
 unpack_backup() {
@@ -834,7 +873,7 @@ snapshot_repo() {
     "$image" --no-cache --repo /repository --password-file /password "$@"
 }
 incremental_backup() {
-  local key file
+  local file
   local -a snapshot_mounts=()
   check_owned_volumes
   mkdir -p "$backup_dir/restic"; chmod 700 "$backup_dir" "$backup_dir/restic"
@@ -848,18 +887,16 @@ incremental_backup() {
   snapshot_repo snapshots --latest 1 >/dev/null
   mkdir "$stage/config"
   for file in .env .zugoid-managed zugoid-compose.yml compose.vps.yml Caddyfile Caddyfile.vps zugoid-release.json zugoid; do cp -p "$dir/$file" "$stage/config/$file"; done
-  snapshot_mounts=(--mount "type=bind,src=$stage/config,dst=/config,readonly")
-  local -a sources=(/config)
-  for key in "${volume_keys[@]}"; do
-    docker volume inspect "${project}_$key" >/dev/null
-    snapshot_mounts+=(--mount "type=volume,src=${project}_$key,dst=/$key,readonly")
-    sources+=("/$key")
-  done
-  restart_needed=true
-  compose stop >/dev/null
-  snapshot_repo backup --host "$project" --tag zugoid "${sources[@]}"
-  compose_up
-  restart_needed=false
+  prepare_online_view
+  # Relative workerd-data keeps the original restore tree on Docker 24+.
+  # Hard links change ctime, even when the immutable blob did not change.
+  snapshot_mounts=(--mount "type=bind,src=$stage/config,dst=/config,readonly"
+    --mount "type=bind,src=$stage/gateway/caddy-data,dst=/caddy-data,readonly"
+    --mount "type=bind,src=$stage/gateway/caddy-config,dst=/caddy-config,readonly"
+    --mount "type=volume,src=${project}_workerd-data,dst=/live,readonly"
+    --workdir /live/.zugoid-snapshot)
+  snapshot_repo backup --host "$project" --tag zugoid --ignore-ctime /config workerd-data /caddy-data /caddy-config
+  clear_online_view
   snapshot_mounts=()
   snapshot_repo check
 }
@@ -906,7 +943,7 @@ snapshots() {
     prune)
       [[ ${2:-} =~ ^[1-9][0-9]*$ && ${3:-} == --yes ]] || fail 'Usage: zugoid snapshots prune <keep-last> --yes'
       snapshot_repo check
-      snapshot_repo forget --host "$project" --tag zugoid --keep-last "$2" --prune ;;
+      snapshot_repo forget --host "$project" --tag zugoid --group-by host,tags --keep-last "$2" --prune ;;
     *) fail 'Usage: zugoid snapshots [list|check|enable|disable|prune <keep-last> --yes]' ;;
   esac
 }
@@ -966,7 +1003,14 @@ uninstall_server() {
     [[ $option == "$project" ]] || fail 'Cancelled'
   fi
   check_owned_volumes
-  if [[ $backup == true ]]; then backup_stack; fi
+  if [[ $backup == true ]]; then
+    if [[ $purge == true ]]; then
+      backup_stack full
+      restart_needed=false
+    else
+      backup_stack
+    fi
+  fi
   if [[ -f $(factory_unit_file) ]] && systemd_available; then systemctl disable --now "$(factory_service)"; fi
   disable_host_updater
   snapshot_timer disable
@@ -1299,7 +1343,7 @@ main() {
   asset_pins='@@ASSET_PINS@@'
   local -ar volume_keys=(workerd-data caddy-data caddy-config)
   # State outlives main so EXIT can restart a stack if backup was interrupted.
-  dir=${ZUGOID_DIR:-/opt/zugoid} project='' version='' os='' codename='' base='' stage='' restart_needed=false backup_result='' backup_work='' backup_partial=''
+  dir=${ZUGOID_DIR:-/opt/zugoid} project='' version='' os='' codename='' base='' stage='' online_view=false restart_needed=false backup_result='' backup_work='' backup_partial=''
   channel=${ZUGOID_CHANNEL:-stable} backup_dir=${ZUGOID_BACKUP_DIR:-} command=${1:-}
   local option
   [[ $channel == stable || $channel == prerelease ]] || fail 'ZUGOID_CHANNEL must be stable or prerelease'

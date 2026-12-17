@@ -118,6 +118,12 @@ if (cmd === 'run') {
   const mount = args[args.indexOf('--mount') + 1];
   const name = /src=([^,]+)/.exec(mount)[1], path = join(state, name);
   if (!exists(path)) die('Missing volume');
+  if (args.includes('rm') && args.includes('/live/.zugoid-snapshot')) process.exit()
+  if (args.includes('python')) {
+    const gateway = /src=([^,]+)/.exec(args.find(arg => arg.endsWith(',dst=/gateway')))[1];
+    for (const key of ['caddy-data','caddy-config']) mkdir(join(gateway,key));
+    process.exit();
+  }
   if (args.includes('rollback')) {
     execFileSync('sh', ['-ec', args[args.indexOf('-ec') + 1], 'rollback', path, args.at(-1)], { stdio: 'inherit' });
     process.exit();
@@ -219,11 +225,15 @@ try {
   run(cli, ['doctor', '--repair'], {}, false)
   run(cli, ['doctor'], { ZUGOID_DIR: join(fixture, 'missing') }, false)
   assert.equal(existsSync(join(fixture, 'missing')), false)
+  const beforeBackup = readFileSync(join(state, 'calls'), 'utf8').length
   writeFileSync(join(state, 'fail-next-backup'), 'yes')
   run(cli, ['backup'], {}, false)
-  assert.equal(readFileSync(join(state, 'running'), 'utf8'), 'yes', 'an interrupted backup must restart the Server')
+  assert.equal(readFileSync(join(state, 'running'), 'utf8'), 'yes', 'an interrupted backup must leave the Server running')
   assert.equal(JSON.parse(readFileSync(live)).id, server.id)
   run(cli, ['backup'])
+  const backupCalls = readFileSync(join(state, 'calls'), 'utf8').slice(beforeBackup)
+  assert.doesNotMatch(backupCalls, /"(stop|start|up|down|pause|restart)"/)
+  assert.match(backupCalls, /[.]zugoid-snapshot\/workerd-data/)
   const backup = readdirSync(env.ZUGOID_BACKUP_DIR).find(name => name.endsWith('.tar.gz'))
   writeFileSync(join(state, 'fail-next-backup'), 'yes')
   run(cli, ['upgrade', next], {}, false)
@@ -287,7 +297,12 @@ try {
   run(cli, ['uninstall', '--yes', '--purge', '--no-backup'], {}, false)
   assert.ok(existsSync(live))
   writeFileSync(join(state, project + '_workerd-data.owner'), project)
-  run(cli, ['uninstall', '--yes', '--purge', '--no-backup'])
+  run(cli, ['start'])
+  const beforePurge = readFileSync(join(state, 'calls'), 'utf8').length
+  run(cli, ['uninstall', '--yes', '--purge'])
+  const purgeCalls = readFileSync(join(state, 'calls'), 'utf8').slice(beforePurge)
+  assert.match(purgeCalls, /"stop".*"tar".*"down"/s)
+  assert.doesNotMatch(purgeCalls, /"(start|up)"/)
   assert.equal(existsSync(live), false)
   assert.ok(existsSync(join(env.ZUGOID_BACKUP_DIR, backup)), 'purge must preserve backups')
   // Restore into another directory on this simulated fresh host, same identity.

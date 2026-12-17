@@ -69,7 +69,7 @@ The Server container runs as UID/GID 10001 with a read-only root filesystem, all
 
 An upgrade downloads the selected release's verified installer, checks SemVer (no downgrades), verifies/loads its runtime and saves a verified checkpoint while the stack is stopped. Compatible upgrades save the previous Compose, `.env`, CLI and workerd version marker. A change to the Server schema also saves the entire `d1/` directory including SQLite sidecars. Unknown or changed storage contracts and `ZUGOID_FULL_UPDATE_BACKUP=true` select all three volumes. Partial checkpoints rotate separately in `checkpoints/` and cannot be used for cold restore. If startup or discovery fails, the updater restores exactly the saved paths and verifies the previous version. The old image stays available locally for rollback. Single-node operations cause downtime. If recovery itself fails, the separate backup is retained and the command fails; inspect `zugoid logs` before further changes.
 
-Backups stop the stack for consistency and include `.env`, deployment/CLI files, the workerd volume and Caddy certificate/config volumes. They restart the stack even after an archive failure. Archives are mode 0600 under `/var/backups/zugoid/<installation-key>`; the latest seven are retained. Copy encrypted backups off-host and test restoration. Protect the VPS disk and backup archives as secrets because they contain the Server’s credentials.
+Full and incremental backups keep the stack running and include `.env`, deployment/CLI files, the workerd volume and Caddy certificate/config volumes. A failed capture leaves the stack in its original state. TAR archives are mode 0600 under `/var/backups/zugoid/<installation-key>`; the latest seven are retained. Copy encrypted backups off-host and test restoration. Protect the VPS disk and backup archives as secrets because they contain the Server’s credentials.
 
 Restore on a fresh host with the same DNS/origin, using a published installer script:
 
@@ -84,7 +84,7 @@ sudo zugoid uninstall                    # confirms the exact project; backs up 
 sudo zugoid uninstall --purge            # additionally removes this Server's live volumes
 ```
 
-`--yes` is for unattended confirmation; `--no-backup` explicitly skips backup. Uninstall keeps configuration/CLI for recovery, all backup archives, Docker and shared images. It never prunes. It checks Compose ownership labels before touching live volumes. `zugoid start` restarts a retained installation; after `--purge`, restore a backup instead.
+With `--purge`, the final archive is made after shutdown to include all writes before deleting the volumes. `--yes` is for unattended confirmation; `--no-backup` explicitly skips backup. Uninstall keeps configuration/CLI for recovery, all backup archives, Docker and shared images. It never prunes. It checks Compose ownership labels before touching live volumes. `zugoid start` restarts a retained installation; after `--purge`, restore a backup instead.
 
 ## Configuration
 
@@ -113,7 +113,11 @@ LiveKit ships in the checksum-verified runtime archive. `zugoid doctor` checks t
 
 ## Incremental recovery
 
-The pinned restic container has no network access. It sees read-only live volumes and a temporary copy of the installation files during capture. The repository and password file are separate mounts. Backups and recovery use the installation lock. Uninstall removes the timer and retains the repository. Run `bash scripts/test-vps-snapshots.sh` on a local Docker host to exercise deduplication, clean restore and pruning on disposable volumes.
+Both backup formats use the online capture helper embedded in the verified installer. Its pinned Python container runs without network access, copies Caddy state separately, then runs as the workerd user. It takes SQLite online backups with a read transaction per database and runs `quick_check` on each copy. It pins the current workerd R2 records and blobs with hard links, replays directory changes via Linux inotify around the D1 read transaction, checks object and multipart references and pins large KV values referenced by the copied index. Event overflow, missing content or unreadable databases fail the backup. Keep this helper and its integration test aligned with the pinned workerd storage layout.
+
+The temporary `.zugoid-snapshot` tree lives on the local workerd volume. It needs space for database copies and files deleted or replaced during capture. The CLI releases it after use and discards leftovers on the next backup. This gives a consistent copy per database, with no global transaction across independent Durable Objects, KV, files and gateway state. Upgrades still take their rollback checkpoint with the stack stopped.
+
+The pinned restic container has no network access. It reads the staged view and installation files through read-only mounts. The repository and password file are separate mounts. Backups and recovery use the installation lock. Uninstall removes the timer and retains the repository. Run `bash scripts/test-vps-snapshots.sh` on a local Docker host to exercise live workerd writes, TAR and restic recovery, deduplication, missing blobs and pruning on disposable volumes.
 
 ## Verification
 

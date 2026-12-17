@@ -112,7 +112,11 @@ The command adds the origin to `ZUGOID_ORIGINS`, adds the name to Caddy, restart
 sudo zugoid backup
 ```
 
-A backup stops the stack for consistency, archives `.env`, the deployment and CLI files, and the workerd and Caddy volumes, then starts the stack again (also when the archive fails). Archives are mode 0600 under `/var/backups/zugoid/<installation-key>`. The latest seven are kept; set `ZUGOID_BACKUP_KEEP` on first install to change this.
+The Server keeps accepting requests during both full and incremental backups. The command above creates a standalone TAR with `.env`, the deployment and CLI files, and the workerd and Caddy volumes. Archives are mode 0600 under `/var/backups/zugoid/<installation-key>`. The latest seven are kept; set `ZUGOID_BACKUP_KEEP` on first install to change this.
+
+The CLI copies SQLite databases online and uses hard links to keep file versions available through the copy, even if someone replaces or deletes a file. Allow space on the workerd volume for database copies, temporary directory entries and old file versions until capture finishes. A full TAR also needs space in the backup directory for both uncompressed and compressed archives. For large file stores, use incremental snapshots.
+
+Each database is consistent individually. If a restore must reflect a single point across all databases and files, pause writes for capture. If the CLI reports a missed file event, retry the backup. It never switches to a stopped backup on failure. [Upgrades](#upgrade) still use separate rollback checkpoints.
 
 > [!IMPORTANT]
 > The VPS disk and backup archives contain secrets such as `AUTH_SECRET`. Copy backups off the host, encrypted, and test a restore.
@@ -125,7 +129,7 @@ sudo zugoid snapshots
 sudo zugoid snapshots enable
 ```
 
-The first run creates an encrypted restic repository under `restic/` in the backup directory. It backs up the installation files and all three Docker volumes. Later runs reuse unchanged content. The stack stops while restic reads the volumes and restarts before the repository check. Schedule a maintenance window, especially for the initial copy.
+The first run creates an encrypted restic repository under `restic/` in the backup directory. It backs up the installation files and all three Docker volumes. The initial copy reads all files. Later runs reuse unchanged content, scan file metadata and copy the SQLite databases locally. Schedule them outside busy hours to limit disk contention.
 
 Save a separate encrypted copy of `restic.password` and copy the repository off-host. Without that password you cannot recover any snapshot. To keep the key elsewhere, set `ZUGOID_RESTIC_PASSWORD_FILE` to an existing private password file for every operation and use your own scheduler.
 
@@ -185,7 +189,7 @@ sudo zugoid uninstall           # confirms the project and backs up first
 sudo zugoid uninstall --purge   # also removes this Server's live volumes
 ```
 
-`--yes` confirms without a prompt; `--no-backup` explicitly skips the backup. Uninstall keeps the configuration, the CLI, all backup archives, Docker and shared images. It never prunes Docker. After a plain uninstall, `zugoid start` brings the Server back. After `--purge`, restore from a backup.
+With `--purge`, the final archive is made after shutdown so it includes the last write before the volumes are deleted. `--yes` confirms without a prompt; `--no-backup` explicitly skips the backup. Uninstall keeps the configuration, the CLI, all backup archives, Docker and shared images. It never prunes Docker. After a plain uninstall, `zugoid start` brings the Server back. After `--purge`, restore from a backup.
 
 ## Configuration
 
