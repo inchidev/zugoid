@@ -1,4 +1,4 @@
-import { encryptSecret } from '../shared/encrypted-secret'
+import { decryptSecret, encryptSecret, type EncryptedSecret } from '../shared/encrypted-secret'
 import { serverVersion } from '../server/utils/version'
 import type { SnapshotUpdate } from '../shared/server-updates'
 import { LocalSnapshotStore } from './local-snapshot-store'
@@ -313,6 +313,29 @@ export class IncrementalBackup {
     return true
   }
 
+  // Keep the key outside the bucket and outside every live resource. The
+  // immutable KV key name makes retries safe even across KV propagation lag.
+  private async ensureAccountRecovery(job: Job) {
+    const { RECOVERY_KEYS: keys, BACKUPS: bucket, AUTH_SECRET: secret } = this.env
+    if (!keys || !bucket || !secret) return
+    const account = this.env.ACCOUNT_ID || this.env.ZUGOID_ACCOUNT_ID
+    if (!account || !/^[a-f0-9]{32}$/.test(account)) throw new Error('Missing Cloudflare recovery account')
+    const path = this.path(job, 'cloudflare-key.json')
+    const previous = await bucket.get(path)
+    if (previous && previous.size < 4096) {
+      const saved = await previous.json<{ ref: string; wrapped: EncryptedSecret }>().catch(() => null)
+      if (saved && /^[a-f0-9-]{36}$/.test(saved.ref)) {
+        const key = await keys.get('wrap:' + saved.ref)
+        if (key && await decryptSecret(key, account + ':' + path + ':' + saved.ref, saved.wrapped).catch(() => null) === secret) return
+      }
+    }
+    const ref = crypto.randomUUID()
+    const key = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('')
+    const wrapped = await encryptSecret(key, account + ':' + path + ':' + ref, secret)
+    await keys.put('wrap:' + ref, key)
+    await bucket.put(path, JSON.stringify({ ref, wrapped }))
+  }
+
   private async publish(job: Job) {
     const root = job.root
     if (!root.update || root.update.scope === 'full') {
@@ -324,6 +347,7 @@ export class IncrementalBackup {
     // The installer can identify the exact release without reading the
     // manifest (which includes database and table names).
     if (this.env.BACKUPS && (!root.update || root.update.scope === 'full')) {
+      await this.ensureAccountRecovery(job)
       const descriptor = this.path(job, 'releases/' + root.id + '.json')
       await this.env.BACKUPS.put(descriptor, JSON.stringify(await encryptSecret(this.env.AUTH_SECRET!, descriptor, root.version)))
     }

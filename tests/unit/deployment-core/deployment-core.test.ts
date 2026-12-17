@@ -7,6 +7,7 @@ import {
   loadZugoidRelease,
   parseBaseInstallRequest,
   parseDeployRequest,
+  recoveryKeyBinding,
   releaseManifestUrl,
   updateWorkerBindings,
   type ExistingWorkerBinding,
@@ -71,6 +72,26 @@ describe('published installer core integration', () => {
     expect(hostnameInsideZone(zone, 'inchi')).toBe('inchi.zugoid.com')
     expect(hostnameInsideZone(zone, 'inchi.zugoid.com')).toBe('inchi.zugoid.com')
     expect(() => hostnameInsideZone(zone, 'inchi.example.com')).toThrow('Enter a hostname inside the selected active Cloudflare zone')
+  })
+
+  it('keeps backup keys separate from live tickets and reuses them on update', async () => {
+    const title = 'zugoid-' + request.serverId
+    const namespaces = [{ title: title + '-tickets', id: 'live' }]
+    const create = vi.fn(async ({ title }: { title: string }) => {
+      const item = { title, id: 'retained' }
+      namespaces.push(item)
+      return item
+    })
+    const client = { kv: { namespaces: { list: () => namespaces, create } } } as unknown as Parameters<typeof recoveryKeyBinding>[0]
+    const recovery = await recoveryKeyBinding(client, request.accountId, request.serverId)
+    expect(recovery).toEqual({ type: 'kv_namespace', name: 'RECOVERY_KEYS', namespace_id: 'retained' })
+    expect(create).toHaveBeenCalledWith({ account_id: request.accountId, title: title + '-recovery' })
+    expect(await recoveryKeyBinding(client, request.accountId, request.serverId)).toEqual(recovery)
+    expect(create).toHaveBeenCalledTimes(1)
+    const manifest = { version: '0.4.0', durableObjects: [] } as unknown as InstallerReleaseManifest
+    expect(updateWorkerBindings([], manifest, { recovery })).toContainEqual(recovery)
+    expect(updateWorkerBindings([recovery], manifest, { recovery, minimal: true }).filter(b => b.name === recovery.name))
+      .toEqual([{ type: 'inherit', name: recovery.name }])
   })
 
   it('preserves Server secrets and domain configuration during an update', () => {

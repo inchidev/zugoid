@@ -23,16 +23,14 @@ In **Server settings → Deployment → Backups**, this bucket appears as **Sepa
 
 Basic storage has no weekly R2 backup. Its update and manual snapshots use a dedicated Durable Object with limited capacity. Export a complete snapshot before switching to R2 or removing the Server. If the local store runs out of space, the update stops. Connect R2 for larger backups.
 
-## Save a Server recovery key
-
-For recovery through [Create](https://zugoid.com/create?tab=cloudflare), save a key while the Server still works. Sign in as Owner with a local Account. Within ten minutes, open **Server settings → Deployment → Backups → Server recovery key** and select **Create or replace key**. Store the key in a password manager separately from the R2 bucket. It is shown once. This is different from the password recovery key for an individual Account.
-
-The Server writes an encrypted copy of its secret to the separate backup bucket. Replacing the key replaces that copy. An older copy of the bucket can still be opened with its corresponding key. Anyone with both the key and the bucket can recover the Server, including provider credentials.
-
 ## Restore through Create
 
-1. Open [Create](https://zugoid.com/create?tab=cloudflare), connect Cloudflare and select the account holding the R2 backup bucket.
-2. Choose **Restore from backup** and enter the saved Server recovery key. Check the bucket name. Choose a complete snapshot or keep the latest one selected.
+With automatic recovery enabled, every complete snapshot can be opened through your Cloudflare account. After updating a Server, create a complete snapshot or wait for the next weekly one. Earlier snapshots with compatible release metadata can also use the new recovery information if the Server secret is unchanged.
+
+**Keep both resources even after removing the Server.** The private R2 backup bucket holds the snapshots and an encrypted copy of the Server secret. A separate KV namespace named `zugoid-<uuid>-recovery` holds the key. Leave the namespace name unchanged. Anyone who can read both resources can recover the Server, including its provider credentials. Restrict access to both.
+
+1. Open [Create](https://zugoid.com/create?tab=cloudflare), connect Cloudflare and select the account that holds both resources. Grant access to R2, KV and the resources needed for deployment.
+2. Choose **Restore from backup**. Create looks for Zugoid snapshot folders across the account's accessible R2 buckets. Select the Server and check the bucket. The latest complete snapshot is selected by default. You can choose an earlier one.
 3. Select **Restore Server**. Keep the tab open until file recovery starts. The new Worker can then finish in the background. If recovery pauses, resolve the reported problem and use **Resume recovery** in the same installer session.
 4. Open the restored Server and sign in with your existing Account. Verify files and Data, reconnect Cloudflare access if needed and review email, custom domains and other integrations before moving traffic. Keep only one active installation writing to this backup repository.
 
@@ -40,11 +38,17 @@ The installer checks coverage and the matching published release. It uses the ke
 
 This requires a complete R2 snapshot made by a release supporting recovery through Create. Older snapshots without release metadata, basic storage, manual TARs and partial update checkpoints cannot use this path. Worker request limits and D1 import limits apply to the SQL catalog. For recovery with the original Server secret or a catalog too large for a Worker request, see [Offline recovery](#offline-recovery).
 
+### Optional recovery key
+
+To keep a fallback in case the recovery KV namespace is lost, sign in as Owner with a local Account. Within ten minutes, open **Server settings → Deployment → Backups**. Select **Optional recovery key** (or **Server recovery key** on a Server without automatic recovery) and **Create or replace key**. Store the key in a password manager separately from R2. You see it once. This is separate from your Account password recovery key.
+
+In Create, select **Use a saved recovery key instead** if available. For a backup with only manual recovery metadata, enter the saved key directly. Replacing the manual key updates its encrypted copy in R2 and leaves automatic recovery enabled. If neither method is available, use the original Server to make a new compatible snapshot or use the original Server secret offline.
+
 ## Offline recovery
 
 Use a trusted machine with a checkout of the corresponding Zugoid release, Node 24 and the repository dependencies. Supply `R2_ENDPOINT` (the HTTPS S3 endpoint), `R2_BACKUP_BUCKET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SERVER_ID` and the original `AUTH_SECRET` through the environment. Use read-only backup credentials for recovery. Keep keys out of shell history.
 
-The offline tool needs the original Server secret to verify manifests and sign the Data export. If your installer generated a secret you do not have, save a Server recovery key for Create and keep a manual export off-site.
+The offline tool needs the original Server secret to verify manifests and sign the Data export. If your installer generated a secret you do not have, keep both Cloudflare recovery resources and a manual export off-site.
 
 ```sh
 node scripts/snapshots.mjs list
@@ -102,7 +106,7 @@ A bucket chosen here is for manual backups. It does not replace the backups buck
 
 ## Backups and removal
 
-Backups are never deleted with a Server. When you [remove a Server](remove-a-server.md), keep its backups bucket and any downloaded archives until you are sure you no longer need them.
+Backups are never deleted with a Server. When you [remove a Server](remove-a-server.md), keep its backups bucket, recovery KV namespace and any downloaded archives until you are sure you no longer need them.
 
 ## Restore from a snapshot
 

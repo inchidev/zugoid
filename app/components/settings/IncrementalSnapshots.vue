@@ -2,7 +2,7 @@
 import type { RecoveryStatus, SnapshotStatus } from '~~/shared/snapshots'
 import { formatBytes, formatDateTime } from '~~/shared/format'
 
-const props = defineProps<{ serverId: string; local?: boolean }>()
+const props = defineProps<{ serverId: string; local?: boolean; accountRecovery?: boolean }>()
 const { api } = useApi()
 const url = computed(() => `/api/servers/${encodeURIComponent(props.serverId)}/snapshots`)
 const ids = shallowRef<string[]>([])
@@ -99,14 +99,15 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); clearTimeout(recoveryT
     </div>
     <p v-if="local" class="text-sm text-muted">Snapshots stay in a dedicated Durable Object on this Server. Download a complete snapshot for off-site recovery. Release records and D1 checkpoints only support rollback on this Server.</p>
     <p v-else class="text-sm text-muted">Weekly snapshots reuse unchanged blocks in the separate R2 bucket. The first snapshot copies all data. You can close this page while the backup runs.</p>
+    <p v-if="accountRecovery" class="text-sm text-muted">After a complete snapshot, restore through zugoid.com/create with your Cloudflare account. Keep both the R2 backup bucket and the recovery KV namespace. A separate recovery key is optional.</p>
     <p v-if="job" class="text-sm">{{ phases[job.phase] }} · {{ formatBytes(job.added) }} added · {{ formatDateTime(job.createdAt) }}</p>
     <UAlert v-if="error || job?.error" color="error" :title="error || job?.error" />
     <div class="flex flex-wrap gap-2">
       <UButton label="Create snapshot" :loading="!!running" :disabled="loading || !!running" @click="refresh('start')" />
-      <UButton v-if="!local" color="neutral" variant="outline" icon="i-ph-key" :disabled="working" @click="keyDialog = true">Server recovery key</UButton>
+      <UButton v-if="!local" color="neutral" variant="outline" icon="i-ph-key" :disabled="working" @click="keyDialog = true">{{ accountRecovery ? 'Optional recovery key' : 'Server recovery key' }}</UButton>
       <UModal v-model:open="keyDialog" title="Server recovery key" :dismissible="!working" :close="!working" description="Save this key separately from R2. Anyone with the key and backup bucket can recover the entire Server, including encrypted credentials.">
         <template #body>
-          <p v-if="!recoveryKey" class="text-sm">Create a key before losing access to this Server. Generating another replaces the previous key in the backup bucket. You must have signed in within the last ten minutes.</p>
+          <p v-if="!recoveryKey" class="text-sm">Create a key before losing access to this Server. Generating another replaces the previous manual key. It does not disable recovery through your Cloudflare account. You must have signed in within the last ten minutes.</p>
           <div v-else class="space-y-3">
             <p class="text-sm">Save this key in a password manager now. It is shown only once. Use it on zugoid.com/create with your Cloudflare account.</p>
             <code class="block select-all break-all">{{ recoveryKey }}</code>

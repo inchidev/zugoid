@@ -51,6 +51,7 @@ export type ZugoidEnv = {
 
   DB: D1Database
   BACKUPS?: R2Bucket
+  RECOVERY_KEYS?: KVNamespace
   /** Legacy installer binding; the updater removes it after moving to D1. */
   BACKUP_BUCKET_NAME?: string
   FILES?: R2Bucket

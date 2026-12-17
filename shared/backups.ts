@@ -1,5 +1,6 @@
 export type BackupDestinationDTO = {
   incremental?: boolean
+  accountRecovery?: boolean
   localSnapshots?: boolean
   source?: 'binding' | 's3'
   configured: boolean

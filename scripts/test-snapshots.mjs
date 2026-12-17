@@ -28,16 +28,29 @@ export async function testSnapshots(api, id, runtime, origin, cookie) {
   }
   await files.put('fixture.snapshot', 'one copy only')
   await api('alpha', endpoint, { method: 'POST', body: { action: 'rotateKey' }, actor: 'alpha-member', expected: 403 })
+  const first = await run()
+  assert.equal(await bucket.head(prefix + 'recovery-key.json'), null)
   const { key } = await call('rotateKey')
   assert.equal(key.split('.')[1], id)
   const keyPath = prefix + 'recovery-key.json'
   const secret = await decryptSecret(key.split('.')[2], keyPath, await (await bucket.get(keyPath)).json())
   assert.equal(secret, 'alpha-server-secret-'.repeat(4))
-  const first = await run()
   const descriptor = prefix + 'releases/' + first.id + '.json'
   assert.equal(await decryptSecret(secret, descriptor, await (await bucket.get(descriptor)).json()), first.version)
   assert.ok(first.databases.length && first.objects > 0)
+  const autoPath = prefix + 'cloudflare-key.json'
+  const envelope = await (await bucket.get(autoPath)).json()
+  const keys = await runtime.getKVNamespace('RECOVERY_KEYS')
+  const wrappingKey = await keys.get('wrap:' + envelope.ref)
+  assert.ok(wrappingKey)
+  assert.ok(!JSON.stringify(envelope).includes(wrappingKey))
+  assert.ok(!JSON.stringify(envelope).includes(secret))
+  const scope = ':' + autoPath + ':' + envelope.ref
+  assert.equal(await decryptSecret(wrappingKey, 'a'.repeat(32) + scope, envelope.wrapped), secret)
+  await assert.rejects(decryptSecret(wrappingKey, 'b'.repeat(32) + scope, envelope.wrapped))
+  assert.equal(await (await runtime.getKVNamespace('TICKETS')).get('wrap:' + envelope.ref), null)
   const next = await run()
+  assert.deepEqual(await (await bucket.get(autoPath)).json(), envelope)
   assert.deepEqual(next.databases, first.databases)
   assert.deepEqual(next.files, first.files)
   assert.ok(next.added < first.added)

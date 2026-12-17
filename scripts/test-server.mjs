@@ -142,7 +142,7 @@ try {
             ],
             d1Databases: { DB: name },
             r2Buckets: basicStorage ? {} : { FILES: name + '-files', BACKUPS: name + '-backups' },
-            kvNamespaces: { TICKETS: name + '-tickets' },
+            kvNamespaces: { TICKETS: name + '-tickets', ...(!basicStorage && { RECOVERY_KEYS: name + '-recovery' }) },
             workerLoaders: { APP_WORKER_LOADER: {} },
             durableObjects: Object.fromEntries(
               Object.entries(classes).map(([binding, className]) => [
