@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -17,7 +18,7 @@ function fixture(port = 3000) {
   const envFile = join(state, '.env')
   const configuration = `ZUGOID_DEV_PORT=${port}\nAUTH_SECRET=private-fixture-value\n`
   writeFileSync(envFile, configuration)
-  const lock = join(state, 'dev.pid')
+  const lock = join(state, 'dev.lock.sqlite')
   function launch(...args: string[]) {
     return spawnSync(process.execPath, [launcher, ...args], {
       env: { ...process.env, ZUGOID_DEV_DIR: state }, encoding: 'utf8', timeout: 10000,
@@ -36,12 +37,17 @@ describe('standalone development', () => {
 
   it('refuses a second development process without replacing its configuration or lock', () => {
     const f = fixture()
-    writeFileSync(f.lock, String(process.pid))
-    const result = f.launch()
-    expect(result.status).toBe(1)
-    expect(result.stderr).toContain('already has a running pnpm dev')
-    expect(readFileSync(f.envFile, 'utf8')).toBe(f.configuration)
-    expect(readFileSync(f.lock, 'utf8')).toBe(String(process.pid))
+    const first = new DatabaseSync(f.lock)
+    try {
+      first.exec('BEGIN IMMEDIATE')
+      const result = f.launch()
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain('already has a running pnpm dev')
+      expect(readFileSync(f.envFile, 'utf8')).toBe(f.configuration)
+    } finally { first.close() }
+    const restarted = f.launch('--port', '4000')
+    expect(restarted.status).toBe(1)
+    expect(restarted.stderr).toContain('retain this Server on a new port')
   })
 
   it('retains the saved origin and secrets when its port is already in use', async () => {
@@ -54,7 +60,8 @@ describe('standalone development', () => {
       const result = f.launch()
       expect(result.status).toBe(1)
       expect(result.stderr).toContain('EADDRINUSE')
-      expect(() => readFileSync(f.lock)).toThrow()
+      const lock = new DatabaseSync(f.lock)
+      try { lock.exec('BEGIN IMMEDIATE') } finally { lock.close() }
       expect(readFileSync(f.envFile, 'utf8')).toBe(f.configuration)
     } finally { await new Promise<void>(resolve => server.close(() => resolve())) }
   })

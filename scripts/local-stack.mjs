@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs, parseEnv } from 'node:util'
 import { createProxyServer } from 'httpxy'
@@ -21,13 +22,13 @@ if (values.help) {
 const host = '127.0.0.1'
 const localOrigin = port => `http://${host}:${port}`
 const envFile = resolve(directory, '.env')
-const lockFile = resolve(directory, 'dev.pid')
+const lockFile = resolve(directory, 'dev.lock.sqlite')
 const marker = resolve(directory, 'backend/.build.json')
 const migrationToken = randomBytes(32).toString('hex')
 const children = new Set()
 const sockets = new Set()
 const abort = new AbortController()
-let closing, runtime, gateway, runtimeBuilds, backendReady = false, ownsLock = false
+let closing, runtime, gateway, runtimeBuilds, lock, backendReady = false
 
 function readJson(path) { return JSON.parse(readFileSync(path, 'utf8')) }
 function listen(server, port) {
@@ -41,15 +42,13 @@ async function freePort() {
   return port
 }
 function claimLock() {
-  if (existsSync(lockFile)) {
-    const pid = Number(readFileSync(lockFile, 'utf8'))
-    if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error(`Invalid PID in ${lockFile}.`)
-    try { process.kill(pid, 0) }
-    catch (error) { if (error.code !== 'ESRCH') throw error; unlinkSync(lockFile) }
+  // Keep the lock on an open connection so process exit also releases it.
+  lock = new DatabaseSync(lockFile)
+  try { lock.exec('BEGIN IMMEDIATE') }
+  catch (error) {
+    if (error.errcode !== 5) throw error
+    throw new Error('This worktree already has a running pnpm dev.', { cause: error })
   }
-  try { writeFileSync(lockFile, String(process.pid), { mode: 0o600, flag: 'wx' }) }
-  catch (error) { if (error.code !== 'EEXIST') throw error; throw new Error('This worktree already has a running pnpm dev.', { cause: error }) }
-  ownsLock = true
 }
 function spawnChild(executable, args, env, required = false) {
   const child = spawn(executable, args, { cwd: root, env, stdio: 'inherit', detached: true })
@@ -84,7 +83,7 @@ function shutdown(code = 0) {
   for (const socket of sockets) socket.destroy()
   closing = Promise.all([...children].map(stopChild)).finally(() => {
     if (runtimeBuilds) rmSync(runtimeBuilds, { recursive: true, force: true })
-    if (ownsLock) unlinkSync(lockFile)
+    lock?.close()
   })
   return closing
 }
@@ -165,10 +164,16 @@ try {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   claimLock()
   runtimeBuilds = mkdtempSync(resolve(directory, 'runtime-'))
-  const saved = existsSync(envFile)
-  const settings = saved ? parseEnv(readFileSync(envFile, 'utf8')) : {
-    ZUGOID_DEV_PORT: values.port ?? '3000', AUTH_SECRET: randomBytes(32).toString('hex'),
-    SETUP_TOKEN: randomBytes(32).toString('hex'), ADMIN_USERNAME: 'owner', APP_NAME: 'Zugoid Local',
+  let saved = true
+  let settings
+  try { settings = parseEnv(readFileSync(envFile, 'utf8')) }
+  catch (error) {
+    if (error.code !== 'ENOENT') throw error
+    saved = false
+    settings = {
+      ZUGOID_DEV_PORT: values.port ?? '3000', AUTH_SECRET: randomBytes(32).toString('hex'),
+      SETUP_TOKEN: randomBytes(32).toString('hex'), ADMIN_USERNAME: 'owner', APP_NAME: 'Zugoid Local',
+    }
   }
   const port = Number(values.port ?? settings.ZUGOID_DEV_PORT)
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Use a port between 1024 and 65535.')
@@ -190,7 +195,7 @@ try {
   const config = readJson(resolve(root, 'wrangler.celld.json'))
   config.name = 'zugoid-local'
   config.vars = { ...config.vars, ...vars, PUBLIC_ORIGIN: origin, ZUGOID_RUNTIME: 'workerd', ZUGOID_MIGRATION_TOKEN: migrationToken }
-  if (existsSync(marker)) unlinkSync(marker)
+  rmSync(marker, { force: true })
   const env = { ...process.env, ZUGOID_DEV_DIR: directory, ZUGOID_CLIENT_MODE: 'web', ZUGOID_STATIC_CLIENT: 'false' }
   const frontendEnv = { ...env, NODE_ENV: 'development', ZUGOID_DEV_STACK: 'true', ZUGOID_DEV_PROXY_ORIGIN: origin }
   const frontendEnvFile = resolve(directory, 'frontend.env')
