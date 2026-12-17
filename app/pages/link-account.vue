@@ -35,7 +35,7 @@ async function confirm() {
     <template v-if="site && challenge">
       <p class="text-sm text-muted">
         Add this Server to the account you used on {{ siteName }} for subscriptions and releases.
-        Your Account and workspace data stay on this Server.
+        Your local Account, messages and files stay on this Server.
       </p>
       <UAlert v-if="error" color="error" :description="error" />
       <div class="flex gap-2">
