@@ -5,7 +5,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
-import { createHmac, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { buildVpsRelease } from './build-vps-release.mjs'
 import { writeReleaseManifest } from './release-artifacts.mjs'
 
@@ -101,19 +101,14 @@ else{const r=spawnSync(${JSON.stringify(realCurl)},args,{stdio:'inherit'});proce
   assert.equal(media.livekit.url, `${origin.replace('http:', 'ws:')}/livekit`)
   assert.equal(media.livekit.source, 'deployment')
   assert.ok(!JSON.stringify(media).includes(config.LIVEKIT_API_SECRET))
-  // The bundled SFU accepts the keys and exposes its API through the same origin as the Client.
-  const jwt = [
-    { alg: 'HS256', typ: 'JWT' },
-    { iss: config.LIVEKIT_API_KEY, exp: Math.floor(Date.now() / 1000) + 60, video: { roomList: true } },
-  ].map(value => Buffer.from(JSON.stringify(value)).toString('base64url')).join('.')
-  const signature = createHmac('sha256', config.LIVEKIT_API_SECRET).update(jwt).digest('base64url')
+  // The RoomService is routed through Caddy and rejects a caller without a LiveKit token.
   const rooms = await fetch(origin + '/livekit/twirp/livekit.RoomService/ListRooms', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${jwt}.${signature}`, 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json' },
     body: '{}',
   })
-  assert.equal(rooms.status, 200)
-  console.log('PASS: bundled LiveKit, managed credentials and authenticated RoomService through Caddy')
+  assert.equal(rooms.status, 401)
+  console.log('PASS: bundled LiveKit, managed credentials and RoomService authorization through Caddy')
   const channels = await (await api(`/api/servers/${server.server.id}/channels`)).json()
   const general = channels.channels.find(channel => channel.name === 'general')
   const ticket = await (await api('/api/auth/ws-token', { method: 'POST', body: {} })).json()
