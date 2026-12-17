@@ -4,7 +4,7 @@ description: Keep pages, database records and canvases together, with nested pag
 order: 7
 ---
 
-**Data** in the rail holds a Server's shared knowledge: pages, Databases and Canvases. A page, a database record and a Canvas each have one identity: an **Item**. Everything stays inside one Server and its Space. Tasks keep their own workflow.
+**Data** in the rail holds a Server's shared knowledge: pages, Databases and Canvases. Pages and Canvases are **Items**. A record lives in its table. Adding page content gives it an Item with the same ID, so links keep working. Everything stays inside one Server and its Space. Tasks keep their own workflow.
 
 ## Databases
 
@@ -26,6 +26,27 @@ Add fields with **+** in the header. Every record has a **Title** and can also h
 - Views come as a **Table**, **Board** grouped by a Select field, **Calendar** on a Date field, **List** or **Gallery** of cards.
 - **Search** filters the current view.
 - Archive a Database you no longer use. **Archived databases** lists them for restoring.
+
+## Import a large catalog
+
+Keep model files in file storage. Each row can hold the model's title, format, triangle count and file key. Use **Search** in the table to find these rows. Server-wide page searches cover Items.
+
+The repository includes a streaming importer for Node.js 24. Use a Server MCP token with `data:write` in the `ZUGOID_MCP_TOKEN` environment variable. Set `ZUGOID_SPACE_ID` to select a Space if needed. Each line in the input file is a JSON record. Use field IDs from the destination table as keys.
+
+```json
+{"title":"Oak chair","values":{"format-field-id":"glb","triangles-field-id":12400}}
+```
+
+Run a preview, then repeat with `--commit` to write.
+
+```sh
+node scripts/import-data.mjs https://team.example.com TABLE_ID models-2026 models.ndjson
+node scripts/import-data.mjs https://team.example.com TABLE_ID models-2026 models.ndjson --commit
+```
+
+The importer sends one batch at a time and waits at least 125 milliseconds between request starts. Increase `ZUGOID_IMPORT_INTERVAL_MS` on a busy VPS. Each batch of up to 1,000 rows commits together. Earlier batches remain committed if a later one fails. To retry, run the same command with the same account, import ID and unchanged file. Reusing a batch ID for different rows is rejected. Use a fresh import ID for a new dataset.
+
+Agents and MCP clients can call `bulk_create_records` directly. Supply a stable `batchId` and omit row request IDs for an atomic batch. Keep the validated batch below 2 MB. For individual results, supply a `requestId` on each row and omit `batchId` for up to 50 rows. Both modes default to preview.
 
 ## Pages
 

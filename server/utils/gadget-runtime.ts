@@ -1,4 +1,4 @@
-import { propertyPatch } from './data-store'
+import { openTable, detachedTable, propertyPatch } from './data-store'
 import type { AuthorizationContext } from '../../shared/authorization'
 import type { GadgetBinding, GadgetRuntimeDTO, GadgetSpec } from '../../shared/gadgets'
 import { z } from 'zod'
@@ -8,7 +8,7 @@ import type { DatabaseItemDTO } from '../../shared/types'
 import type { ZugoidEnv } from '../../workers/env'
 import { canManageGadgets, canUseGadgets, getGadgetDetail, requireGadget, type GadgetRow } from './gadget-catalog'
 import { fail } from './cf'
-import { databaseFieldsFor, databaseSqlValue, loadDatabaseItem, requireDatabase, requireDatabaseItem } from './database-data'
+import { databaseFieldsFor, databaseSqlValue, storedItemDto, loadDatabaseItem, requireDatabase, requireDatabaseItem } from './database-data'
 import { databaseItemMatchesView, loadDatabasePage } from './database-views'
 import { validateGadgetSpec } from './gadget-spec'
 import type { Membership } from './guards'
@@ -124,14 +124,7 @@ async function createRecord(
   const fields = await databaseFieldsFor(env, binding.source.databaseId)
   const allowed = new Set(binding.fieldIds)
   const fieldMap = new Map(fields.filter(field => allowed.has(field.id)).map(field => [field.id, field]))
-  const space = await env.DB.prepare('SELECT space_id AS id FROM database_definitions WHERE id=?').bind(binding.source.databaseId).first<{id:string}>()
-  const columns = ['id', 'space_id', 'database_id', 'title', 'position', 'version', 'created_by', 'created_at', 'updated_at']
-  const position = await env.DB.prepare('SELECT COALESCE(MAX(position), 0) + 1024 as value FROM data_items WHERE database_id = ?')
-    .bind(binding.source.databaseId).first<{ value: number }>()
-  const id = newId()
-  const now = nowIso()
   const title = input.title?.trim() || 'Untitled'
-  const values: Array<string | number | null> = [id, space!.id, binding.source.databaseId, title, position?.value ?? 1024, 1, actor.user.id, now, now]
   const patch = []
   for (const [fieldId, value] of Object.entries(input.values ?? {})) {
     const field = fieldMap.get(fieldId)
@@ -139,10 +132,11 @@ async function createRecord(
     if (field.type === 'relation') fail(400, 'gadget_field_denied', 'Apps cannot write relation Fields yet')
     patch.push({ id: fieldId, value: databaseSqlValue(field, value) })
   }
-  await env.DB.batch([
-    env.DB.prepare(`INSERT INTO data_items (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`).bind(...values),
-    ...propertyPatch(env, binding.source.databaseId, id, patch),
-  ])
+  const db = await openTable(env, binding.source.databaseId, fields)
+  const result = await db.append(binding.source.databaseId, { actor: actor.user.id, now: nowIso(),
+    rows: [{ title, values: Object.fromEntries(patch.map(c => [c.id, c.value])), relations: {} }] })
+  if ('conflict' in result) fail(409, 'request_conflict', 'Record already exists')
+  const id = result.ids[0]!
   await writeAudit(env, {
     serverId: actor.serverId,
     actorId: actor.user.id,
@@ -189,16 +183,26 @@ async function updateRecord(
     patch.push({ id: fieldId, value: databaseSqlValue(field, value) })
   }
   if (!patch.length && assignments.length === 2) fail(400, 'bad_request', 'No Record changes were supplied')
-  const mutation = newId()
-  assignments.push('mutation_id = ?')
-  const [updated] = await env.DB.batch([
-    env.DB.prepare(
-      `UPDATE data_items SET ${assignments.join(', ')} WHERE id = ? AND version = ?
-       RETURNING id`,
-    ).bind(...values, mutation, input.recordId, input.version),
-    ...propertyPatch(env, current.databaseId, input.recordId, patch, mutation),
-  ])
-  if (!updated?.results.length) fail(409, 'stale_record', 'This Record changed elsewhere. Reload and try again.')
+  let saved: DatabaseItemDTO
+  if (await detachedTable(env, input.recordId) === current.databaseId) {
+    const db = await openTable(env, current.databaseId, fields)
+    const row = await db.edit(current.databaseId, { id: input.recordId, version: input.version, title: input.title?.trim(),
+      actor: actor.user.id, now: nowIso(), values: Object.fromEntries(patch.map(c => [c.id, c.value])), relations: {} })
+    if (!row) fail(409, 'stale_record', 'This Record changed elsewhere. Reload and try again.')
+    saved = storedItemDto(row, fields)
+  } else {
+    const mutation = newId()
+    assignments.push('mutation_id = ?')
+    const [updated] = await env.DB.batch([
+      env.DB.prepare(
+        `UPDATE data_items SET ${assignments.join(', ')} WHERE id = ? AND version = ?
+         RETURNING id`,
+      ).bind(...values, mutation, input.recordId, input.version),
+      ...propertyPatch(env, current.databaseId, input.recordId, patch, mutation),
+    ])
+    if (!updated?.results.length) fail(409, 'stale_record', 'This Record changed elsewhere. Reload and try again.')
+    saved = (await loadDatabaseItem(env, input.recordId))!
+  }
   await writeAudit(env, {
     serverId: actor.serverId,
     actorId: actor.user.id,
@@ -208,7 +212,7 @@ async function updateRecord(
     meta: { gadgetId, bindingId: binding.id, databaseId: binding.source.databaseId, fields: [...Object.keys(input.values ?? {}), ...(input.title !== undefined ? ['title'] : [])] },
     authorization: actor.authorization,
   })
-  return projectItem((await loadDatabaseItem(env, input.recordId))!, binding)
+  return projectItem(saved, binding)
 }
 
 /** Invoke enforces published capabilities before dispatching a domain mutation. */

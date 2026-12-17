@@ -97,6 +97,10 @@ describe('Zugoid MCP server', () => {
     await invoke('update_record', { recordId: item.id, version: 1, values: { [field]: 42 } })
     expect(await invoke('read_records', { databaseId: assets.id })).toMatchObject({ items: [{ version: 2, values: { [field]: 42 } }] })
     expect(await invoke('read_records', { databaseId: database.id })).toMatchObject({ total: 0 })
+    const batch = { databaseId: database.id, batchId: 'catalog-1', rows: Array.from({ length: 100 }, (_, n) => ({ title: 'Model ' + n })), preview: false }
+    const receipt = await invoke('bulk_create_records', batch)
+    expect(await invoke('bulk_create_records', batch)).toEqual(receipt)
+    expect(await invoke('read_records', { databaseId: database.id })).toMatchObject({ total: 100 })
     const denied = await call(createHandler(), { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'read_records', arguments: { databaseId: assets.id } } })
     expect(denied.payload.result.isError).toBe(true)
   })

@@ -1,5 +1,5 @@
 import { fieldColumn, type Scalar } from '../../shared/data-store'
-import { openTable } from './data-store'
+import { detachedTable, openTable, rowLinks } from './data-store'
 import { liveItemSql, readableItemSql } from './item-access'
 import { DatabaseColumnSummaries, DatabaseColumnWidth, DatabaseViewFilterOperators, DatabaseViewLayouts, defaultDatabaseViewConfig, filterOperatorsFor, isListFieldType, isSystemSortField, type DatabaseColumnSummary, type DatabaseFieldType, type DatabaseScalarValue, type DatabaseViewConfig, type DatabaseViewFilter, type DatabaseViewFilterOperator, type DatabaseViewLayout } from '../../shared/database'
 import type { DatabasePageDTO, DatabaseViewDTO } from '../../shared/types'
@@ -254,7 +254,7 @@ export async function databaseItemMatchesView(
   const view = (await loadDatabaseViews(env, databaseId, fields)).find(candidate => candidate.id === viewId)
   if (!view) return false
   const query = viewQuery(view.config, fields, '')
-  if (!await env.DB.prepare(`SELECT id FROM data_items WHERE id=? AND database_id=? AND ${liveItemSql()}`).bind(itemId, databaseId).first()) return false
+  if (await detachedTable(env, itemId) !== databaseId && !await env.DB.prepare(`SELECT id FROM data_items WHERE id=? AND database_id=? AND ${liveItemSql()}`).bind(itemId, databaseId).first()) return false
   const db = await openTable(env, databaseId)
   const [match] = await db.query(databaseId, [{
     sql: `SELECT 1 FROM data_items WHERE id = ? AND ${query.where} LIMIT 1`,
@@ -310,8 +310,12 @@ export async function loadDatabasePage(
         : `COALESCE(CAST(${groupColumn} AS TEXT),'')`
   const grouped = groupExpr && options.groupPages !== undefined
   const prepare = (sql: string) => ({ bind: (...values: Scalar[]) => ({ sql, values }) })
+  // Unfiltered totals combine the transactional SQLite row counter with just the
+  // attached pages that satisfy the current ancestor permissions.
+  const addRowCount = !effectiveConfig.filters.length && !options.search?.trim() && !dateRange
   const statements = [
-    prepare(`SELECT COUNT(*) as total FROM data_items WHERE ${query.where}`).bind(databaseId, ...query.values),
+    { sql: `SELECT COUNT(*) as total FROM data_items WHERE ${query.where}${addRowCount ? ' AND native=0' : ''}`,
+      values: [databaseId, ...query.values], addRowCount },
     grouped
       ? prepare(`WITH ranked AS (
           SELECT *, database_id AS databaseId, created_by AS createdBy, created_at AS createdAt, updated_at AS updatedAt,
@@ -337,6 +341,7 @@ export async function loadDatabasePage(
   const count = (countResult?.results?.[0] as { total?: number } | undefined)?.total ?? 0
   const items = (itemsResult?.results ?? []) as unknown as ItemRow[]
   const links = fields.some(field => field.type === 'relation') ? await loadItemLinks(env, items.map(item => item.id)) : new Map()
+  for (const item of items) if (item.relations) links.set(item.id, new Map([...(links.get(item.id) ?? []), ...rowLinks({ relations: item.relations })]))
   const dtoItems = items.map(item => databaseItemDto(item, fields, links.get(item.id)))
   const mediaFieldIds = fields.filter(field => field.type === 'media').map(field => field.id)
   const attachmentIds = mediaFieldIds.length

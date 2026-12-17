@@ -12,7 +12,7 @@ A Server keeps its data in its own storage. A Backup is a recovery copy kept som
 | --- | --- | --- |
 | Messages, Accounts, Roles, Tasks, Mail records, settings | The Server's D1 database | D1 on the private data volume |
 | Files and attachments, raw email | The Server's private R2 files bucket, or Basic KV storage | R2 on the private data volume |
-| Data table fields and rows | A SQLite Durable Object per database | SQLite on the private data volume |
+| Data records, typed columns, indexes and import receipts | A SQLite Durable Object per database | SQLite on the private data volume |
 | Live state (presence, typing, active calls) | Durable Objects | workerd Durable Objects |
 | Backups | A separate backups bucket, or a download | Archives outside the live volumes |
 
@@ -31,7 +31,7 @@ If a Server has no file storage at all, uploads and full backups fail with "File
 The Server's own backup (**Server settings → Deployment → Backups**) is a TAR archive with:
 
 - A logical export of D1, including messages, authentication records, Roles and the Data catalog.
-- Schema and row snapshots for Data tables. Pause edits during backup. If a database changes during its export, the backup stops and you should retry.
+- Schema and row snapshots for Data tables. Recovery temporarily stages these snapshots in the destination Server database. Check available space there before restoring a large catalog. Pause edits during backup. If a database changes during its export, the backup stops and you should retry.
 - The live files (R2 objects, or KV file payloads on Basic storage).
 - A summary of table, row, object and byte counts.
 

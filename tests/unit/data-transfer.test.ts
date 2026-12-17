@@ -47,9 +47,26 @@ it('validates each row, previews without writes and retries successful imports o
   expect(result.results.map(row => row.ok)).toEqual([true, false, false])
   const retry = await bulkCreateRecords(env, auth, { databaseId: 'db', rows, preview: false })
   expect(retry.results[0]).toEqual(result.results[0])
-  expect(db.prepare('SELECT COUNT(*) AS n FROM data_items').get()?.n).toBe(1)
+  expect(db.prepare('SELECT COUNT(*) AS n FROM data_items').get()?.n).toBe(0)
+  expect((await loadDatabasePage(env, 'db', { page: 1, pageSize: 50 })).total).toBe(1)
   const conflicting = await bulkCreateRecords(env, auth, { databaseId: 'db', rows: [{ ...rows[0], title: 'Changed' }], preview: false })
   expect(conflicting.results[0]).toMatchObject({ ok: false, error: { code: 'request_conflict' } })
+})
+
+it('rejects an invalid atomic batch and never recreates its purged receipt row', async () => {
+  const input = { batchId: 'models', databaseId: 'db', rows: [{ title: 'First' }, { title: 'Second' }], preview: false }
+  await expect(bulkCreateRecords(env, auth, { ...input, rows: [...input.rows, { values: { score: 'invalid' } }] })).rejects.toThrow()
+  const total = async () => (await loadDatabasePage(env, 'db', { page: 1, pageSize: 50 })).total
+  expect(await total()).toBe(0)
+  const result = await bulkCreateRecords(env, auth, input)
+  expect(await total()).toBe(2)
+  const first = result.results[0]!
+  if (!first.ok || !first.recordId) throw new Error('Missing first row')
+  await changeDataTrash(env, auth, 'item', first.recordId, 'trash')
+  await changeDataTrash(env, auth, 'item', first.recordId, 'purge')
+  expect(await bulkCreateRecords(env, auth, input)).toEqual(result)
+  expect(await total()).toBe(1)
+  expect(db.prepare('SELECT COUNT(*) AS n FROM data_items').get()?.n).toBe(0)
 })
 
 it('exports all matching records in view order, with only visible fields and safe titles', async () => {

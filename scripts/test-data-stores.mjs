@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 
-export async function testDataStores({ api, ids, db }) {
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { importData } from './import-data.mjs'
+
+export async function testDataStores({ api, ids, db, runtime, origin }) {
   const catalog = '/api/servers/' + ids.alpha
   const create = async (body, expected = 200) => (await api('alpha', catalog + '/databases', { method: 'POST', body, expected })).payload.database
   const customers = await create({ name: 'Customers' })
@@ -40,6 +45,42 @@ export async function testDataStores({ api, ids, db }) {
   assert.equal(list.find(table => table.id === orders.id).itemCount, 5)
   await create({ name: 'Missing', storeId: crypto.randomUUID() }, 404)
   assert.equal(await db.prepare('SELECT 1 FROM data_store_changes WHERE table_id=?').bind(orders.id).first(), null)
+  const models = await create({ name: 'Models' })
+  const rows = Array.from({ length: 1000 }, (_, i) => ({ title: 'Model ' + i }))
+  const batch = { rows, preview: false, batchId: 'models-1' }
+  const upload = async (body, expected = 200) => (await api('alpha', '/api/databases/' + models.id + '/import', { method: 'POST', body, expected })).payload
+  const receipt = await upload(batch)
+  assert.equal(receipt.results.length, 1000)
+  assert.deepEqual(await upload(batch), receipt)
+  await upload({ ...batch, rows: [{ title: 'Different' }] }, 409)
+  assert.equal((await get(models.id)).total, 1000)
+  const card = receipt.results[0].recordId
+  const cardPath = '/api/items/' + card
+  assert.equal((await api('alpha', cardPath)).payload.item.title, 'Model 0')
+  await api('beta', cardPath, { expected: 404 })
+  await api('alpha', cardPath, { method: 'DELETE' })
+  assert.equal((await get(models.id)).total, 999)
+  await api('alpha', '/api/data-trash', { method: 'POST', body: { type: 'item', id: card, action: 'restore' } })
+  assert.equal((await get(models.id)).total, 1000)
+  assert.equal(await db.prepare('SELECT 1 FROM data_items WHERE database_id=?').bind(models.id).first(), null)
+  assert.equal(await db.prepare('SELECT 1 FROM data_store_changes WHERE table_id=?').bind(models.id).first(), null)
+  const subjectId = (await db.prepare('SELECT owner_id FROM server').first()).owner_id
+  const { token } = (await api('alpha', catalog + '/mcp-tokens', { method: 'POST',
+    body: { name: 'Catalog import', subjectId, scopes: ['data:write'] } })).payload.token
+  const folder = await mkdtemp(join(tmpdir(), 'zugoid-import-'))
+  try {
+    const path = join(folder, 'models.ndjson')
+    await writeFile(path, [...rows, { title: 'Final' }].map(row => JSON.stringify(row)).join('\n'))
+    const send = (url, options) => runtime.dispatchFetch(url, { ...options, headers: { ...options.headers, Host: new URL(url).host } })
+    const run = (...args) => importData([origin, models.id, 'mcp-models', path, ...args], token, send)
+    assert.deepEqual(await run(), { count: 1001, batch: 2, preview: true })
+    assert.equal((await get(models.id)).total, 1000)
+    assert.deepEqual(await run('--commit'), { count: 1001, batch: 2, preview: false })
+    await run('--commit')
+    assert.equal((await get(models.id)).total, 2001)
+    assert.equal(await db.prepare('SELECT 1 FROM data_items WHERE database_id=?').bind(models.id).first(), null)
+    console.log('PASS: HTTP and streaming MCP catalog import, replay, conflict, Space access, Trash and no D1 pages')
+  } finally { await rm(folder, { recursive: true, force: true }) }
   const before = await get(orders.id)
   return async restored => {
     const key = restored.prepare('SELECT storage_key FROM data_stores WHERE id=?').get(id).storage_key

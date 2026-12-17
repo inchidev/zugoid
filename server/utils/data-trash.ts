@@ -1,4 +1,4 @@
-import { storeForTable, storeIdSql } from './data-store'
+import { detachedTable, openTable, storeForTable, storeIdSql } from './data-store'
 import {
   authorize,
   authorizeResource,
@@ -41,6 +41,14 @@ export async function listDataTrash(env: ZugoidEnv, auth: AuthorizationContext):
       `SELECT 'item' AS type,id,title,COALESCE(database_id,id) AS resourceId,deleted_at AS deletedAt FROM data_items WHERE deleted_at IS NOT NULL AND ${permittedItemSql(auth)}`,
     ).all<DataTrashEntry>()
   ).results
+  const tables = await env.DB.prepare(`SELECT table_id AS id FROM data_store_tables JOIN database_definitions ON id=table_id
+    WHERE space_id IN (${spaces}) AND deleted_at IS NULL`).all<{ id: string }>()
+  for (const { id } of tables.results) {
+    if (!resourceAllowed(auth, 'databases', id)) continue
+    const db = await openTable(env, id)
+    const [trash] = await db.query(id, [{ sql: 'SELECT id,title,deleted_at FROM data_items WHERE native=1 AND deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT 200', values: [] }])
+    for (const row of trash!.results) items.push({ type: 'item', id: String(row.id), title: String(row.title), resourceId: id, deletedAt: String(row.deleted_at) })
+  }
   return [
     ...items,
     ...results
@@ -185,6 +193,20 @@ async function changeItemTrash(
   id: string,
   action: 'trash' | 'restore' | 'purge',
 ) {
+  const table = await detachedTable(env, id)
+  if (table) {
+    authorizeResource(auth, 'databases', table)
+    await requireDatabase(env, table, false, auth)
+    const db = await openTable(env, table)
+    const [result] = await db.query(table, [{ sql: 'SELECT version,deleted_at FROM data_items WHERE native=1 AND id=?', values: [id] }])
+    const row = result!.results[0]
+    if (!row) fail(404, 'not_found', 'Record not found')
+    if (action === 'purge' && !row.deleted_at) fail(409, 'not_in_trash', 'Move the record to Trash first')
+    if (action !== 'purge' && Boolean(row.deleted_at) === (action === 'trash')) return { ok: true }
+    if (!await db.transition(table, id, Number(row.version), action, nowIso())) fail(409, 'data_conflict', 'Record changed. Reload before retrying.')
+    void signalDataChanged(env, 'item', id, table)
+    return { ok: true }
+  }
   const item = await requireItem(env, auth, id, false, true)
   const row = await env.DB.prepare('SELECT deleted_at AS deletedAt FROM data_items WHERE id=?')
     .bind(id)

@@ -133,14 +133,16 @@ export async function authenticateMcpRequest(
   if (!token) return authenticateOAuthMcpRequest(env, request, resource, waitUntil)
   const tokenHash = await hashToken(token)
   const row = await env.DB.prepare(
-    'SELECT id as tokenId, subject_id as userId, created_by as createdBy, scopes_json as scopesJson FROM mcp_access_tokens WHERE token_hash = ? AND revoked_at IS NULL AND space_id IS NULL',
-  ).bind(tokenHash).first<{ tokenId: string; userId: string; createdBy: string; scopesJson: string }>()
+    'SELECT id as tokenId, subject_id as userId, created_by as createdBy, scopes_json as scopesJson, last_used_at AS lastUsedAt FROM mcp_access_tokens WHERE token_hash = ? AND revoked_at IS NULL AND space_id IS NULL',
+  ).bind(tokenHash).first<{ tokenId: string; userId: string; createdBy: string; scopesJson: string; lastUsedAt: string | null }>()
   if (!row) return null
   const principal = await resolveMcpPrincipal(env, {
     id: row.tokenId, subjectId: row.userId, createdBy: row.createdBy, scopes: parseScopes(row.scopesJson),
   })
   if (!principal) return null
-  const touch = env.DB.prepare('UPDATE mcp_access_tokens SET last_used_at = ? WHERE id = ?').bind(nowIso(), row.tokenId).run()
+  // Long bulk imports still authenticate every request. Coalesce activity timestamps.
+  if (row.lastUsedAt && Date.now() - Date.parse(row.lastUsedAt) < 60_000) return principal
+  const touch = env.DB.prepare('UPDATE mcp_access_tokens SET last_used_at = ? WHERE id = ? AND last_used_at IS ?').bind(nowIso(), row.tokenId, row.lastUsedAt).run()
   if (waitUntil) waitUntil(touch)
   else await touch
   return principal

@@ -4,13 +4,13 @@ import { d1 } from './sqlite-d1'
 
 // Run the same SQL and sequence logic as workerd. Each named store owns a separate SQLite file.
 const stores = new WeakMap<DatabaseSync, Map<string, DataSqlite>>()
-export function dataEnv(database: DatabaseSync) {
+export function dataEnv(database: DatabaseSync, storage?: DatabaseSync) {
   const objects = stores.get(database) ?? new Map<string, DataSqlite>()
   stores.set(database, objects)
   const DATA_DO = {
     getByName(key: string) {
       if (!objects.has(key)) {
-        const sqlite = new DatabaseSync(':memory:')
+        const sqlite = storage ?? new DatabaseSync(':memory:')
         let kv = new Map()
         objects.set(key, new DataSqlite({
           kv: { get: (key: string) => structuredClone(kv.get(key)), put: (key: string, value: unknown) => kv.set(key, structuredClone(value)) },

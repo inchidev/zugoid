@@ -1,4 +1,5 @@
 import type { ZugoidEnv } from '../../workers/env'
+import { rowTable } from '../../shared/data-store'
 import { isDatabaseSlot } from '../../shared/database'
 import type { StoreChange, StoreField, StoreRow, StoreRpc, Scalar } from '../../shared/data-store'
 import { asRpc, fail } from './cf'
@@ -47,9 +48,9 @@ export async function storeForTable(env: ZugoidEnv, tableId: string) {
 
 /** Attach the typed values to the page change in its own D1 transaction. A failed
  * compare-and-swap must never attach a patch to somebody else's revision. */
-export function propertyPatch(env: ZugoidEnv, tableId: string, itemId: string, columns: { id: string; value: Scalar }[], mutationId?: string) {
-  if (!columns.length) return []
-  const patch = JSON.stringify(Object.fromEntries(columns.map(({ id, value }) => [id, value])))
+export function propertyPatch(env: ZugoidEnv, tableId: string, itemId: string, columns: { id: string; value: Scalar }[], mutationId?: string, relations?: Record<string, string[]>) {
+  if (!columns.length && !relations) return []
+  const patch = JSON.stringify({ values: Object.fromEntries(columns.map(({ id, value }) => [id, value])), relations })
   return [env.DB.prepare(`UPDATE data_store_changes SET patch=?
     WHERE seq=(SELECT MAX(seq) FROM data_store_changes WHERE table_id=? AND item_id=?)
     AND EXISTS(SELECT 1 FROM data_items WHERE id=? AND database_id=? AND mutation_id IS ?)`)
@@ -61,28 +62,33 @@ const pageColumns = 'i.id,i.database_id,i.parent_id,i.deleted_at,i.title,i.posit
 const take = 64
 
 function change(row: StoreRow, legacy?: (StoreField & { slot: string })[]): StoreChange {
-  const values: StoreRow = row.patch ? JSON.parse(String(row.patch)) : {}
+  const { values, relations }: Pick<StoreChange, 'values' | 'relations'> = row.patch ? JSON.parse(String(row.patch)) : { values: {} }
   if (legacy) for (const field of legacy) {
     if (isDatabaseSlot(field.type, field.slot)) values[field.id] = row[field.slot] ?? null
   }
   return {
-    seq: Number(row.seq ?? 0), id: String(row.itemId ?? row.id), values,
+    seq: Number(row.seq ?? 0), id: String(row.itemId ?? row.id), values, relations,
     row: row.removed || !row.id ? null : { ...row, content: null, hasContent: Number(hasDocumentContent(String(row.content ?? ''))) },
   }
 }
 
 /** Drain committed changes in order. A crash before acknowledgement just replays
  * the same sequence. Legacy page slots are read only during the first import. */
-export async function openTable(env: ZugoidEnv, id: string) {
+export async function openTable(env: ZugoidEnv, id: string, writableFields?: StoreField[]) {
   const db = await storeForTable(env, id)
   for (let round = 0; round < 24; round++) {
-    const [fieldResult, pending] = await env.DB.batch([
-      env.DB.prepare('SELECT id,type,slot FROM database_fields WHERE database_id=?').bind(id),
+    const [fieldResult, pending, active] = await env.DB.batch([
+      env.DB.prepare('SELECT id,type,slot,deleted_at AS deletedAt,updated_at AS updatedAt FROM database_fields WHERE database_id=?').bind(id),
       env.DB.prepare(`SELECT c.seq,c.item_id AS itemId,c.patch,c.removed,${pageColumns},${links}
         FROM data_store_changes c LEFT JOIN data_items i ON i.id=c.item_id AND i.database_id=c.table_id
         WHERE c.table_id=? ORDER BY c.seq LIMIT ?`).bind(id, take),
+      ...(writableFields ? [env.DB.prepare('SELECT 1 FROM database_definitions WHERE id=? AND deleted_at IS NULL AND archived_at IS NULL').bind(id)] : []),
     ])
-    const fields = fieldResult!.results as (StoreField & { slot: string })[]
+    const fields = fieldResult!.results as (StoreField & { slot: string; deletedAt: string | null; updatedAt: string })[]
+    if (writableFields && (!active?.results.length || writableFields.some(field =>
+      !fields.some(f => !f.deletedAt && f.id === field.id && f.type === field.type && (!('updatedAt' in field) || field.updatedAt === f.updatedAt))))) {
+      fail(409, 'schema_changed', 'Table changed during validation. Reload and retry.')
+    }
     const schema = fields.map(({ id, type }) => ({ id, type }))
     const changes = (pending!.results as StoreRow[]).map(row => change(row))
     const cursor = await db.sync(id, schema, changes)
@@ -103,4 +109,16 @@ export async function storedValues(env: ZugoidEnv, tableId: string, id: string) 
   const db = await openTable(env, tableId)
   const [response] = await db.query(tableId, [{ sql: 'SELECT * FROM data_items WHERE id=?', values: [id] }])
   return response?.results[0]
+}
+
+/** Only detached rows route by address. A moved or attached page routes by its current D1 identity. */
+export async function detachedTable(env: ZugoidEnv, id: string) {
+  const table = rowTable(id)
+  if (!table || await env.DB.prepare('SELECT 1 FROM data_items WHERE id=?').bind(id).first()) return null
+  return table
+}
+
+export function rowLinks(row: { relations?: unknown }) {
+  const values = JSON.parse(String(row.relations ?? '{}')) as Record<string, string[]>
+  return new Map(Object.entries(values))
 }

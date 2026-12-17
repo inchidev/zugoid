@@ -60,7 +60,8 @@ describe('relation, list and address fields', () => {
     await expect(createRecord(env, auth, 'tasks', { title: 'Bad person', values: { owner: ['nobody'] } })).rejects.toMatchObject({ statusCode: 400 })
     await expect(createRecord(env, auth, 'tasks', { title: 'Bad tag', values: { tags: ['Nope'] } })).rejects.toMatchObject({ statusCode: 400 })
     await expect(createRecord(env, auth, 'tasks', { title: 'Bad site', values: { site: 'not a url' } })).rejects.toMatchObject({ statusCode: 400 })
-    expect(db.prepare('SELECT COUNT(*) as total FROM data_items WHERE database_id = ?').get('tasks')).toEqual({ total: 1 })
+    expect(db.prepare('SELECT COUNT(*) as total FROM data_items WHERE database_id = ?').get('tasks')).toEqual({ total: 0 })
+    expect((await loadDatabasePage(env, 'tasks', { page: 1, pageSize: 10 })).total).toBe(1)
   })
 
   it('filters by linked, option and person values', async () => {

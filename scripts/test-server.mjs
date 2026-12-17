@@ -413,7 +413,7 @@ try {
   })
   await testAccounts({ api, ids, invite: invite.payload.invite.code, memberId, password, db: await runtimes.alpha.getD1Database('DB') })
   await testData({ api, ids })
-  const verifyDataRecovery = await testDataStores({ api, ids, db: await runtimes.alpha.getD1Database('DB') })
+  const verifyDataRecovery = await testDataStores({ api, ids, runtime: runtimes.alpha, origin: origins.alpha, db: await runtimes.alpha.getD1Database('DB') })
   await testInboundMail({ runtimes, origins, signingSecret: ('alpha-inbound-secret-').repeat(4) })
   await testAgentBudget({ api, runtimes, ids, signingSecret: ('alpha-server-secret-').repeat(4), channelId: general.id })
   await testAgentToolDiscovery({ api, runtimes, ids, signingSecret: ('alpha-server-secret-').repeat(4), channelId: general.id })

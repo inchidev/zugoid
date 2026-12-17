@@ -1,5 +1,5 @@
-import { fieldColumn } from '../../shared/data-store'
-import { storedValues, storeIdSql } from './data-store'
+import { fieldColumn, rowTable, type StoreRow } from '../../shared/data-store'
+import { detachedTable, openTable, rowLinks, storedValues, storeIdSql } from './data-store'
 import { liveItemSql, readableItemSql, requireItem } from './item-access'
 import { DatabaseOptionColors, decodeListValue, encodeListValue, normalizeDatabaseOptions, type DatabaseOptionColor, type DatabaseValue } from '../../shared/database'
 import type { AuthorizationContext } from '../../shared/authorization'
@@ -75,6 +75,11 @@ export function databaseItemDto(row: ItemRow, fields: StoredDatabaseField[], lin
   }
 }
 
+export function storedItemDto(row: StoreRow, fields: StoredDatabaseField[]) {
+  return databaseItemDto({ ...row, databaseId: row.database_id, createdBy: row.created_by, createdAt: row.created_at,
+    updatedAt: row.updated_at } as ItemRow, fields, rowLinks(row))
+}
+
 function chunks<T>(values: T[]): T[][] {
   const result: T[][] = []
   for (let index = 0; index < values.length; index += BIND_CHUNK) result.push(values.slice(index, index + BIND_CHUNK))
@@ -113,6 +118,16 @@ export async function loadLinkedRecords(env: ZugoidEnv, links: ItemLinks, canRea
     ).bind(...chunk).all<LinkedRecordDTO>()
     for (const row of result.results ?? []) if (canRead(row.databaseId)) linked[row.id] = row
   }
+  const tables = new Set([...targetIds].map(rowTable))
+  for (const table of tables) {
+    if (!table || !canRead(table) || (authorization && spaceResourceDenied(authorization, 'databases', table))) continue
+    if (!await env.DB.prepare('SELECT 1 FROM database_definitions WHERE id=? AND deleted_at IS NULL').bind(table).first()) continue
+    const ids = [...targetIds].filter(id => rowTable(id) === table && !linked[id])
+    if (!ids.length) continue
+    const db = await openTable(env, table)
+    const [result] = await db.query(table, [{ sql: 'SELECT id,title FROM data_items WHERE native=1 AND deleted_at IS NULL AND id IN (SELECT value FROM json_each(?))', values: [JSON.stringify(ids)] }])
+    for (const row of result!.results) linked[String(row.id)] = { id: String(row.id), title: String(row.title), databaseId: table }
+  }
   return linked
 }
 
@@ -121,12 +136,26 @@ export async function loadDatabaseItem(env: ZugoidEnv, itemId: string): Promise<
     `SELECT id, database_id as databaseId, title, position, version, created_by as createdBy,
      created_at as createdAt, updated_at as updatedAt, * FROM data_items WHERE ${liveItemSql()} AND id = ?`,
   ).bind(itemId).first<ItemRow>()
-  if (!row?.databaseId) return null
+  if (!row?.databaseId) {
+    const table = await detachedTable(env, itemId)
+    if (!table || !await env.DB.prepare('SELECT 1 FROM database_definitions WHERE id=? AND deleted_at IS NULL').bind(table).first()) return null
+    const stored = await storedValues(env, table, itemId)
+    if (!stored || stored.native !== 1 || stored.deleted_at) return null
+    const result = storedItemDto(stored, await databaseFieldsFor(env, table))
+    for (const [field, ids] of rowLinks(stored)) {
+      const pages = ids.filter(target => !rowTable(target))
+      if (!pages.length) continue
+      const existing = await env.DB.prepare('SELECT id FROM data_items WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(pages)).all<{ id: string }>()
+      const found = new Set(existing.results.map(row => row.id))
+      result.values[field] = ids.filter(target => rowTable(target) || found.has(target))
+    }
+    return result
+  }
   await requireDatabase(env, row.databaseId)
   const fields = await databaseFieldsFor(env, row.databaseId)
   const links = fields.some(field => field.type === 'relation') ? await loadItemLinks(env, [itemId]) : null
   const stored = await storedValues(env, row.databaseId, itemId)
-  return stored ? databaseItemDto({ ...row, ...stored }, fields, links?.get(itemId)) : null
+  return stored ? databaseItemDto({ ...row, ...stored }, fields, new Map([...(links?.get(itemId) ?? []), ...rowLinks(stored)])) : null
 }
 
 export async function requireDatabase(env: ZugoidEnv, id: string, writable = false, authorization?: AuthorizationContext): Promise<DefinitionRow> {
@@ -162,6 +191,14 @@ export async function requireDatabaseItem(env: ZugoidEnv, id: string, authorizat
     `SELECT id, database_id as databaseId, title, position, version, created_by as createdBy,
      created_at as createdAt, updated_at as updatedAt, * FROM data_items WHERE ${liveItemSql()} AND id = ?`,
   ).bind(id).first<ItemRow>()
+  if (!item) {
+    const table = await detachedTable(env, id)
+    if (table) {
+      await requireDatabase(env, table, false, authorization)
+      const row = await storedValues(env, table, id)
+      if (row?.native === 1 && !row.deleted_at) return { ...storedItemDto(row, []) } as ItemRow
+    }
+  }
   if (!item?.databaseId || (authorization && spaceResourceDenied(authorization, 'databases', String(item.databaseId)))) fail(404, 'not_found', 'Record not found')
   await requireDatabase(env, item.databaseId)
   return item
@@ -267,20 +304,39 @@ export async function prepareRecordValues(
   authorizeTarget: (databaseId: string) => void = () => {},
   authorization?: AuthorizationContext,
 ): Promise<PreparedRecordValues> {
-  const prepared: PreparedRecordValues = { columns: [], links: [] }
+  return (await prepareRecordBatch(env, fields, [values], unknownField, authorizeTarget, authorization))[0]!
+}
+
+/** Validate shared people and relation targets once across the whole transaction. */
+export async function prepareRecordBatch(
+  env: ZugoidEnv,
+  fields: Map<string, StoredDatabaseField>,
+  inputs: Record<string, unknown>[],
+  unknownField: () => never,
+  authorizeTarget: (databaseId: string) => void,
+  authorization?: AuthorizationContext,
+): Promise<PreparedRecordValues[]> {
   const people = new Set<string>()
-  for (const [fieldId, value] of Object.entries(values)) {
-    const field = fields.get(fieldId)
-    if (!field) unknownField()
-    if (field.type === 'relation') {
-      const targetIds = value === null || value === undefined ? [] : listValue(field, value, 100)
-      prepared.links.push({ field, targetIds })
-      continue
+  const references = new Map<StoredDatabaseField, Set<string>>()
+  const records = inputs.map(values => {
+    const prepared: PreparedRecordValues = { columns: [], links: [] }
+    for (const [fieldId, value] of Object.entries(values)) {
+      const field = fields.get(fieldId)
+      if (!field) unknownField()
+      if (field.type === 'relation') {
+        const targetIds = value === null || value === undefined ? [] : listValue(field, value, 100)
+        prepared.links.push({ field, targetIds })
+        const ids = references.get(field) ?? new Set<string>()
+        for (const id of targetIds) ids.add(id)
+        references.set(field, ids)
+        continue
+      }
+      const column = databaseSqlValue(field, value)
+      if (field.type === 'person') for (const id of decodeListValue(column)) people.add(id)
+      prepared.columns.push({ id: field.id, value: column })
     }
-    const column = databaseSqlValue(field, value)
-    if (field.type === 'person') for (const id of decodeListValue(column)) people.add(id)
-    prepared.columns.push({ id: field.id, value: column })
-  }
+    return prepared
+  })
   const databaseId = fields.values().next().value?.databaseId
   for (const chunk of chunks([...people])) {
     // An active Member must be in the database's Space. Someone who has left stays a valid past value.
@@ -288,22 +344,29 @@ export async function prepareRecordValues(
       OR u.id IN (SELECT user_id FROM space_members WHERE space_id = (SELECT space_id FROM database_definitions WHERE id = ?)))`).bind(...chunk, databaseId).all<{ id: string }>()
     if ((known.results ?? []).length !== chunk.length) fail(400, 'bad_request', 'A person value is not a member of this Server')
   }
-  for (const link of prepared.links) {
+  for (const [field, ids] of references) {
+    const link = { field, targetIds: [...ids] }
     const targetDatabaseId = link.field.relation?.databaseId
     if (!targetDatabaseId) fail(500, 'invalid_relation', `${link.field.name} has no target database`)
     if (link.targetIds.length && targetDatabaseId !== link.field.databaseId) {
       const sameSpace = await env.DB.prepare('SELECT 1 AS ok FROM database_definitions a JOIN database_definitions b ON a.space_id = b.space_id WHERE a.id = ? AND b.id = ?').bind(link.field.databaseId, targetDatabaseId).first()
       if (!sameSpace) fail(400, 'bad_request', `${link.field.name} can only link records of its database`)
     }
-    if (link.targetIds.length) { authorizeTarget(targetDatabaseId); await requireDatabase(env, targetDatabaseId) }
+    if (link.targetIds.length) { authorizeTarget(targetDatabaseId); await requireDatabase(env, targetDatabaseId, false, authorization) }
     for (const chunk of chunks(link.targetIds)) {
       const known = await env.DB.prepare(
         `SELECT id FROM data_items WHERE ${readableItemSql(authorization)} AND database_id = ? AND id IN (${chunk.map(() => '?').join(', ')})`,
       ).bind(targetDatabaseId, ...chunk).all<{ id: string }>()
-      if ((known.results ?? []).length !== chunk.length) fail(400, 'bad_request', `${link.field.name} can only link records of its database`)
+      const missing = chunk.filter(id => !known.results.some(row => row.id === id))
+      if (missing.length && missing.every(id => rowTable(id) === targetDatabaseId)) {
+        const db = await openTable(env, targetDatabaseId)
+        const [rows] = await db.query(targetDatabaseId, [{ sql: 'SELECT id FROM data_items WHERE native=1 AND deleted_at IS NULL AND id IN (SELECT value FROM json_each(?))', values: [JSON.stringify(missing)] }])
+        if (rows!.results.length === missing.length) continue
+      }
+      if (missing.length) fail(400, 'bad_request', `${link.field.name} can only link records of its database`)
     }
   }
-  return prepared
+  return records
 }
 
 /** Replaces the links of each submitted relation field with the given records, in order. */

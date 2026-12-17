@@ -171,7 +171,7 @@ async function* backupEntries(env: { DB: BackupDatabase; FILES?: BackupFiles; DA
               const chunk = await db.chunk(snapshot.revision, table.id, after)
               if (!chunk.rows.length) break
               yield pageEntry(JSON.stringify(chunk))
-              after = String(chunk.rows.at(-1)!.id)
+              after = String(chunk.rows.at(-1)![0])
             }
           }
           yield pageEntry('complete')
