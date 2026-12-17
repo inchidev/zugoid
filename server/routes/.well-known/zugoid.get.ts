@@ -7,6 +7,10 @@ import { readServerOrigins } from '../../utils/server-origins'
 import { publicServerAppearance } from '../../utils/server-appearance'
 import { serverRegistrationOpen } from '../../utils/server-flags'
 import { serverVersion } from '../../utils/version'
+import { authSecret } from '../../utils/auth-config'
+import { readCloudAccountProof } from '../../utils/cloud-account-link'
+import { partnerSignInKey } from '../../utils/partner-signin'
+import { coverageSite } from '../../utils/update-coverage'
 
 export default defineEventHandler(async event => {
   if (getRequestURL(event).pathname !== '/.well-known/zugoid') return
@@ -21,6 +25,9 @@ export default defineEventHandler(async event => {
   setHeader(event, 'Access-Control-Allow-Origin', '*')
   setHeader(event, 'Cache-Control', 'no-store')
   const appearance = await publicServerAppearance(env.DB, requestOrigin, readAppBranding(env).appName)
+  const proof = getHeader(event, 'x-zugoid-account-link')
+  const linkSite = partnerSignInKey(env) ? null : coverageSite(env)
+  const linkedChallenge = proof && linkSite ? await readCloudAccountProof(authSecret(env), proof) : null
   return {
     product: 'zugoid',
     kind: 'server',
@@ -32,5 +39,7 @@ export default defineEventHandler(async event => {
     registration: await serverRegistrationOpen(env),
     // Whether an Owner exists, so an installer can see the claim land.
     owner: await serverReady(env.DB),
+    ...(linkSite ? { accountLinkSite: linkSite } : {}),
+    ...(linkedChallenge ? { linkedChallenge } : {}),
   }
 })

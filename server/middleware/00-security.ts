@@ -16,8 +16,8 @@ export default defineEventHandler(async (event) => {
   // never forces HTTPS onto the operator's unrelated subdomains.
   const hsts = strictTransportSecurity(getRequestURL(event), getHeader(event, 'x-forwarded-proto'), false)
   if (hsts) setHeader(event, 'Strict-Transport-Security', hsts)
-  // The MCP consent page is never framed. Elsewhere the Owner may name sites that frame the Client.
-  const frameAncestors = path === '/mcp/authorize' ? "'none'" : frameAncestorsFor(await ownerEmbedOrigins(event))
+  // Consent pages are never framed. Elsewhere the Owner may name sites that frame the Client.
+  const frameAncestors = /^\/(?:mcp\/authorize|link-account)\/?$/u.test(path) ? "'none'" : frameAncestorsFor(await ownerEmbedOrigins(event))
   setHeader(event, 'Content-Security-Policy', serverContentSecurityPolicy(frameAncestors))
 
   const oauthBackchannel = OAUTH_BACKCHANNEL_PATHS.has(path)
