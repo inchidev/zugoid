@@ -96,6 +96,36 @@ export async function verifyUpdateArchive(path, receipt, serverId, checkpoint) {
   } finally { restored.close(); await file.close(); await rm(databasePath, { force: true }) }
 }
 
+export async function verifyUpdateSnapshot(job, receipt, installed, read, installerCheckpoint) {
+  const serverId = job.serverId
+  assert.equal(receipt.format, 'incremental-v1')
+  const prefix = 'servers/' + serverId + '/incremental/v1/snapshots/'
+  assert.ok(receipt.key.startsWith(prefix))
+  assert.match(receipt.key.slice(prefix.length), /^\d{17}-[a-f0-9-]{36}(-code|-core)?\.json$/)
+  const saved = await read(receipt.key)
+  assert.ok(saved.ok)
+  const bytes = Buffer.from(await saved.arrayBuffer())
+  assert.equal(receipt.sizeBytes, bytes.length)
+  assert.equal(receipt.sha256, digest(bytes))
+  const signed = JSON.parse(bytes.toString())
+  assert.match(signed.mac, /^[A-Za-z0-9+/]{43}=$/)
+  const root = JSON.parse(signed.payload)
+  assert.equal(root.createdAt, receipt.createdAt)
+  assert.equal(root.core.pages.length + root.core.tail.length > 0, receipt.scope !== 'code')
+  if (receipt.scope !== 'full') assert.equal(root.files.length + root.databases.length, 0)
+  assert.equal(root.format, 1)
+  assert.equal(root.serverId, serverId)
+  assert.equal(root.version, installed)
+  assert.equal(prefix + root.id + '.json', receipt.key)
+  const checkpoint = receipt.scope === 'full' ? {
+    scope: 'full', requestId: job.id, serverId, sourceVersion: installed, targetVersion: job.targetVersion,
+  } : await installerCheckpoint(job, installed)
+  assert.ok(checkpoint)
+  assert.equal(receipt.scope, checkpoint.scope)
+  assert.deepEqual(root.update, { ...checkpoint, requestedAt: job.createdAt })
+  return { ...receipt, verified: true }
+}
+
 export async function runPendingServerUpdate({ token, accountId, workerName, origin }) {
   requireWorkersBuild()
   const base = `https://api.cloudflare.com/client/v4/accounts/${accountId}`
@@ -172,10 +202,24 @@ export async function runPendingServerUpdate({ token, accountId, workerName, ori
     },
     async backup(job) {
       const record = (await store.read()).value
-      const result = await fetch(`${origin}/api/servers/${serverId}/updates/backup`, { method: 'POST', headers: { Authorization: `Bearer ${record.backupToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ requestId: job.id, checkpointVersion: 2, buildId: process.env.WORKERS_CI_BUILD_UUID }), redirect: 'error', signal: AbortSignal.timeout(30 * 60 * 1000) })
-      assert.ok(result.ok, 'Pre-update backup did not finish')
-      const receipt = (await result.json()).backup
-      assert.equal(receipt.bucket, backups); assert.ok(receipt.key.startsWith(`servers/${serverId}/pre-update/${job.id}/`))
+      let receipt
+      for (;;) {
+        const result = await fetch(origin + '/api/servers/' + serverId + '/updates/backup', {
+          method: 'POST', headers: { Authorization: 'Bearer ' + record.backupToken, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ requestId: job.id, checkpointVersion: job.backupProtocol === 3 ? 3 : 2, buildId: process.env.WORKERS_CI_BUILD_UUID }),
+          redirect: 'error', signal: AbortSignal.timeout(30 * 60 * 1000),
+        })
+        assert.ok(result.ok, 'Pre-update backup did not finish')
+        const body = await result.json()
+        if (job.backupProtocol !== 3 || !body.pending) { receipt = body.backup; break }
+        await new Promise(resolve => setTimeout(resolve, 5000))
+      }
+      assert.equal(receipt.bucket, backups)
+      if (job.backupProtocol === 3) {
+        return verifyUpdateSnapshot(job, receipt, before.version, key => raw(objectPath(backups, key)), installerCheckpoint)
+      }
+      // Only jobs created by previously published Servers use the old protocol.
+      assert.ok(receipt.key.startsWith('servers/' + serverId + '/pre-update/' + job.id + '/'))
       const directory = await mkdtemp(resolve(tmpdir(), 'zugoid-update-'))
       try {
         const saved = await raw(objectPath(backups, receipt.key)); assert.ok(saved.ok && saved.body)

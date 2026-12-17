@@ -12,6 +12,7 @@ export type DatabaseRecord = {
   archive: string; storeId: string; catalog: string; tables: string[]; content: Blocks
 }
 export type Snapshot = {
+  update?: import('./server-updates').SnapshotUpdate
   format: 1; serverId: string; version: string; id: string; createdAt: string
   core: Blocks; tables: number; rows: number; databases: DatabaseRecord[]
   files: string[]; objects: number; bytes: number; added: number
@@ -74,6 +75,19 @@ export async function readSnapshot(read: ReadObject, serverId: string, id: strin
     function append(entry: TarEntry) {
       offset += 512 + Math.ceil(entry.size / 512) * 512
       return entry
+    }
+    const update = snapshot.update
+    if (update && update.scope !== 'full') {
+      yield textEntry('README.txt', 'Same-Server update checkpoint. Keep the original files, bindings and Data databases. Restore SQL fragments in order for a core rollback.', date)
+      yield textEntry('manifest.json', JSON.stringify({ schemaVersion: 2, product: 'zugoid', createdAt: snapshot.createdAt, update,
+        database: update.scope === 'core' ? { format: 'ordered-sql-fragments-v1', path: 'database/' } : undefined }), date)
+      let n = 0
+      for await (const hash of hashes(snapshot.core)) {
+        const sql = await block(hash)
+        yield { path: 'database/' + String(++n).padStart(6, '0') + '-000001.sql', size: sql.length, modifiedAt: date, body: sql }
+      }
+      yield textEntry('summary.json', JSON.stringify({ scope: update.scope, completedAt: snapshot.createdAt, tables: snapshot.tables, databaseRows: snapshot.rows, r2Objects: 0, r2Bytes: 0 }), date)
+      return
     }
     const index: DataArchiveIndex[] = []
     yield append(textEntry('README.txt', onlyStore ? 'Signed Data database export' : 'Restore database/*.sql in order, then signed Data snapshots and r2/*.bin by their adjacent JSON keys.', date))

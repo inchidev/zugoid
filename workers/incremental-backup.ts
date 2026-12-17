@@ -1,4 +1,6 @@
-import { version } from '../package.json'
+import { serverVersion } from '../server/utils/version'
+import type { SnapshotUpdate } from '../shared/server-updates'
+import { LocalSnapshotStore } from './local-snapshot-store'
 import { archiveKey, signPart } from '../shared/data-archive-signature'
 import type { StoreRpc } from '../shared/data-store'
 import { fileStorage } from '../shared/file-storage'
@@ -23,11 +25,10 @@ const status = (job: Job): SnapshotStatus => ({
   id: job.root.id, createdAt: job.root.createdAt, added: job.root.added, phase: job.error ? 'failed' : job.phase, error: job.error,
 })
 
-// Only the dedicated Server DO owns these tables. They are a disposable
-// incremental index. A complete recovery uses just the separate bucket and key.
+// Only the dedicated backup DO owns the journal and the incremental index.
 export class IncrementalBackup {
   constructor(private storage: DurableObjectStorage, private env: ZugoidEnv) {
-    if (!env.BACKUPS || env.BACKUPS === env.FILES || !env.AUTH_SECRET) throw new Error('A separate backup bucket and Server secret are required')
+    if (!env.AUTH_SECRET || (env.FILES && (!env.BACKUPS || env.BACKUPS === env.FILES))) throw new Error('A separate backup bucket and Server secret are required')
     storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS writes (id TEXT PRIMARY KEY, keys TEXT NOT NULL, expires INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS dirty (key TEXT PRIMARY KEY, token TEXT NOT NULL);
@@ -39,7 +40,8 @@ export class IncrementalBackup {
   }
   private get sql() { return this.storage.sql }
   private get kv() { return this.storage.kv }
-  private get bucket() { return this.env.BACKUPS! }
+  get local() { return new LocalSnapshotStore(this.storage) }
+  private get bucket() { return this.env.BACKUPS ?? this.local }
   private get job() { return this.kv.get<Job>('job') }
   private path(job: Job, name: string) { return snapshotPrefix(job.root.serverId) + name }
 
@@ -53,7 +55,19 @@ export class IncrementalBackup {
   }
   status() { const job = this.job; return job ? status(job) : null }
 
-  async start(reconcile = false) {
+  async startUpdate(update: SnapshotUpdate) {
+    const old = this.job
+    const matches = (other?: SnapshotUpdate) => other?.requestId === update.requestId && other.requestedAt === update.requestedAt
+    if (matches(old?.root.update)) return status(old!)
+    const last = this.kv.get<{ update: SnapshotUpdate; status: SnapshotStatus }>('lastUpdate')
+    if (last && matches(last.update)) return last.status
+    // A scheduled snapshot must finish first. It cannot serve as this job's receipt.
+    if (old && !old.error && old.phase !== 'complete') return null
+    return this.start(false, update)
+  }
+
+  async start(reconcile = false, update?: SnapshotUpdate) {
+    const version = serverVersion(this.env)
     const serverId = await getServerId(this.env.DB)
     const old = this.job
     if (old && old.phase !== 'complete' && !old.error) {
@@ -61,12 +75,14 @@ export class IncrementalBackup {
       return status(old)
     }
     const createdAt = new Date().toISOString()
-    const id = createdAt.replace(/[^0-9]/g, '') + '-' + crypto.randomUUID()
-    const scope = serverId + ':' + (this.env.BACKUP_BUCKET_NAME || 'binding')
+    if (update && (update.serverId !== serverId || update.sourceVersion !== version)) throw new Error('Server changed during the update')
+    const partial = update && update.scope !== 'full'
+    const id = createdAt.replace(/[^0-9]/g, '') + '-' + crypto.randomUUID() + (partial ? '-' + update.scope : '')
+    const scope = serverId + ':' + (this.env.BACKUPS ? this.env.BACKUP_BUCKET_NAME || 'binding' : 'local')
     const reset = reconcile || this.kv.get('scope') !== scope || !!old?.error
     const job: Job = {
-      phase: reset ? 'inventory' : 'files', failures: 0,
-      root: { format: 1, id, serverId, version, createdAt, core: blocks(), databases: [], files: [], tables: 0, rows: 0, bytes: 0, objects: 0, added: 0 },
+      phase: partial ? update.scope === 'code' ? 'publish' : 'catalog' : reset ? 'inventory' : 'files', failures: 0,
+      root: { format: 1, update, id, serverId, version, createdAt, core: blocks(), databases: [], files: [], tables: 0, rows: 0, bytes: 0, objects: 0, added: 0 },
     }
     const lock = this.path(job, 'writer')
     await this.bucket.put(lock, id)
@@ -74,7 +90,8 @@ export class IncrementalBackup {
       await this.bucket.delete(lock)
       throw new Error('Backup maintenance is running')
     }
-    if (reset) {
+    if (partial && old?.error) this.kv.delete('scope')
+    if (!partial && reset) {
       this.sql.exec('DELETE FROM objects; DELETE FROM shards; DELETE FROM stores;')
       this.kv.put('totals', { objects: 0, bytes: 0 })
       this.kv.put('scope', scope)
@@ -90,7 +107,7 @@ export class IncrementalBackup {
     if (!job || job.error || job.phase === 'complete') return
     await this.storage.setAlarm(Date.now() + 120000)
     try {
-      if (job.root.version !== version) throw new Error('Release changed during backup. Start a new snapshot.')
+      if (job.root.version !== serverVersion(this.env)) throw new Error('Release changed during backup. Start a new snapshot.')
       switch (job.phase) {
         case 'inventory': await this.inventory(job); break
         case 'files': await this.files(job); break
@@ -258,7 +275,7 @@ export class IncrementalBackup {
     const archives = new Map(job.root.databases.map(db => [db.storeId, db.archive]))
     const cursor = job.sql ??= { table: -1, offset: 0, rows: 0, tables: 0 }
     let buffer = ''
-    for await (const sql of snapshotSql(this.env.DB, archives, cursor)) {
+    for await (const sql of snapshotSql(this.env.DB, archives, cursor, job.root.update?.scope === 'core')) {
       buffer += sql
       if (buffer.length >= 256000) {
         await this.append(job, job.root.core, encoder.encode(buffer))
@@ -273,12 +290,12 @@ export class IncrementalBackup {
     }
   }
 
-  private async publish(job: Job) {
+  private async reconcile(job: Job) {
     // Reconcile interrupted writes too, including a crash immediately after
     // the live PUT succeeded but before its completion notification.
     for (const row of this.sql.exec<{ keys: string }>('DELETE FROM writes WHERE expires<=? RETURNING keys', Date.now()).toArray())
       this.dirty(JSON.parse(row.keys))
-    if (this.sql.exec('SELECT 1 FROM writes LIMIT 1').toArray().length) return
+    if (this.sql.exec('SELECT 1 FROM writes LIMIT 1').toArray().length) return false
     if (this.sql.exec('SELECT 1 FROM dirty LIMIT 1').toArray().length || JSON.stringify(await this.listStores()) !== JSON.stringify(job.stores)) {
       job.phase = 'files'
       job.root.databases = []
@@ -290,6 +307,14 @@ export class IncrementalBackup {
     const root = job.root
     root.files = this.sql.exec<{ hash: string }>('SELECT hash FROM shards ORDER BY id').toArray().map(row => row.hash)
     Object.assign(root, this.kv.get('totals'))
+    return true
+  }
+
+  private async publish(job: Job) {
+    const root = job.root
+    if (!root.update || root.update.scope === 'full') {
+      if (!await this.reconcile(job)) return
+    }
     const signature = await signPart(await archiveKey(this.env.AUTH_SECRET!), 'snapshot:' + root.serverId + ':' + root.id, -2, JSON.stringify(root))
     const path = this.path(job, 'snapshots/' + root.id + '.json')
     const body = JSON.stringify(signature)
@@ -297,5 +322,6 @@ export class IncrementalBackup {
     if (await (await this.bucket.get(path))?.text() !== body) throw new Error('Snapshot publication failed')
     await this.bucket.delete(this.path(job, 'writer'))
     job.phase = 'complete'
+    if (root.update) this.kv.put('lastUpdate', { update: root.update, status: status(job) })
   }
 }

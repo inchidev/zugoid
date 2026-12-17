@@ -8,7 +8,7 @@ function compatible(value: unknown): value is { version: 1; core: string; storag
 }
 
 // No scope comes from the request. Both contracts must be from verified
-// published releases. Missing metadata on either side means a full archive.
+// published releases. Missing metadata on either side means a complete incremental snapshot.
 export async function updateCheckpoint(job: ServerUpdateJob, target?: Release): Promise<UpdateCheckpoint | undefined> {
   if (!target || !compatible(target.storage)) return
   const source = await verifyPublishedRelease(job.sourceVersion).catch(() => undefined)

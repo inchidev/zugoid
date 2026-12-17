@@ -1,16 +1,12 @@
-import { sha256 } from '@noble/hashes/sha2.js'
 import { updateZugoid } from '../../packages/deployment-core/src/installer'
-import { verifyPublishedRelease } from '../../packages/deployment-core/src/release'
-import { uploadBackupToR2 } from '../../shared/r2-backup'
 import { getServerId } from '../../shared/server-id'
-import { SERVER_BACKUP_BUCKET, readServerSetting } from '../../shared/server-settings'
-import { changeUpdateRecord, type ServerUpdateJob, type UpdateCheckpoint } from '../../shared/server-updates'
+import { changeUpdateRecord, type ServerUpdateJob } from '../../shared/server-updates'
 import type { ZugoidEnv } from '../../workers/env'
 import { cloudflareAccessToken } from './cloudflare-account-access'
 import { ensureMigrated } from './db'
-import { createServerBackup } from './server-backup'
 import { serverDeployment, updateStorage } from './server-updates'
-import { updateCheckpoint } from './update-checkpoint'
+import { updateSnapshot, snapshotBytes } from './update-snapshot'
+import { digest } from '../../shared/snapshot-store'
 import { serverVersion } from './version'
 
 /**
@@ -23,7 +19,6 @@ import { serverVersion } from './version'
 export const SELF_EXECUTOR = 'server-'
 export const isSelfRun = (job: ServerUpdateJob | null | undefined) => Boolean(job?.buildId?.startsWith(SELF_EXECUTOR))
 export const updateRunnerName = (serverId: string) => `update:${serverId}`
-const hex = (bytes: Uint8Array) => [...bytes].map(b => b.toString(16).padStart(2, '0')).join('')
 const message = (error: unknown) => (error as { data?: { error?: { message?: string } } })?.data?.error?.message || (error instanceof Error ? error.message : '') || 'The update step failed'
 
 type Attempts = { get(key: string): Promise<number | undefined>; put(key: string, value: number): Promise<void> }
@@ -39,25 +34,6 @@ async function setStage(env: ZugoidEnv, jobId: string, change: (job: ServerUpdat
   })
 }
 
-/** Backs up into the separate BACKUPS bucket and confirms the persisted object, not the stream. */
-async function backUp(env: ZugoidEnv, job: ServerUpdateJob, checkpoint?: UpdateCheckpoint) {
-  if (!env.BACKUPS) throw new Error('Updating from this Server needs its separate backup bucket. Use the official installer to download a backup instead.')
-  const createdAt = new Date().toISOString(), serverId = await getServerId(env.DB)
-  const key = `servers/${serverId}/pre-update/${job.id}/${createdAt.replaceAll(':', '-')}.tar`
-  const hash = sha256.create()
-  const stream = createServerBackup(env, createdAt, job.sourceVersion, checkpoint).pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(chunk, controller) { hash.update(chunk); controller.enqueue(chunk) } }))
-  const uploaded = await uploadBackupToR2(env.BACKUPS, key, stream)
-  const digest = hex(hash.digest())
-  const stored = await env.BACKUPS.get(key)
-  if (!stored || stored.size !== uploaded.sizeBytes) throw new Error('The saved backup could not be read back')
-  const check = sha256.create()
-  const reader = stored.body.getReader()
-  for (;;) { const next = await reader.read(); if (next.done) break; check.update(next.value) }
-  if (hex(check.digest()) !== digest) throw new Error('The saved backup does not match what was written')
-  const bucket = await readServerSetting(env.DB, SERVER_BACKUP_BUCKET) || env.BACKUP_BUCKET_NAME || ''
-  return { scope: checkpoint?.scope ?? 'full' as const, destination: 'bucket' as const, key, bucket, sizeBytes: uploaded.sizeBytes, sha256: digest, createdAt, verified: true }
-}
-
 /** One step of a self-run update. Returns the delay before the next step, or null when settled. */
 export async function advanceSelfUpdate(env: ZugoidEnv, runner: Runner): Promise<number | null> {
   const { value } = await updateStorage(env, await getServerId(env.DB)).read()
@@ -65,14 +41,17 @@ export async function advanceSelfUpdate(env: ZugoidEnv, runner: Runner): Promise
   if (!job || !isSelfRun(job) || !['backing_up', 'updating', 'verifying'].includes(job.stage)) return null
   try {
     if (job.stage === 'backing_up') {
-      if (serverVersion(env) !== job.sourceVersion) throw new Error('The installed Server version changed during the update')
-      const target = await verifyPublishedRelease(job.targetVersion)
-      const backup = job.backup?.verified ? job.backup : await backUp(env, job, await updateCheckpoint(job, target))
+      if (!env.BACKUPS) throw new Error('A separate backup bucket is required for self-update')
+      const snapshot = await updateSnapshot(env, job)
+      if (!snapshot) return 5000
+      const backup = { ...snapshot.backup, verified: true }
       await setStage(env, job.id, current => { current.backup = backup; current.stage = 'updating'; current.error = null })
       return 0
     }
     if (job.stage === 'updating') {
       if (serverVersion(env) === job.targetVersion) { await setStage(env, job.id, current => { current.stage = 'verifying' }); return 0 }
+      if (serverVersion(env) !== job.sourceVersion || !job.backup?.verified || job.backup.format !== 'incremental-v1' ||
+          await digest(await snapshotBytes(env, job.backup.key)) !== job.backup.sha256) throw new Error('Missing or changed update snapshot')
       const attempt = (await runner.attempts.get(`upload:${job.id}`) ?? 0) + 1
       if (attempt > 3) throw new Error('The new release could not be uploaded after three attempts')
       await runner.attempts.put(`upload:${job.id}`, attempt)

@@ -292,7 +292,7 @@ export function createStorageBackup(database: BackupDatabase, files: BackupFiles
 // Alarm-sized pages using the same portable rows, FK ordering and SQL escaping
 // as the streamed TAR. Positions are committed together with their block IDs.
 export type SqlCursor = { table: number; offset: number; rows: number; tables: number; bookmark?: string }
-export async function* snapshotSql(db: D1Database, archives: Map<string, string>, cursor: SqlCursor) {
+export async function* snapshotSql(db: D1Database, archives: Map<string, string>, cursor: SqlCursor, sameServer = false) {
   const database = db.withSession(cursor.bookmark || 'first-primary')
   const { tables, uniqueIndexes, deferred } = await backupSchema(database)
   if (cursor.table < 0) {
@@ -313,7 +313,7 @@ export async function* snapshotSql(db: D1Database, archives: Map<string, string>
       cursor.rows += results.length
       cursor.offset += results.length
       if (results.length < DATABASE_PAGE_ROWS) { cursor.table++; cursor.offset = 0 }
-      if (results.length) yield sqlPage(table.name, columns, results.map(row => portableRow(table.name, row, false, archives)))
+      if (results.length) yield sqlPage(table.name, columns, results.map(row => portableRow(table.name, row, sameServer, archives)))
       if (results.length < DATABASE_PAGE_ROWS) break
     }
   }

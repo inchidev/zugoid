@@ -184,7 +184,7 @@ onMounted(load)
     <h1 class="text-xl font-semibold text-highlighted">Backups</h1>
     <p class="mt-1 text-sm text-muted">Back up this Server or restore one Data database.</p>
 
-    <IncrementalSnapshots v-if="destination?.incremental" :server-id="serverId" />
+    <IncrementalSnapshots v-if="destination?.incremental || destination?.localSnapshots" :local="destination.localSnapshots" :server-id="serverId" />
     <UAlert v-if="!filesEnabled" class="mt-5" color="warning" title="Backups are disabled" description="Ask the server operator to configure file storage for this server, then reload." />
     <div class="mt-8 rounded-lg border border-default bg-elevated p-5">
       <div class="flex items-start gap-3">

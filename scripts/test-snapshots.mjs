@@ -104,4 +104,5 @@ export async function testSnapshots(api, id, runtime, origin, cookie) {
   for await (const hash of latest.payloads()) await latest.block(hash)
   console.log('PASS: journaled changes and deletes, historical file recovery, rescan, corrupt and missing block detection, active writer guard and pruning')
   console.log('PASS: incremental alarms, owner-only access, independent snapshot roots, unchanged Data reuse, signed single database and full SQL TAR recovery')
+  return repo
 }

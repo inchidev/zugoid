@@ -28,7 +28,7 @@ If a Server has no file storage at all, uploads and full backups fail with "File
 
 ## What a Backup contains
 
-The Server's own backup (**Server settings → Deployment → Backups**) is a TAR archive with:
+A manual export from **Server settings → Deployment → Backups** creates a TAR archive containing the following data.
 
 - A logical export of D1, including messages, authentication records, Roles and the Data catalog.
 - A separate signed snapshot for each Data database. All its tables restore together into new SQLite storage. The Server catalog keeps the reference to the active copy. Pause edits during backup. If a database changes during its export, retry the backup.
@@ -47,7 +47,7 @@ It does **not** contain:
 
 ## Where Backups go
 
-On Cloudflare, the installer creates a separate backups bucket next to the files bucket. If it exists, the Server writes an incremental snapshot there every week and a checkpoint before every update. Without one, Settings downloads the archive to your computer. You can also save S3 credentials for a separate destination of your own; use a private bucket that is not the files bucket Zugoid already uses.
+On Cloudflare, the installer creates a separate backups bucket next to the files bucket. If it exists, the Server writes an incremental snapshot there every week and a checkpoint before every update. Without one, a dedicated Durable Object stores update snapshots and Settings downloads the signed manifest. Export a complete snapshot manually for off-site recovery. You can also save S3 credentials for a separate destination of your own; use a private bucket that is not the files bucket Zugoid already uses.
 
 On a VPS, upgrades and scheduled backups share an encrypted restic repository. Run `zugoid backup --incremental` for a complete recovery point or `zugoid backup` to export a standalone TAR with `.env` and all volumes. On Docker Compose or Coolify you stop the stack and archive the volumes yourself. See [VPS](../self-host/vps.md#backups) and [Docker Compose](../self-host/docker.md#back-up-and-restore).
 

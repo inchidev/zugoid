@@ -60,7 +60,7 @@ export async function repository(store, serverId, secret) {
   async function list() {
     const ids = []
     for await (const path of store.list('snapshots')) {
-      assert.match(path, /^snapshots\/\d{17}-[0-9a-f-]{36}\.json$/)
+      assert.match(path, /^snapshots\/\d{17}-[0-9a-f-]{36}(-code|-core)?\.json$/)
       ids.push(path.slice(10, -5))
     }
     return ids.sort().reverse()
@@ -71,14 +71,18 @@ export async function repository(store, serverId, secret) {
     try {
       if (await store.busy()) throw new Error('Finish the active backup first')
       const ids = await list()
-      if (!ids.length) throw new Error('No complete snapshots')
+      if (!ids.length) throw new Error('No snapshots')
+      // Release records and D1-only checkpoints must never evict a complete backup.
+      const groups = ['code', 'core', 'full'].map(scope => ids.filter(id => (id.match(/-(code|core)$/)?.[1] ?? 'full') === scope))
+      const retained = groups.flatMap(group => group.slice(0, keep))
+      const expired = groups.flatMap(group => group.slice(keep))
       const dir = await mkdtemp(join(tmpdir(), 'zugoid-snapshot-'))
       const db = new DatabaseSync(join(dir, 'refs.sqlite'))
       try {
         db.exec('CREATE TABLE refs(path TEXT PRIMARY KEY) WITHOUT ROWID; BEGIN')
         const mark = db.prepare('INSERT OR IGNORE INTO refs VALUES (?)')
         const live = db.prepare('SELECT 1 FROM refs WHERE path=?')
-        for (const id of ids.slice(0, keep)) {
+        for (const id of retained) {
           const view = await open(id, async path => {
             if (path.startsWith('blocks/')) mark.run(path)
             return store.read(path)
@@ -98,12 +102,12 @@ export async function repository(store, serverId, secret) {
         db.exec('COMMIT')
         if (db.prepare('SELECT path FROM refs EXCEPT SELECT path FROM inventory LIMIT 1').get()) throw new Error('Retained snapshot is incomplete')
         if (await store.busy() || JSON.stringify(ids) !== JSON.stringify(await list())) throw new Error('Repository changed during cleanup')
-        for (const id of ids.slice(keep)) await store.remove('snapshots/' + id + '.json')
+        for (const id of expired) await store.remove('snapshots/' + id + '.json')
         let removed = 0
         for (const { path } of db.prepare('SELECT path FROM inventory').iterate()) {
           if (!live.get(path)) { await store.remove(path); removed++ }
         }
-        return { snapshotsRemoved: ids.slice(keep).length, blocksRemoved: removed }
+        return { snapshotsRemoved: expired.length, blocksRemoved: removed }
       } finally { db.close(); await rm(dir, { recursive: true, force: true }) }
     } finally { await store.remove('maintenance') }
   }

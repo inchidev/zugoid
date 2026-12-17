@@ -163,10 +163,10 @@ try {
                 if (url.pathname === '/image.png') return new Response(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7foAAAAASUVORK5CYII=', 'base64'), { headers: { 'Content-Type': 'image/png' } })
                 return new Response('<title>Fallback</title><meta property="og:title" content="Public reference"><meta name="description" content="A safe card"><meta property="og:image" content="/image.png">', { headers: { 'Content-Type': 'text/html' } })
               }
-              const release = /^\/inchidev\/zugoid\/releases\/download\/v(0\.2\.0-alpha\.8|0\.3\.0)\/(SHA256SUMS|zugoid-cloudflare-manifest\.json)$/.exec(url.pathname)
+              const release = /^\/inchidev\/zugoid\/releases\/download\/v(0\.2\.0-alpha\.8|0\.3\.0|0\.3\.1)\/(SHA256SUMS|zugoid-cloudflare-manifest\.json)$/.exec(url.pathname)
               if (url.hostname === 'github.com' && release) {
                 const core = (!basicStorage && release[1] === '0.3.0' ? 'b' : 'a').repeat(64)
-                const manifest = JSON.stringify({ version: release[1], capabilities: ['zugoid-server-schema-v1'], updateStorage: { version: 1, core, storage: 'c'.repeat(64) } })
+                const manifest = JSON.stringify({ version: release[1], capabilities: ['zugoid-server-schema-v1'], updateStorage: { version: 1, core, storage: (release[1] === '0.3.1' ? 'd' : 'c').repeat(64) } })
                 return new Response(release[2] === 'SHA256SUMS' ? createHash('sha256').update(manifest).digest('hex') + '  zugoid-cloudflare-manifest.json' : manifest)
               }
               if (url.hostname === 'api.github.com' && url.pathname === '/repos/inchidev/zugoid/releases') return Response.json([{
@@ -340,6 +340,14 @@ try {
     assert.equal(cors.response.headers.get('access-control-allow-origin'), '*')
   }
   assert.notEqual(ids.alpha, ids.beta)
+  async function pollBackup(url, options) {
+    for (let i = 0; i < 300; i++) {
+      const result = await api('alpha', url, options)
+      if (!result.payload?.pending) return result
+      await new Promise(resolve => setTimeout(resolve, 150))
+    }
+    throw new Error('Timed out waiting for incremental backup')
+  }
   if (basicStorage) {
     const storage = (await api('alpha', `/api/servers/${ids.alpha}/storage`)).payload
     assert.equal(storage.backend, 'kv'); assert.equal(storage.r2Available, false)
@@ -353,16 +361,29 @@ try {
     await api('alpha', '/api/files/' + attachment.id, { actor: 'anonymous', expected: 401 })
     const requestId = crypto.randomUUID()
     await api('alpha', `/api/servers/${ids.alpha}/updates/request`, { method: 'POST', body: { requestId, release: 'v0.3.0' } })
-    const download = await api('alpha', `/api/servers/${ids.alpha}/backup?update=${requestId}&checkpointVersion=2`, { method: 'POST' })
+    const download = await pollBackup(`/api/servers/${ids.alpha}/backup?update=${requestId}&checkpointVersion=3`, { method: 'POST' })
     const checkpoint = Buffer.from(await download.response.arrayBuffer())
-    assert.ok(checkpoint.length < 8192 && checkpoint.includes('"scope":"code"'))
+    assert.equal(JSON.parse(JSON.parse(checkpoint).payload).update.scope, 'code')
     const downloaded = { requestId, sha256: createHash('sha256').update(checkpoint).digest('hex'), sizeBytes: checkpoint.length }
-    await api('alpha', `/api/servers/${ids.alpha}/updates/downloaded`, { method: 'POST', body: downloaded })
-    const backup = await api('alpha', `/api/servers/${ids.alpha}/backup?update=${requestId}`, { method: 'POST' })
+    await api('alpha', '/api/servers/' + ids.alpha + '/updates/downloaded', { method: 'POST', body: downloaded })
+    await api('alpha', '/api/servers/' + ids.alpha + '/backup?update=' + requestId, { method: 'POST', expected: 409 })
+    await api('alpha', '/api/servers/' + ids.alpha + '/updates/downloaded', { method: 'POST', body: { ...downloaded, sha256: '0'.repeat(64) }, expected: 409 })
+    const local = '/api/servers/' + ids.alpha + '/snapshots'
+    const list = (await api('alpha', local, { method: 'POST', body: { action: 'list' } })).payload.ids
+    assert.equal(list[0], JSON.parse(JSON.parse(checkpoint).payload).id)
+    const basicDB = await runtimes.alpha.getD1Database('DB')
+    const basicRecord = JSON.parse((await basicDB.prepare('SELECT payload FROM server_update_control WHERE id=1').first()).payload)
+    const nextId = crypto.randomUUID()
+    Object.assign(basicRecord.job, { id: nextId, backup: null, snapshotUpdate: undefined, targetVersion: '0.3.1' })
+    await basicDB.prepare('UPDATE server_update_control SET payload=?,revision=revision+1 WHERE id=1').bind(JSON.stringify(basicRecord)).run()
+    const complete = await pollBackup('/api/servers/' + ids.alpha + '/backup?update=' + nextId + '&checkpointVersion=3', { method: 'POST' })
+    const localRoot = JSON.parse(JSON.parse(await complete.response.text()).payload)
+    assert.equal(localRoot.update.scope, 'full')
+    assert.ok(localRoot.objects && localRoot.added)
+    const manual = await api('alpha', local, { method: 'POST', body: { action: 'download', id: localRoot.id } })
+    assert.ok(Buffer.from(await manual.response.arrayBuffer()).includes('private basic attachment'))
+    const backup = await api('alpha', '/api/servers/' + ids.alpha + '/backup', { method: 'POST' })
     const bytes = Buffer.from(await backup.response.arrayBuffer())
-    const sha256 = createHash('sha256').update(bytes).digest('hex')
-    await api('alpha', `/api/servers/${ids.alpha}/updates/downloaded`, { method: 'POST', body: { requestId, sha256: '0'.repeat(64), sizeBytes: bytes.length }, expected: 409 })
-    await api('alpha', `/api/servers/${ids.alpha}/updates/downloaded`, { method: 'POST', body: { requestId, sha256, sizeBytes: bytes.length } })
     const archive = resolve(root, '.deployment/integration/basic.tar')
     await mkdir(resolve(root, '.deployment/integration'), { recursive: true }); await writeFile(archive, bytes, { mode: 0o600 })
     const entries = execFileSync('tar', ['-tf', archive], { encoding: 'utf8' }).trim().split('\n')
@@ -426,7 +447,7 @@ try {
   await testAccounts({ api, ids, invite: invite.payload.invite.code, memberId, password, db: await runtimes.alpha.getD1Database('DB') })
   await testData({ api, ids })
   const verifyDataRecovery = await testDataStores({ api, ids, runtime: runtimes.alpha, origin: origins.alpha, db: await runtimes.alpha.getD1Database('DB') })
-  await testSnapshots(api, ids.alpha, runtimes.alpha, origins.alpha, cookies['alpha-owner'])
+  const snapshotRepo = await testSnapshots(api, ids.alpha, runtimes.alpha, origins.alpha, cookies['alpha-owner'])
   await testInboundMail({ runtimes, origins, signingSecret: ('alpha-inbound-secret-').repeat(4) })
   await testAgentBudget({ api, runtimes, ids, signingSecret: ('alpha-server-secret-').repeat(4), channelId: general.id })
   await testAgentToolDiscovery({ api, runtimes, ids, signingSecret: ('alpha-server-secret-').repeat(4), channelId: general.id })
@@ -802,22 +823,62 @@ try {
   const capability = { actor: 'anonymous', method: 'POST', body: { requestId, buildId }, headers: { Authorization: `Bearer ${updateRecord.backupToken}` } }
   await api('alpha', `/api/servers/${ids.alpha}/updates/backup`, { ...capability, headers: { Authorization: `Bearer ${'b'.repeat(64)}` }, expected: 403 })
   await api('alpha', `/api/servers/${ids.alpha}/updates/backup`, { ...capability, body: { requestId, buildId: hookId }, expected: 403 })
-  const updateBackup = (await api('alpha', `/api/servers/${ids.alpha}/updates/backup`, capability)).payload.backup
-  assert.equal(updateBackup.verified, false); assert.ok(updateBackup.sizeBytes > 0)
-  assert.equal(updateBackup.bucket, 'alpha-backups'); assert.match(updateBackup.sha256, /^[a-f0-9]{64}$/)
-  await api('alpha', `/api/servers/${ids.alpha}/updates/backup`, { ...capability, expected: 409 })
-  const ownedProgress = (await api('alpha', `/api/servers/${ids.alpha}/updates/progress`)).payload
-  assert.equal(JSON.stringify(ownedProgress).includes(updateRecord.backupToken), false)
-  assert.equal(ownedProgress.job.backup.key, updateBackup.key)
-  assert.equal(updateBackup.scope, 'full')
+  const endpoint = '/api/servers/' + ids.alpha + '/updates/backup'
+  await api('alpha', endpoint, { ...capability, expected: 409 })
+  capability.body.checkpointVersion = 3
+  const run = async scope => {
+    const receipt = (await pollBackup(endpoint, capability)).payload.backup
+    assert.equal(receipt.verified, false)
+    assert.equal(receipt.scope, scope)
+    assert.equal(receipt.format, 'incremental-v1')
+    assert.equal(receipt.bucket, 'alpha-backups')
+    assert.match(receipt.key, /incremental\/v1\/snapshots\/.*\.json$/)
+    const bytes = Buffer.from(await (await bucket.get(receipt.key)).arrayBuffer())
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), receipt.sha256)
+    const root = JSON.parse(JSON.parse(bytes).payload)
+    assert.equal(root.update.requestId, requestId)
+    assert.ok(root.core.tail.length)
+    await api('alpha', endpoint, { ...capability, expected: 409 })
+    const progress = (await api('alpha', '/api/servers/' + ids.alpha + '/updates/progress')).payload
+    assert.equal(JSON.stringify(progress).includes(updateRecord.backupToken), false)
+    assert.equal(progress.job.backup.key, receipt.key)
+    return root
+  }
+  const compact = await run('core')
+  assert.deepEqual(compact.files, [])
+  assert.deepEqual(compact.databases, [])
+  updateRecord.job.targetVersion = '0.3.1'
+  updateRecord.job.createdAt = new Date().toISOString()
   await saveControl(updateRecord)
-  const compact = (await api('alpha', `/api/servers/${ids.alpha}/updates/backup`, { ...capability, body: { ...capability.body, checkpointVersion: 2 } })).payload.backup
-  assert.equal(compact.scope, 'core')
-  const persisted = Buffer.from(await (await bucket.get(compact.key)).arrayBuffer())
-  assert.equal(createHash('sha256').update(persisted).digest('hex'), compact.sha256)
-  const names = execFileSync('tar', ['-tf', '-'], { input: persisted, encoding: 'utf8' }).split('\n')
-  assert.ok(names.includes('database/000000-schema.sql') && !names.some(n => /^(data|r2)\//.test(n)))
-  console.log('PASS: verified release pair selects D1-only checkpoint, legacy caller receives full backup')
+  const full = await run('full')
+  assert.ok(full.files.length)
+  updateRecord.job.createdAt = new Date().toISOString()
+  await saveControl(updateRecord)
+  const next = await run('full')
+  assert.deepEqual(next.files, full.files)
+  assert.deepEqual(next.databases, full.databases)
+  updateRecord.job.targetVersion = '0.3.0'
+  updateRecord.job.createdAt = new Date().toISOString()
+  await saveControl(updateRecord)
+  const newerCore = await run('core')
+  await snapshotRepo.prune(1)
+  assert.deepEqual(await snapshotRepo.list(), [newerCore.id, next.id])
+  for (const id of [next.id, newerCore.id]) {
+    const retained = await snapshotRepo.open(id)
+    for await (const hash of retained.payloads()) await retained.block(hash)
+  }
+  const exported = await api('alpha', '/api/servers/' + ids.alpha + '/snapshots', { method: 'POST', body: { action: 'download', id: newerCore.id } })
+  const tar = Buffer.from(await exported.response.arrayBuffer())
+  const manifest = JSON.parse(execFileSync('tar', ['-xOf', '-', 'manifest.json'], { input: tar }))
+  assert.equal(manifest.update.scope, 'core')
+  const dbCopy = new DatabaseSync(':memory:')
+  dbCopy.exec('BEGIN;')
+  dbCopy.exec(execFileSync('tar', ['-xOf', '-', 'database'], { input: tar, maxBuffer: 32000000 }).toString())
+  dbCopy.exec('COMMIT;')
+  assert.deepEqual(dbCopy.prepare('PRAGMA foreign_key_check').all(), [])
+  assert.equal(dbCopy.prepare("SELECT count(*) AS n FROM data_stores WHERE storage_key LIKE 'restore:%'").get().n, 0)
+  dbCopy.close()
+  console.log('PASS: incremental update snapshots, D1 rollback, complete snapshot reuse and retention by scope')
   updateRecord.job.stage = 'queued'; updateRecord.backupBusy = false
   await saveControl(updateRecord)
   await api('alpha', `/api/servers/${ids.alpha}/updates/resume`, { method: 'POST', body: { requestId, cancel: true } })

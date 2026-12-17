@@ -8,20 +8,20 @@ A Backup is a recovery copy of your Server, stored separately from its live file
 
 ## Automatic backups
 
-When R2 is enabled, the installer creates a separate backups bucket named `zugoid-<uuid>-backups`, next to the files bucket `zugoid-<uuid>-files`. The Server creates an incremental snapshot every week. Before updates it saves a [checkpoint](updates.md#what-gets-saved) under `pre-update/`. A checkpoint may contain only a release record or the Server D1 export. Keep a recent full backup even if you have many checkpoints.
+When R2 is enabled, the installer creates a separate backups bucket named `zugoid-<uuid>-backups`, next to the files bucket `zugoid-<uuid>-files`. The Server creates an incremental snapshot every week. Before updates it saves a [checkpoint](updates.md#what-gets-saved) in the same incremental repository. A checkpoint may contain only a release record or the Server D1 export. Keep a recent full backup even if you have many checkpoints.
 
 In **Server settings → Deployment → Backups**, select **Create snapshot** to start one now. The first snapshot reads all files. Later runs use a change journal and save only missing content blocks. Changes to live objects made outside Zugoid bypass the journal. Select **Rescan storage** after such changes or after replacing the backup bucket. A rescan reads all live files again.
 
 The Server exports D1 each time and reuses matching SQL blocks. It skips unchanged Data databases by revision. It reads a changed Data database in pages and stores the new blocks. The background job can continue across Worker restarts. A snapshot appears in the list after its signed manifest is saved. These are logical copies taken over time. For a coordinated recovery point across databases and files, pause writes during capture.
 
-Select a date and **Download snapshot** to rebuild a portable TAR. No earlier snapshot is required. Large exports can exceed Worker request limits. Use the [offline recovery tool](#offline-recovery) for those.
+Choose a complete snapshot and **Download snapshot** to rebuild a portable TAR. Entries marked **D1 only** or **Release record** can only help roll back the same Server. No earlier snapshot is required. Large exports can exceed Worker request limits. Use the [offline recovery tool](#offline-recovery) for those.
 
 > [!IMPORTANT]
 > Keep the entire `servers/<uuid>/incremental/v1/` prefix private and intact. Snapshots share blocks. Deleting an individual block or applying an age-based bucket rule to that prefix can break many recovery points. Old standalone TAR files are independent.
 
 In **Server settings → Deployment → Backups**, this bucket appears as **Separate backup bucket provided by this deployment**.
 
-A Server with basic file storage has no backups bucket and makes no automatic backups. Download backups yourself, or connect R2 in **Server settings → Storage**.
+Basic storage has no weekly R2 backup. Its update and manual snapshots use a dedicated Durable Object with limited capacity. Export a complete snapshot before switching to R2 or removing the Server. If the local store runs out of space, the update stops. Connect R2 for larger backups.
 
 ## Offline recovery
 
@@ -40,11 +40,11 @@ node scripts/snapshots.mjs file <snapshot-id> <file-key> recovered.bin
 
 Each export checks the signature and the hashes of the blocks it reads. The output path must be new. Use the database TAR with **Restore a database** below.
 
-Snapshots are retained until explicitly pruned. To keep the newest 12, first test recovery and then run `node scripts/snapshots.mjs prune 12 --yes` with write access to the backup bucket. This deletes older manifests and blocks unreferenced by any retained snapshot. It refuses to run during a backup or when a referenced block is missing. Run `check` separately for a full content check.
+Snapshots are retained until explicitly pruned. To keep the newest 12 of each kind (complete, D1 only and release record), first test recovery and then run `node scripts/snapshots.mjs prune 12 --yes` with write access to the backup bucket. This deletes older manifests and blocks unreferenced by any retained snapshot. It refuses to run during a backup or when a referenced block is missing. Run `check` separately for a full content check.
 
 ## What a backup contains
 
-Each full backup is a TAR archive with:
+A manual full export creates a TAR archive containing the following data.
 
 - a logical D1 export of Accounts, Members, Roles, messages and settings
 - snapshots of Data tables, including fields, linked rows and versions

@@ -21,7 +21,7 @@ export async function updateStorage() {
   return {
     version: 1,
     core: await fingerprint([...migrations.map(file => dir + '/' + file), 'server/utils/db.ts', 'packages/deployment-core/src/migrations.ts']),
-    storage: await fingerprint(['workers/data-do.ts', 'workers/data-sqlite.ts', 'shared/data-store.ts', 'shared/file-storage.ts', 'scripts/build-installer-release.mjs', 'packages/deployment-core/src/deploy.ts', 'packages/deployment-core/src/storage.ts', 'packages/deployment-core/src/worker-settings.ts']),
+    storage: await fingerprint(['workers/local-snapshot-store.ts', 'workers/incremental-backup.ts', 'shared/snapshot-store.ts', 'workers/data-do.ts', 'workers/data-sqlite.ts', 'shared/data-store.ts', 'shared/file-storage.ts', 'scripts/build-installer-release.mjs', 'packages/deployment-core/src/deploy.ts', 'packages/deployment-core/src/storage.ts', 'packages/deployment-core/src/worker-settings.ts']),
     vps: await fingerprint(['wrangler.celld.json', 'scripts/build-workerd.mjs', 'scripts/workerd-worker.mjs', 'self-host/Dockerfile', 'self-host/docker-compose.workerd.yml', 'self-host/workerd-entrypoint.sh']),
   }
 }

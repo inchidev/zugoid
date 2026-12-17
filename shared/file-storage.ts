@@ -45,7 +45,7 @@ async function bytesOf(value: FileInput): Promise<Uint8Array> {
 /** Immutable KV objects; D1 owns the index, access-independent metadata and atomic quota reservations. */
 export function fileStorage(env: FileStorageEnv): FileStore {
   const files = backend(env)
-  if (!env.BACKUPS || !env.SERVER_DO) return files
+  if (!env.SERVER_DO || (!env.BACKUPS && env.FILES)) return files
   return {
     get: (key, options) => files.get(key, options),
     head: key => files.head(key),

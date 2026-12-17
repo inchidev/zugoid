@@ -18,7 +18,7 @@ Open a focused PR to main. Required checks include lint, type checking, tests, m
 
 ## Update checkpoints
 
-Both manifests include the same `updateStorage` fingerprints from `scripts/update-storage.mjs`. The Server and installer compare the two actual release tags, including when skipping versions. A change to `core` protects D1. A change to `storage` requires a full backup. The VPS also requires a full backup if `vps` changes.
+Both manifests include the same `updateStorage` fingerprints from `scripts/update-storage.mjs`. The Server and installer compare the two actual release tags, including when skipping versions. A change to `core` protects D1. A change to `storage` requires a complete incremental snapshot. The VPS uses the same scope if `vps` changes. Neither path creates a TAR during an update.
 
 When adding a persistent format, binding, boot migration or storage adapter, include its source in the corresponding fingerprint. Bump the contract version for changes to these rules. The release workflow rejects a mismatched installer contract. Never rely on the release number alone to skip a backup.
 
