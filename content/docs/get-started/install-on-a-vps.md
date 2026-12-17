@@ -19,20 +19,18 @@ If Docker is missing, the installer installs Docker Engine and Compose from Dock
 
 ## 1. Get the install command
 
-1. Open [zugoid.com/create](https://zugoid.com/create?tab=vps) and choose the **On a VPS** tab.
+1. Open [zugoid.com/create](https://zugoid.com/create?tab=vps) and choose the **A VPS** tab.
 2. Enter **Server domain**, for example `chat.example.com`.
-3. Enter **Owner username**.
-4. Optional: check **Let agents run code on this VPS** to add a compute node, then confirm **I trust the code and people using this VPS.** See [Compute nodes](../self-host/compute-nodes.md).
-5. Select **Copy**.
+3. Optional: check **Let agents run code on this VPS** to add a compute node, then confirm **I trust the code and people using this VPS.** See [Compute nodes](../self-host/compute-nodes.md).
+4. Select **Copy**.
 
-![The On a VPS tab with the Server domain and Owner username fields filled in and the generated install command with its Copy button](screenshot:get-started-vps-command "Copy the install command")
+![The VPS tab with a Server domain and the generated install command](screenshot:get-started-vps-command "Copy the install command")
 
 The command looks like this:
 
 ```bash
 curl -fsSL https://zugoid.com/install.sh | sudo env \
   ZUGOID_DOMAIN='chat.example.com' \
-  ZUGOID_ADMIN_USERNAME='you' \
   bash
 ```
 
@@ -48,8 +46,10 @@ When it finishes, it prints a private link ending in `/setup#claim=…`.
 ## 3. Claim the Server as Owner
 
 1. Open the printed link in your browser.
-2. Enter **Your name**, a **Password** and **Confirm password**.
+2. Enter the Owner username and password. Choose the Server's name if prompted.
 3. Select **Sign in as owner**.
+
+Return to **A VPS** on `/create` to check that the Server is ready. Select **Link to your account**, sign in to Zugoid if asked, and approve the link as the Server Owner. The Server then appears in the account's Servers list.
 
 To reach it from another Server you use, see [Connect to a Server](connect-a-server.md).
 

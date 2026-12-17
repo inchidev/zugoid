@@ -234,6 +234,18 @@ try {
     assert.equal(home.payload.server.id, ids[name])
     assert.equal((await api(name, '/.well-known/zugoid')).payload.id, ids[name])
     assert.equal((await api(name, '/.well-known/zugoid')).payload.ready, true)
+    const linkInput = { challenge: `${'r'.repeat(16)}.${'x'.repeat(64)}`, site: 'https://zugoid.com' }
+    const linkPath = '/api/setup/cloud-account-link'
+    assert.equal((await api(name, '/.well-known/zugoid', { actor: 'anonymous' })).payload.accountLinkSite, linkInput.site)
+    await api(name, linkPath, { method: 'POST', actor: 'anonymous', body: linkInput, expected: 401 })
+    await api(name, linkPath, { method: 'POST', body: { ...linkInput, site: 'https://zugoid.ru' }, expected: 409 })
+    const linkResult = await api(name, linkPath, { method: 'POST', body: linkInput })
+    const returnTo = new URL(linkResult.payload.url)
+    assert.equal(returnTo.origin + returnTo.pathname, 'https://zugoid.com/create')
+    const fragment = new URLSearchParams(returnTo.hash.slice(1))
+    assert.equal(fragment.get('challenge'), linkInput.challenge)
+    const checkedLink = await api(name, '/.well-known/zugoid', { actor: 'anonymous', headers: { 'x-zugoid-account-link': fragment.get('proof') } })
+    assert.equal(checkedLink.payload.linkedChallenge, linkInput.challenge)
     await api(name, `/api/servers/${ids[name]}`, { method: 'PATCH', body: { name: 'Renamed ' + name } })
     assert.equal((await api(name, '/.well-known/zugoid', { actor: 'anonymous' })).payload.name, 'Renamed ' + name)
     assert.equal((await api(name, '/api/setup/health', { actor: 'anonymous' })).payload.appName, 'Renamed ' + name)
