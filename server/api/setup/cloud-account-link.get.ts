@@ -10,15 +10,16 @@ import { parseBody } from '../../utils/validate'
 
 // This document is served from /api/ so even an older service worker sends the navigation to the Server.
 export default defineEventHandler(async (event) => {
-  setHeaders(event, {
-    'Cache-Control': 'no-store',
-    'Content-Type': 'text/html; charset=utf-8',
-    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-    'Referrer-Policy': 'no-referrer',
-  })
   const { env } = cf(event)
   const { challenge, site } = parseBody(accountLinkInput, getQuery(event))
   requireAccountLinkSite(env, site)
+  setHeaders(event, {
+    'Cache-Control': 'no-store',
+    'Content-Type': 'text/html; charset=utf-8',
+    // Chromium also applies form-action to the POST's redirect back to /create.
+    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${site}/create; frame-ancestors 'none'; base-uri 'none'`,
+    'Referrer-Policy': 'no-referrer',
+  })
   const user = await currentUser(event)
   if (user) {
     const member = await requireHumanMember(event, await getServerId(env.DB))

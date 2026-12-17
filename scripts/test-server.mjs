@@ -246,6 +246,7 @@ try {
     assert.match(document.response.headers.get('content-type'), /text\/html/u)
     assert.equal(document.response.headers.get('cache-control'), 'no-store')
     assert.match(document.response.headers.get('content-security-policy'), /frame-ancestors 'none'/u)
+    assert.ok(document.response.headers.get('content-security-policy').split('; ').includes(`form-action 'self' ${linkInput.site}/create`))
     assert.match(await document.response.text(), /Confirm as Owner/u)
     const approved = await api(name, linkPath, {
       method: 'POST', body: new URLSearchParams(linkInput), redirect: 'manual', expected: 303,
