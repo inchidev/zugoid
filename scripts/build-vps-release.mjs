@@ -9,7 +9,7 @@ export async function buildVpsRelease({ root = resolve(import.meta.dirname, '..'
   if (!/^[a-f0-9]{40}$/.test(commit)) throw new Error('VPS release requires an exact commit')
   const digest = bytes => createHash('sha256').update(bytes).digest('hex')
   const files = {}
-  for (const [asset, source] of Object.entries({ 'zugoid-compose.yml': 'docker-compose.yml', 'compose.vps.yml': 'compose.vps.yml', Caddyfile: 'Caddyfile', 'Caddyfile.vps': 'Caddyfile.vps' })) files[asset] = await readFile(resolve(root, 'self-host', source))
+  for (const [asset, source] of Object.entries({ 'zugoid-compose.yml': 'docker-compose.workerd.yml', 'compose.vps.yml': 'compose.vps.yml', Caddyfile: 'Caddyfile', 'Caddyfile.vps': 'Caddyfile.vps' })) files[asset] = await readFile(resolve(root, 'self-host', source))
   const pins = Object.entries(files).map(([name, bytes]) => `${digest(bytes)}  ${name}`).join('\n')
   let script = await readFile(resolve(root, 'self-host/install/install.sh'), 'utf8')
   for (const [key, value] of Object.entries({ VERSION: version, COMMIT: commit, RUNTIME_SHA256: digest(await readFile(runtime)), ASSET_PINS: pins })) script = script.replaceAll(`@@${key}@@`, value)

@@ -4,7 +4,7 @@ description: Operator reference for the Zugoid VPS installer and the zugoid comm
 order: 1
 ---
 
-The VPS installer runs one standalone Zugoid Server on a Linux machine you control. It uses Docker Compose to run the Server on a single [celld](https://celld.dev) node, a private [RustFS](https://github.com/rustfs/rustfs) bucket for storage and Caddy for public HTTPS. The Server's Accounts, UUID, files and realtime all stay on that machine.
+The VPS installer runs one standalone Zugoid Server on a Linux machine you control. Docker Compose runs the Server on [workerd](https://workerd.dev/) with Caddy for HTTPS. D1, private files, KV and Durable Objects share a private Docker volume. The Server's Accounts, UUID, files and realtime all stay on that machine.
 
 This page is the operator reference. For a short first install, see [Install on a VPS](../get-started/install-on-a-vps.md).
 
@@ -106,10 +106,10 @@ The command adds the origin to `ZUGOID_ORIGINS`, adds the name to Caddy, restart
 sudo zugoid backup
 ```
 
-A backup stops the stack for consistency, archives `.env`, the deployment and CLI files, and the RustFS, celld and Caddy volumes, then starts the stack again (also when the archive fails). Archives are mode 0600 under `/var/backups/zugoid/<installation-key>`. The latest seven are kept; set `ZUGOID_BACKUP_KEEP` on first install to change this.
+A backup stops the stack for consistency, archives `.env`, the deployment and CLI files, and the workerd and Caddy volumes, then starts the stack again (also when the archive fails). Archives are mode 0600 under `/var/backups/zugoid/<installation-key>`. The latest seven are kept; set `ZUGOID_BACKUP_KEEP` on first install to change this.
 
 > [!IMPORTANT]
-> celld stores the Server's Worker variables, including `AUTH_SECRET`, in plaintext inside its private bucket. Treat the VPS disk and every backup archive as secrets. Copy backups off the host, encrypted, and test a restore.
+> The VPS disk and backup archives contain secrets such as `AUTH_SECRET`. Copy backups off the host, encrypted, and test a restore.
 
 Scheduled backups are not supported yet. Run `zugoid backup` yourself or from your own scheduler.
 
@@ -131,7 +131,7 @@ An upgrade:
 5. Takes a mandatory backup.
 6. Starts the new version and checks it.
 
-If startup or discovery fails, it stops the failed stack, restores the previous Compose files, `.env`, CLI and all four volumes, and checks the old version again. The old image stays on the machine. Expect a short outage, because a single node restarts. If the rollback itself fails, the backup is kept and the command fails; read `zugoid logs` before you change anything else.
+If startup or discovery fails, it stops the failed stack, restores the previous Compose files, `.env`, CLI and all three volumes, and checks the old version again. The old image stays on the machine. Expect a short outage, because a single node restarts. If the rollback itself fails, the backup is kept and the command fails; read `zugoid logs` before you change anything else.
 
 A Server installed before 0.3.0 has no updater yet: run `sudo zugoid upgrade` once, and every later update can come from Settings. Updates never install on their own; the Owner chooses each one.
 
@@ -143,7 +143,7 @@ Restore onto a fresh host that uses the same DNS name, with a published `install
 sudo env ZUGOID_DIR=/opt/zugoid bash install.sh restore /private/zugoid-backup-….tar.gz
 ```
 
-The target directory must not exist and the four volumes must be empty. Restore verifies the archive, downloads and checks the runtime version that made the backup, restores the original secrets and UUID, and checks discovery. Point DNS at the restored host. Check that existing Accounts, sessions and private files work before switching traffic.
+The target directory must not exist and the three volumes must be empty. Restore verifies the archive, downloads and checks the runtime version that made the backup, restores the original secrets and UUID, and checks discovery. Point DNS at the restored host. Check that existing Accounts, sessions and private files work before switching traffic. A celld backup requires its original release’s installer.
 
 > [!WARNING]
 > Never run two active copies of the same Server at once.

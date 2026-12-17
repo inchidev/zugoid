@@ -272,6 +272,9 @@ importers:
       happy-dom:
         specifier: ^21.0.4
         version: 21.0.4
+      httpxy:
+        specifier: 0.5.6
+        version: 0.5.6
       miniflare:
         specifier: 5.20260926.0-alpha
         version: 5.20260926.0-alpha(@types/node@26.6.11)
@@ -290,6 +293,9 @@ importers:
       vue-tsc:
         specifier: 3.3.11
         version: 3.3.11(typescript@6.0.3)
+      workerd:
+        specifier: 1.20261214.1
+        version: 1.20261214.1
       wrangler:
         specifier: 4.168.0
         version: 4.168.0(@cloudflare/workers-types@5.20261202.1)(@types/node@26.6.11)(vitest@4.1.12(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.13)(yaml@2.9.1)))
@@ -933,6 +939,12 @@ packages:
     cpu: [x64]
     os: [darwin]
 
+  '@cloudflare/workerd-darwin-64@1.20261214.1':
+    resolution: {integrity: sha512-r7lR8Sn+VrgOr0X36XDZFejT/MLruvxraUrfH2U8Q2BgO7f3g02QgiF8BJ9LvE5NlfxP6+SooZdz1agf3lSTlw==}
+    engines: {node: '>=16'}
+    cpu: [x64]
+    os: [darwin]
+
   '@cloudflare/workerd-darwin-arm64@1.20260926.1':
     resolution: {integrity: sha512-oVuLXfCnr1Xu9sBMNYrEPcFZQNMcviNcacz9l+oqQiLHc5UrVp++lpKbsuWstCfh+/c39Pp37TVeaNBLA8+ReA==}
     engines: {node: '>=16'}
@@ -941,6 +953,12 @@ packages:
 
   '@cloudflare/workerd-darwin-arm64@1.20261123.1':
     resolution: {integrity: sha512-rDj5iScvzFD/6/pk01GqyIWa78DOGYLf18WCNG4bzfw1Z+VE/pG8msAllduLh0F/1WGD/PYxXJn03CCeSQPOUw==}
+    engines: {node: '>=16'}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@cloudflare/workerd-darwin-arm64@1.20261214.1':
+    resolution: {integrity: sha512-2s7R0Snedtf0E19o5Sx+BzQvQKzJe9nZJHgCTjA9YEONCG9D1bcfNtkAhiZrVL8VocCQ4vOY5S1Gk09qvz/vAw==}
     engines: {node: '>=16'}
     cpu: [arm64]
     os: [darwin]
@@ -957,6 +975,12 @@ packages:
     cpu: [x64]
     os: [linux]
 
+  '@cloudflare/workerd-linux-64@1.20261214.1':
+    resolution: {integrity: sha512-BJTWZXv4NZ82wkXSJUbrlqwUh6H7QoKzhhV5oCMtPI88FsfDsGcUS73N8r5WSAU4tmxRBYJLiERNy/PFPqUM7Q==}
+    engines: {node: '>=16'}
+    cpu: [x64]
+    os: [linux]
+
   '@cloudflare/workerd-linux-arm64@1.20260926.1':
     resolution: {integrity: sha512-28bdfQDIFcpaKXMPisADy8BchpIsX+tEAhD+bhfEBXukFGFr8F3ouyiG3HzN3CqAh/OYvifJizzFZtptUPCy7w==}
     engines: {node: '>=16'}
@@ -969,6 +993,12 @@ packages:
     cpu: [arm64]
     os: [linux]
 
+  '@cloudflare/workerd-linux-arm64@1.20261214.1':
+    resolution: {integrity: sha512-J7Z4BzKFEeda8bUWHe18iTCGvO+9J2nEZYFVEd8v4dOsggbeZU/cqDQNlk4moDBqpIb3wAwD9AKVNGjmtgTWqQ==}
+    engines: {node: '>=16'}
+    cpu: [arm64]
+    os: [linux]
+
   '@cloudflare/workerd-windows-64@1.20260926.1':
     resolution: {integrity: sha512-ehdL3ataKdEmlnW9oom6OZUR8n3XsTL/zl8+KGREpLi5sMSW0mek0PrF4wK9SX51f3Alnlu8tF8eKBg+mc3xFw==}
     engines: {node: '>=16'}
@@ -977,6 +1007,12 @@ packages:
 
   '@cloudflare/workerd-windows-64@1.20261123.1':
     resolution: {integrity: sha512-/zl++/e/0JLMttdz4lUsCo58NaLKQZKancI2YPciaLH9iLHq6UOP2BQZt+dejGRrV9UxdpPYPHUYU9Km5PcALA==}
+    engines: {node: '>=16'}
+    cpu: [x64]
+    os: [win32]
+
+  '@cloudflare/workerd-windows-64@1.20261214.1':
+    resolution: {integrity: sha512-OFDR89GWGxepOiiX3lD//ExCwRII2ItZVHHYSqhK92gShIgA7DFITu0QtjHTtuVwMgEQoaJNUkHu2KDMiHo+TQ==}
     engines: {node: '>=16'}
     cpu: [x64]
     os: [win32]
@@ -7967,6 +8003,11 @@ packages:
     engines: {node: '>=16'}
     hasBin: true
 
+  workerd@1.20261214.1:
+    resolution: {integrity: sha512-r3IRk2pS/BkihXHblQQRzB3XTBoK551zhhjGJ1TSxfrfY3Liqp9Hud3GJx6VsKgxvsM5zfIx/7nJQGB0naF9Zg==}
+    engines: {node: '>=16'}
+    hasBin: true
+
   workers-ai-provider@4.0.0:
     resolution: {integrity: sha512-FkhwMP1EP/MKXR8Jv1o7wLVKfTqu0h/PUaEmhZ7gyDiioib5Wsh3oPAKhG+7+SWfU3roTDHaEWlJpkJjpXu+fQ==}
     deprecated: |-
@@ -8836,10 +8877,16 @@ snapshots:
   '@cloudflare/workerd-darwin-64@1.20261123.1':
     optional: true
 
+  '@cloudflare/workerd-darwin-64@1.20261214.1':
+    optional: true
+
   '@cloudflare/workerd-darwin-arm64@1.20260926.1':
     optional: true
 
   '@cloudflare/workerd-darwin-arm64@1.20261123.1':
+    optional: true
+
+  '@cloudflare/workerd-darwin-arm64@1.20261214.1':
     optional: true
 
   '@cloudflare/workerd-linux-64@1.20260926.1':
@@ -8848,16 +8895,25 @@ snapshots:
   '@cloudflare/workerd-linux-64@1.20261123.1':
     optional: true
 
+  '@cloudflare/workerd-linux-64@1.20261214.1':
+    optional: true
+
   '@cloudflare/workerd-linux-arm64@1.20260926.1':
     optional: true
 
   '@cloudflare/workerd-linux-arm64@1.20261123.1':
     optional: true
 
+  '@cloudflare/workerd-linux-arm64@1.20261214.1':
+    optional: true
+
   '@cloudflare/workerd-windows-64@1.20260926.1':
     optional: true
 
   '@cloudflare/workerd-windows-64@1.20261123.1':
+    optional: true
+
+  '@cloudflare/workerd-windows-64@1.20261214.1':
     optional: true
 
   '@cloudflare/workers-types@5.20261202.1': {}
@@ -16576,6 +16632,14 @@ snapshots:
       '@cloudflare/workerd-linux-64': 1.20261123.1
       '@cloudflare/workerd-linux-arm64': 1.20261123.1
       '@cloudflare/workerd-windows-64': 1.20261123.1
+
+  workerd@1.20261214.1:
+    optionalDependencies:
+      '@cloudflare/workerd-darwin-64': 1.20261214.1
+      '@cloudflare/workerd-darwin-arm64': 1.20261214.1
+      '@cloudflare/workerd-linux-64': 1.20261214.1
+      '@cloudflare/workerd-linux-arm64': 1.20261214.1
+      '@cloudflare/workerd-windows-64': 1.20261214.1
 
   workers-ai-provider@4.0.0(patch_hash=4b299168cde373493dc135f2c73a3641b13aadd7b1d2e89ac8429a1a52496c8e)(@ai-sdk/anthropic@4.0.110(zod@4.6.7))(@ai-sdk/google@4.0.128(zod@4.6.7))(@ai-sdk/openai@4.0.125(zod@4.6.7))(@ai-sdk/provider@4.0.39)(ai@7.0.183(zod@4.6.7)):
     dependencies:

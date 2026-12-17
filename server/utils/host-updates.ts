@@ -1,6 +1,6 @@
 import type { ZugoidEnv } from '../../workers/env'
 import { readServerSetting, writeServerSetting } from '../../shared/server-settings'
-import { isCelld } from '../../shared/server-runtime'
+import { isOperatorManaged } from '../../shared/server-runtime'
 
 /**
  * Updates from Settings on a VPS Server. The Server cannot replace its own image, so the host does: the Zugoid VPS
@@ -15,7 +15,7 @@ export const HOST_UPDATER_FRESH_MS = 3 * 60 * 1000
 
 export function hostUpdaterToken(env: Pick<ZugoidEnv, 'ZUGOID_RUNTIME' | 'ZUGOID_HOST_TOKEN'>): string | null {
   const token = env.ZUGOID_HOST_TOKEN?.trim() ?? ''
-  return isCelld(env) && token.length >= 32 ? token : null
+  return isOperatorManaged(env) && token.length >= 32 ? token : null
 }
 
 /** Whether this Server's host updater asked recently, so an update requested now is picked up. */

@@ -1,0 +1,51 @@
+# Base services for the VPS installer. Only Caddy publishes ports.
+name: ${ZUGOID_PROJECT:-zugoid}
+
+services:
+  workerd-perms:
+    image: alpine:3.24
+    user: "0:0"
+    restart: "no"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - workerd-data:/data
+    command: ["chown", "-R", "10001:10001", "/data"]
+
+  zugoid:
+    image: ${ZUGOID_IMAGE:?set ZUGOID_IMAGE in .env}
+    pull_policy: never
+    restart: always
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    stop_grace_period: 50s
+    depends_on:
+      workerd-perms:
+        condition: service_completed_successfully
+    env_file: .env
+    volumes:
+      - workerd-data:/var/lib/zugoid/workerd
+
+  gateway:
+    image: caddy:2.11.7-alpine
+    restart: unless-stopped
+    depends_on:
+      zugoid:
+        condition: service_healthy
+    environment:
+      ZUGOID_SITE_ADDRESS: ${ZUGOID_SITE_ADDRESS:-http://:80}
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  workerd-data:
+  caddy-data:
+  caddy-config:

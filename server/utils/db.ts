@@ -48,15 +48,13 @@ export const INIT_SQL = d1ExecSql([
 // trips on every public request.
 const migratedDatabases = new WeakSet<D1Database>()
 
-// On a VPS the CLI applies migrations before the Server starts: an empty database is a fault, not a first start.
-const celldRuntime = (env?: { ZUGOID_RUNTIME?: string }): boolean => isOperatorManaged(env)
-
 export async function ensureMigrated(db: D1Database, env?: { ZUGOID_RUNTIME?: string, SERVER_ID?: string }): Promise<boolean> {
   if (migratedDatabases.has(db)) return true
   const marker = await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='server_schema'").first()
   if (!marker) {
     const existing = await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name <> 'd1_migrations' LIMIT 1").first()
-    if (existing || celldRuntime(env)) throw new Error('This Server requires a fresh server-v2 database')
+    // The standalone launcher applies migrations before serving requests.
+    if (existing || isOperatorManaged(env)) throw new Error('This Server requires a fresh server-v2 database')
     await db.exec(INIT_SQL)
   }
   const schemaVersion = await db.prepare('SELECT version FROM server_schema WHERE id = 1').first<{ version: string }>()

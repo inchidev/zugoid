@@ -49,7 +49,7 @@ if (tool === 'curl') {
     if (get('doctor-curl-code')) process.exit(Number(get('doctor-curl-code')));
     if (!get('running')) die('Server is stopped');
     const env = envFile(get('envpath'));
-    const data = JSON.parse(read(join(state, env.ZUGOID_PROJECT + '_celld-data', 'server.json')));
+    const data = JSON.parse(read(join(state, env.ZUGOID_PROJECT + '_workerd-data', 'server.json')));
     const aliases = (env.ZUGOID_ORIGINS || '').split(',').map(value => value.trim()).filter(value => value && value !== env.PUBLIC_ORIGIN);
     bytes = Buffer.from(JSON.stringify({ product: 'zugoid', kind: 'server', id: get('doctor-wrong-id') || data.id, origin: env.PUBLIC_ORIGIN, aliases, version: env.ZUGOID_VERSION, ready: data.claimed }));
   } else die('Unexpected network request: ' + url);
@@ -81,10 +81,10 @@ if (cmd === 'compose') {
   const envpath = args[args.indexOf('--env-file') + 1];
   const env = envFile(envpath), action = args[args.lastIndexOf('-f') + 2];
   if (action === 'up' || action === 'start') {
-    for (const key of ['rustfs-data','celld-data','caddy-data','caddy-config']) {
+    for (const key of ['workerd-data','caddy-data','caddy-config']) {
       mkdir(join(state, project + '_' + key), { recursive: true }); save(project + '_' + key + '.owner', project);
     }
-    const file = join(state, project + '_celld-data', 'server.json');
+    const file = join(state, project + '_workerd-data', 'server.json');
     if (!exists(file)) write(file, JSON.stringify({ id: env.SERVER_ID, claimed: false, messages: [] }));
     if (env.ZUGOID_VERSION === '9.0.0-alpha.3') {
       write(file, JSON.stringify({ id: randomUUID(), claimed: false, messages: ['FAILED MIGRATION'] }));
@@ -95,7 +95,7 @@ if (cmd === 'compose') {
   else if (action === 'config') { if (get('doctor-config-fail')) die('PRIVATE_CONFIG_SECRET'); }
   else if (action === 'exec') { if (get('doctor-health-fail') || !get('running')) die('PRIVATE_HEALTH_SECRET'); }
   else if (action === 'ps') {
-    if (args.includes('--format')) for (const Service of ['rustfs', 'zugoid', 'gateway']) console.log(JSON.stringify({ Service, State: get('running') ? 'running' : 'exited', Health: Service === 'gateway' ? '' : (get('doctor-health-fail') ? 'unhealthy' : 'healthy') }));
+    if (args.includes('--format')) for (const Service of ['zugoid', 'gateway']) console.log(JSON.stringify({ Service, State: get('running') ? 'running' : 'exited', Health: Service === 'gateway' ? '' : (get('doctor-health-fail') ? 'unhealthy' : 'healthy') }));
   } else die('Unexpected Compose action ' + action);
   process.exit();
 }
@@ -139,13 +139,25 @@ try {
   run(script, [], {}, false)
   assert.equal(existsSync(target), false)
   writeFileSync(sums, originalSums)
+  // The installer's docker() wrapper must not hide a missing Docker binary.
+  rmSync(join(bin, 'docker'))
+  try {
+    if (spawnSync('bash', ['-c', 'type -P docker'], { env }).status !== 0) {
+      assert.match(run(script, [], {}, false).stderr, /Docker is missing/)
+      assert.equal(existsSync(target), false)
+    }
+  } finally { symlinkSync('mock.mjs', join(bin, 'docker')) }
   run(script)
   const secrets = readFileSync(join(target, '.env'), 'utf8')
+  assert.match(secrets, /^ZUGOID_RUNTIME='workerd'$/m)
+  writeFileSync(join(target, '.env'), secrets.replace(/^ZUGOID_RUNTIME=.*\n/m, ''))
+  assert.match(run(script, [], {}, false).stderr, /original celld VPS installer/)
+  writeFileSync(join(target, '.env'), secrets)
   const project = /ZUGOID_PROJECT='([^']+)'/.exec(secrets)[1]
-  const live = join(state, project + '_celld-data', 'server.json'), rustfs = join(state, project + '_rustfs-data', 'file.txt')
+  const live = join(state, project + '_workerd-data', 'server.json'), file = join(state, project + '_workerd-data', 'file.txt')
   const server = JSON.parse(readFileSync(live))
   writeFileSync(live, JSON.stringify({ ...server, claimed: true, messages: ['preserved message'] }))
-  writeFileSync(rustfs, 'preserved private file')
+  writeFileSync(file, 'preserved private file')
   const rerun = run(script)
   assert.equal(readFileSync(join(target, '.env'), 'utf8'), secrets)
   assert.ok(!rerun.stdout.includes('claim='), 'claimed Servers never print a setup token')
@@ -169,7 +181,7 @@ try {
     writeFileSync(join(state, flag), value)
     const result = run(cli, ['doctor'], {}, false)
     assert.match(result.stdout, expected)
-    for (const key of ['AUTH_SECRET', 'SETUP_TOKEN', 'RUSTFS_SECRET_KEY']) {
+    for (const key of ['AUTH_SECRET', 'SETUP_TOKEN', 'ZUGOID_HOST_TOKEN']) {
       const secret = new RegExp(`^${key}='([^']+)'`, 'm').exec(secrets)[1]
       assert.ok(!(result.stdout + result.stderr).includes(secret))
     }
@@ -187,10 +199,10 @@ try {
   const backup = readdirSync(env.ZUGOID_BACKUP_DIR).find(name => name.endsWith('.tar.gz'))
   run(cli, ['upgrade', next])
   assert.equal(JSON.parse(readFileSync(live)).id, server.id)
-  assert.equal(readFileSync(rustfs, 'utf8'), 'preserved private file')
+  assert.equal(readFileSync(file, 'utf8'), 'preserved private file')
   const upgradedEnv = readFileSync(join(target, '.env'), 'utf8')
   assert.ok(upgradedEnv.includes(next))
-  for (const key of ['AUTH_SECRET', 'SETUP_TOKEN', 'RUSTFS_SECRET_KEY', 'RUSTFS_ACCESS_KEY']) assert.equal(new RegExp(`^${key}=.*$`, 'm').exec(upgradedEnv)[0], new RegExp(`^${key}=.*$`, 'm').exec(secrets)[0])
+  for (const key of ['AUTH_SECRET', 'SETUP_TOKEN', 'ZUGOID_HOST_TOKEN']) assert.equal(new RegExp(`^${key}=.*$`, 'm').exec(upgradedEnv)[0], new RegExp(`^${key}=.*$`, 'm').exec(secrets)[0])
   // One UUID: .env carries the permanent identity across upgrades.
   const serverId = new RegExp(`^SERVER_ID='([0-9a-f-]{36})'$`, 'm').exec(secrets)[1]
   assert.match(serverId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
@@ -199,7 +211,7 @@ try {
   run(cli, ['upgrade', broken], {}, false)
   assert.equal(readFileSync(join(target, '.env'), 'utf8'), upgradedEnv, 'rollback must restore exact old env')
   assert.deepEqual(JSON.parse(readFileSync(live)), { ...server, claimed: true, messages: ['preserved message'] })
-  assert.equal(readFileSync(rustfs, 'utf8'), 'preserved private file')
+  assert.equal(readFileSync(file, 'utf8'), 'preserved private file')
   // Domain changes keep every address on the same Server and preserve the primary.
   run(cli, ['domain', 'add', 'alt.example.com'])
   let domainEnv = readFileSync(join(target, '.env'), 'utf8')
@@ -221,10 +233,10 @@ try {
   assert.ok(existsSync(live), 'default uninstall keeps live volumes')
   assert.match(run(cli, ['doctor'], {}, false).stdout, /missing, stopped or unhealthy/)
   // Foreign project protection must fail before purge/backup.
-  writeFileSync(join(state, project + '_celld-data.owner'), 'foreign-project')
+  writeFileSync(join(state, project + '_workerd-data.owner'), 'foreign-project')
   run(cli, ['uninstall', '--yes', '--purge', '--no-backup'], {}, false)
   assert.ok(existsSync(live))
-  writeFileSync(join(state, project + '_celld-data.owner'), project)
+  writeFileSync(join(state, project + '_workerd-data.owner'), project)
   run(cli, ['uninstall', '--yes', '--purge', '--no-backup'])
   assert.equal(existsSync(live), false)
   assert.ok(existsSync(join(env.ZUGOID_BACKUP_DIR, backup)), 'purge must preserve backups')
@@ -232,7 +244,7 @@ try {
   const restored = join(fixture, 'restored')
   run(cli, ['restore', join(env.ZUGOID_BACKUP_DIR, backup)], { ZUGOID_DIR: restored })
   assert.deepEqual(JSON.parse(readFileSync(live)), { ...server, claimed: true, messages: ['preserved message'] })
-  assert.equal(readFileSync(rustfs, 'utf8'), 'preserved private file')
+  assert.equal(readFileSync(file, 'utf8'), 'preserved private file')
   run(join(restored, 'zugoid'), ['restore', join(env.ZUGOID_BACKUP_DIR, backup)], { ZUGOID_DIR: restored }, false)
   // Parser regression: truncated downloads define functions but execute nothing.
   const truncated = join(fixture, 'truncated.sh')

@@ -67,7 +67,7 @@ pnpm ios:sync
 
 No Apple Account is needed for the Simulator. Open the project with
 `pnpm ios:open`, pick an iPhone simulator and press Run. A local Server from
-`pnpm dev:stack` is reachable from the Simulator at `http://localhost:<port>`.
+`pnpm dev` is reachable from the Simulator at `http://127.0.0.1:<port>`.
 
 ### Your own iPhone without Apple Developer Program
 

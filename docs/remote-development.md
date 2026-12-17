@@ -1,7 +1,7 @@
 # Remote development
 
 For an entirely local standalone Server with Client and site hot reload, use
-`pnpm dev:stack`; see [local development](local-development.md). The remote mode
+`pnpm dev`; see [local development](local-development.md). The remote mode
 below is useful when intentionally working against a separate deployed Server.
 
 Use one command, `pnpm dev:remote`, to run the local Nuxt frontend against a
@@ -69,7 +69,7 @@ can run feature branches before their PRs are merged. Use separate resources so
 schema changes and experiments do not affect the shared server.
 
 `pnpm dev:remote` only starts the frontend; it never deploys or applies migrations.
-For local backend execution, use `pnpm dev` or `pnpm dev:full` instead.
+Use `pnpm dev` to run a local Server.
 
 A temporary `wrangler dev --remote` session is not a complete substitute for a
 Zugoid server because local and remote binding behavior differs. See

@@ -59,7 +59,7 @@ curl -fsSL https://zugoid.com/install.sh | sudo env \
   ZUGOID_ADMIN_USERNAME=owner bash
 ```
 
-It installs Docker if needed and runs Zugoid on [celld](https://celld.dev) with a private [RustFS](https://github.com/rustfs/rustfs) bucket and Caddy for HTTPS. Add `ZUGOID_FACTORY=true ZUGOID_SHARED_KERNEL_TRUSTED=1` to run agent Task workspaces on the same machine. You can then manage it with `zugoid status`, `zugoid backup`, `zugoid upgrade` and `zugoid domain`. See the [VPS installer](docs/vps-installer.md).
+It installs Docker if needed and runs Zugoid on [workerd](https://workerd.dev/) with a private data volume and Caddy for HTTPS. Add `ZUGOID_FACTORY=true ZUGOID_SHARED_KERNEL_TRUSTED=1` to run agent Task workspaces on the same machine. You can then manage it with `zugoid status`, `zugoid backup`, `zugoid upgrade` and `zugoid domain`. See the [VPS installer](docs/vps-installer.md).
 
 Open your Server at its address. To move between several, use **Add a Server** in the Server menu. The list lives in your browser, on that Server's address, and never grants access.
 
@@ -67,7 +67,7 @@ Open your Server at its address. To move between several, use **Add a Server** i
 
 **Today:** create a Server on your Cloudflare account or a VPS, with every feature, and update it when you choose. The Server and what it uses (Workers, storage, containers, mail, models, calls) stay in your own account, and you pay that provider directly. Each Server is free in production for its first 30 days and then needs a Zugoid subscription; development and testing are always free. [Pricing](https://zugoid.com/pricing) has the price. **Coming:** apps for iPhone, Android and Mac, which are local builds for now.
 
-Zugoid is in active development. Releases are frequent and immutable, and each Server stays on the version its operator chooses. VPS on celld is still experimental. Real-provider acceptance of agent code work is ongoing; see [compute nodes and Task workspaces](docs/software-factory.md). The iOS and macOS apps can be built locally and installed on your own devices, without paid developer accounts; they are not published.
+Zugoid is in active development. Releases are frequent and immutable, and each Server stays on the version its operator chooses. The VPS installer is still experimental. Real-provider acceptance of agent code work is ongoing; see [compute nodes and Task workspaces](docs/software-factory.md). The iOS and macOS apps can be built locally and installed on your own devices, without paid developer accounts; they are not published.
 
 ## Documentation
 
@@ -83,10 +83,10 @@ Zugoid is in active development. Releases are frequent and immutable, and each S
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm dev:stack
+pnpm dev
 ```
 
-`pnpm dev:stack` runs a local standalone Server on celld, RustFS and Caddy, with Client HMR and the local site. See [local development](docs/local-development.md) for ports, state and commands.
+`pnpm dev` runs a local standalone Server on workerd with Client HMR. See [local development](docs/local-development.md) for ports, state and commands.
 
 `app` and `server` are one autonomous Server. The Docs text lives in `content`; the website, installer and Docs are served from a private repository. Changes go through focused pull requests with an isolated [Worker Preview](docs/worker-previews.md). Customer releases come only from [immutable release artifacts](docs/releases.md). The project does not accept outside code contributions; see [CONTRIBUTING](CONTRIBUTING.md).
 

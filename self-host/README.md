@@ -1,6 +1,8 @@
 # Self-host with Docker
 
-The common Compose runs Zugoid on a single [celld](https://celld.dev) node, with private [RustFS](https://github.com/rustfs/rustfs) storage and a Caddy gateway. For convenient local development from the repository root, use `pnpm dev:stack`; see [local development](../docs/local-development.md). The [VPS installer](../docs/vps-installer.md) reuses this stack with a small public-HTTPS override; it first ships in `0.2.0-alpha.7`. The same deployment without Docker is [Self-host on celld](../docs/self-host/celld.md).
+The [VPS installer](../docs/vps-installer.md) ships a workerd image with its own Compose file. For development with Client HMR, use [the local workerd stack](../docs/local-development.md).
+
+The manual Compose setup below uses [celld](https://celld.dev), private [RustFS](https://github.com/rustfs/rustfs) storage and Caddy. The same deployment without Docker is [Self-host on celld](../docs/self-host/celld.md).
 
 celld 0.6.3 has no secrets store. On startup the container writes `self-host/.env` into a gitignored `wrangler.celld.local.json` and `celld deploy` stores that `vars` object in the bucket as plaintext. Keep the RustFS volume private. Do not publish port 9000.
 
@@ -66,7 +68,7 @@ To expose the gateway on every interface instead of loopback, set `ZUGOID_BIND=0
 
 ## Upgrade
 
-Take and verify a private backup first. Each release includes `zugoid-runtime-linux-amd64.tar.gz` and `SHA256SUMS`. Verify the checksum, then run `docker load --input zugoid-runtime-linux-amd64.tar.gz`. It loads `zugoid:<version>` locally. Set `ZUGOID_IMAGE=zugoid:<version>` in `.env`, then run `docker compose up -d --wait`. The common Compose has no build block and uses `pull_policy: never`. The published image is currently `linux/amd64`; local source/development builds use the Docker host's native architecture.
+Take and verify a private backup first. Set `ZUGOID_IMAGE=ghcr.io/inchidev/zugoid:<version>` in `.env` and explicitly pull that image. Run `docker compose up -d --wait` to recreate the Server. The manual Compose uses `pull_policy: never` to keep the image pinned.
 
 Stable releases are also published as `ghcr.io/inchidev/zugoid:<version>` for `linux/amd64` and `linux/arm64`; `docker pull` it and set `ZUGOID_IMAGE` to that name instead of loading the archive.
 
@@ -78,7 +80,7 @@ Do not change `AUTH_SECRET` during an upgrade. It signs sessions, and backup cre
 
 Stop the stack, then copy both volumes and `.env`:
 
-The names below assume the raw Compose project `zugoid`. The local launcher prints its per-worktree project name in `pnpm stack -- status`; use that prefix for its volumes instead. Keep backup archives outside these live volumes and preserve them when removing a Server.
+The names below assume the raw Compose project `zugoid`. Keep backup archives outside these live volumes and preserve them when removing a Server.
 
 ```bash
 docker compose stop

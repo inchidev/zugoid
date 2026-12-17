@@ -1,4 +1,4 @@
-# VPS exposure only; the services and storage come from docker-compose.yml.
+# VPS exposure only; the services and storage come from docker-compose.workerd.yml.
 # Requires Compose >= 2.24.4 for !override.
 services:
   gateway:

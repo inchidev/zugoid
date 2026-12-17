@@ -4,6 +4,7 @@
 }
 
 {$ZUGOID_SITE_ADDRESS} {
+  respond /.zugoid/migrate 404
   # Only Cloudflare's edge may assert CF-Connecting-IP; never forward a client's copy.
   reverse_proxy zugoid:8080 {
     header_up -CF-Connecting-IP

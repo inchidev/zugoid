@@ -27,7 +27,7 @@ and a running local Docker Engine. Then run:
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm dev:stack
+pnpm dev
 ```
 
 [Local development](docs/local-development.md) explains addresses, owner setup,

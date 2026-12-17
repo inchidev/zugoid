@@ -1,5 +1,5 @@
 // Real Docker/Compose installation and cold restore of the prebuilt Server.
-// Run only on an ephemeral amd64 Linux CI runner, after self-host/smoke.sh.
+// Run only on an ephemeral amd64 Linux host. Pass a saved runtime archive to test Docker installation.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync } from 'node:fs'
@@ -9,7 +9,7 @@ import { randomBytes } from 'node:crypto'
 import { buildVpsRelease } from './build-vps-release.mjs'
 import { writeReleaseManifest } from './release-artifacts.mjs'
 
-if (process.env.GITHUB_ACTIONS !== 'true' || process.platform !== 'linux' || process.arch !== 'x64' || process.getuid() !== 0) throw new Error('This fixture requires an ephemeral root amd64 GitHub Actions runner')
+if ((process.env.GITHUB_ACTIONS !== 'true' && process.env.ZUGOID_VPS_TEST_EPHEMERAL !== 'true') || process.platform !== 'linux' || process.arch !== 'x64' || process.getuid() !== 0) throw new Error('This fixture requires an ephemeral root amd64 Linux host')
 if (existsSync('/usr/local/bin/zugoid')) throw new Error('Do not replace an existing installer CLI')
 const root = resolve(import.meta.dirname, '..'), fixture = mkdtempSync(join(tmpdir(), 'zugoid-vps-live-'))
 const directory = join(fixture, 'release'), bin = join(fixture, 'bin'), target = join(fixture, 'instance'), restored = join(fixture, 'restored')
@@ -17,8 +17,9 @@ const version = JSON.parse(readFileSync(resolve(root, 'package.json'))).version
 const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
 mkdirSync(bin); mkdirSync(directory)
 const runtime = join(fixture, 'runtime.tar')
+const prebuiltRuntime = process.env.ZUGOID_VPS_TEST_RUNTIME
 const origin = 'http://127.0.0.1:38090'
-const env = { ...process.env, PATH: bin + ':' + process.env.PATH, ZUGOID_DIR: target, ZUGOID_BACKUP_DIR: join(fixture, 'backups'), ZUGOID_DOMAIN: '127.0.0.1', ZUGOID_ADMIN_USERNAME: 'owner', ZUGOID_CHANNEL: 'prerelease', ZUGOID_NO_TLS: 'true', ZUGOID_HTTP_PORT: '38090', ZUGOID_HTTPS_PORT: '38443', ZUGOID_SKIP_DOCKER_INSTALL: 'true' }
+const env = { ...process.env, PATH: bin + ':' + process.env.PATH, ZUGOID_DIR: target, ZUGOID_BACKUP_DIR: join(fixture, 'backups'), ZUGOID_DOMAIN: '127.0.0.1', ZUGOID_ADMIN_USERNAME: 'owner', ZUGOID_CHANNEL: 'prerelease', ZUGOID_NO_TLS: 'true', ZUGOID_HTTP_PORT: '38090', ZUGOID_HTTPS_PORT: '38443', ZUGOID_SKIP_DOCKER_INSTALL: prebuiltRuntime ? 'false' : 'true' }
 const docker = args => execFileSync('docker', ['--host', 'unix:///var/run/docker.sock', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
 async function run(script, args = [], overrides = {}) {
   // Keep the event loop running during Server restarts so Undici observes closed
@@ -51,24 +52,45 @@ function cleanup(path) {
   docker(['compose', '--project-name', config.ZUGOID_PROJECT, '--env-file', join(path, '.env'), '-f', join(path, 'zugoid-compose.yml'), '-f', join(path, 'compose.vps.yml'), 'down', '--volumes'])
 }
 try {
-  docker(['tag', 'zugoid:local', `zugoid:${version}`])
-  docker(['save', '-o', runtime, `zugoid:${version}`])
-  execFileSync('gzip', ['-1', runtime])
-  await buildVpsRelease({ root, directory, runtime: runtime + '.gz', version, commit })
+  if (!prebuiltRuntime) {
+    docker(['tag', 'zugoid-vps:test', `zugoid-vps:${version}`])
+    docker(['save', '-o', runtime, `zugoid-vps:${version}`])
+    execFileSync('gzip', ['-1', runtime])
+  }
+  await buildVpsRelease({ root, directory, runtime: prebuiltRuntime ?? runtime + '.gz', version, commit })
   for (const file of ['zugoid-deployment.json', 'zugoid-cloudflare-manifest.json', 'zugoid-docs.tgz', 'zugoid-worker.mjs', 'zugoid-assets.json', `zugoid-deployment-core-${version}.tgz`]) writeFileSync(join(directory, file), 'fixture')
   await writeReleaseManifest(directory, { version, commit, releasePr: 1 })
   const realCurl = execFileSync('which', ['curl'], { encoding: 'utf8' }).trim()
   writeFileSync(join(bin, 'curl'), `#!/usr/bin/env node
 import { copyFileSync } from 'node:fs'; import { spawnSync } from 'node:child_process';
 const args=process.argv.slice(2), url=args.find(a=>a.startsWith('https://github.com/inchidev/zugoid/releases/download/'));
-if(url){copyFileSync(${JSON.stringify(directory)}+'/'+url.split('/').at(-1),args[args.indexOf('-o')+1]);}
+if(args.some(a=>a.startsWith('https://zugoid.com/api/servers/') && a.endsWith('/coverage'))){console.log('{"covered":true}');}
+else if(url){copyFileSync(${JSON.stringify(directory)}+'/'+url.split('/').at(-1),args[args.indexOf('-o')+1]);}
 else{const r=spawnSync(${JSON.stringify(realCurl)},args,{stdio:'inherit'});process.exit(r.status??1);}
 `, { mode: 0o755 })
   const installer = join(directory, 'install.sh')
   await run(installer)
   assert.match(await run(join(target, 'zugoid'), ['doctor']), /Doctor passed/)
   const firstEnv = readFileSync(join(target, '.env'), 'utf8'), config = dotenv(join(target, '.env'))
+  assert.equal(config.ZUGOID_RUNTIME, 'workerd')
+  const container = docker(['ps', '-q', '--filter', `label=com.docker.compose.project=${config.ZUGOID_PROJECT}`, '--filter', 'label=com.docker.compose.service=zugoid']).trim()
+  assert.match(docker(['exec', container, 'workerd', '--version']), /workerd \d{4}-\d{2}-\d{2}/i)
+  assert.equal((await fetch(origin + '/.zugoid/migrate', { method: 'POST' })).status, 404)
+  const unauthenticatedHost = await fetch(origin + '/api/host/update', { method: 'POST' })
+  assert.equal(unauthenticatedHost.status, 403)
+  const hostPoll = await fetch(origin + '/api/host/update', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.ZUGOID_HOST_TOKEN}` },
+    body: JSON.stringify({ action: 'poll' }),
+  })
+  assert.equal(hostPoll.status, 200)
+  assert.equal((await hostPoll.json()).job, null)
   const discovery = await (await api('/.well-known/zugoid')).json()
+  const setupPage = await api('/setup')
+  assert.match(setupPage.headers.get('content-type'), /text\/html/)
+  const clientAsset = (await setupPage.text()).match(/["'](\/_nuxt\/[^"']+\.js)["']/)?.[1]
+  assert.ok(clientAsset, 'Setup HTML must load the built Client')
+  await api(clientAsset)
+  console.log('PASS: clean install, workerd, D1 migrations, Caddy and setup page')
   const password = randomBytes(24).toString('hex')
   await api('/api/setup/owner', { method: 'POST', body: { token: config.SETUP_TOKEN, username: 'owner', name: 'VPS acceptance owner', password } })
   const server = await (await api('/api/server')).json()
@@ -91,14 +113,14 @@ else{const r=spawnSync(${JSON.stringify(realCurl)},args,{stdio:'inherit'});proce
   const attachment = (await upload.json()).attachment
   assert.ok(!(await run(installer)).includes('claim='))
   assert.equal(readFileSync(join(target, '.env'), 'utf8'), firstEnv)
-  // Simulate a pre-hardening installation: only this fixture's stopped volume
-  // is made root-owned. The permissions service must recover it on restart.
+  // Confirm cold startup also repairs ownership after manual volume restoration.
   await run(join(target, 'zugoid'), ['stop'])
   assert.match(config.ZUGOID_PROJECT, /^zugoid-vps-[a-f0-9]{12}$/)
-  docker(['run', '--rm', '--network', 'none', '--mount', `type=volume,src=${config.ZUGOID_PROJECT}_celld-data,dst=/data`, 'alpine:3.24', 'chown', '-R', '0:0', '/data'])
+  docker(['run', '--rm', '--network', 'none', '--mount', `type=volume,src=${config.ZUGOID_PROJECT}_workerd-data,dst=/data`, 'alpine:3.24', 'chown', '-R', '0:0', '/data'])
   await run(join(target, 'zugoid'), ['start'])
   assert.match(await run(join(target, 'zugoid'), ['doctor']), /Doctor passed/)
   await run(join(target, 'zugoid'), ['backup'])
+  console.log('PASS: Owner claim, WebSocket, private file, reinstall, restart and backup')
   const backup = readdirSync(env.ZUGOID_BACKUP_DIR).find(name => name.endsWith('.tar.gz'))
   await run(join(target, 'zugoid'), ['uninstall', '--yes', '--purge', '--no-backup'])
   assert.ok(existsSync(join(env.ZUGOID_BACKUP_DIR, backup)))
@@ -108,10 +130,14 @@ else{const r=spawnSync(${JSON.stringify(realCurl)},args,{stdio:'inherit'});proce
   assert.ok((await (await api(`/api/channels/${general.id}/messages`)).json()).messages.some(item => item.id === message.message.id))
   assert.equal(await (await api('/api/files/' + attachment.id)).text(), 'private VPS backup file')
   assert.equal((await api('/api/me')).status, 200)
-  console.log('PASS: real amd64 installer, Caddy/owner/message/private file/WebSocket, idempotent credentials, full-volume backup, purge preserves backup, cold restore preserves UUID/session/message/file')
+  cookie = ''
+  await api('/api/auth/login', { method: 'POST', body: { login: 'owner', password } })
+  await api('/api/me')
+  console.log('PASS: purge preserves backup, cold restore preserves UUID and session, owner can log in again, message and private file recovered')
 } finally {
   socket?.close()
-  cleanup(existsSync(join(restored, '.env')) ? restored : target)
-  rmSync(fixture, { recursive: true, force: true })
-  rmSync('/usr/local/bin/zugoid', { force: true })
+  try { cleanup(existsSync(join(restored, '.env')) ? restored : target) } finally {
+    rmSync(fixture, { recursive: true, force: true })
+    rmSync('/usr/local/bin/zugoid', { force: true })
+  }
 }

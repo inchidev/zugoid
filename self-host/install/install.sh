@@ -55,7 +55,7 @@ replace_env() {
   install -m 600 "$tmp" "$file"
   rm -f -- "$tmp"
 }
-need() { command -v "$1" >/dev/null || fail "Install prerequisite $1 first (apt install ca-certificates curl jq openssl util-linux)."; }
+need() { type -P "$1" >/dev/null || fail "Install prerequisite $1 first (apt install ca-certificates curl jq openssl util-linux)."; }
 uuid4() {
   # The one UUID this Server keeps forever: the Worker name, its resources and
   # server_identity all share it.
@@ -175,7 +175,8 @@ ensure_prerequisites() {
   fi
 }
 ensure_docker() {
-  if ! command -v docker >/dev/null; then
+  # The docker() wrapper above exists even on a host without the Docker CLI.
+  if ! type -P docker >/dev/null; then
     [[ ${ZUGOID_SKIP_DOCKER_INSTALL:-false} != true ]] || fail 'Docker is missing and ZUGOID_SKIP_DOCKER_INSTALL=true.'
     # Do not uninstall or replace an existing container runtime on the operator's host.
     if dpkg-query -W -f='${Status}\n' docker.io podman-docker containerd runc 2>/dev/null | grep -q 'install ok installed'; then fail 'Existing container runtime detected; install Docker Engine manually before retrying.'; fi
@@ -211,6 +212,7 @@ lock_installation() {
 }
 load_installation() {
   [[ -f $dir/.env && -f $dir/.zugoid-managed ]] || fail "No managed installation in $dir"
+  [[ $(get_env ZUGOID_RUNTIME) == workerd ]] || fail 'This installation requires its original celld VPS installer.'
   project=$(get_env ZUGOID_PROJECT)
   [[ $project =~ ^zugoid-vps-[a-f0-9]{12}$ ]] || fail 'Invalid managed Compose project'
   [[ $(cat "$dir/.zugoid-managed") == "$project" ]] || fail 'Installation ownership marker mismatch'
@@ -218,7 +220,7 @@ load_installation() {
 }
 check_owned_volumes() {
   local key name owner
-  for key in rustfs-data celld-data caddy-data caddy-config; do
+  for key in "${volume_keys[@]}"; do
     name="${project}_$key"
     if docker volume inspect "$name" >/dev/null 2>&1; then
       owner=$(docker volume inspect "$name" --format '{{index .Labels "com.docker.compose.project"}}')
@@ -243,12 +245,12 @@ configure_new() {
   # Stage env before creating any installation files. It is not executed as shell.
   : > "$stage/.env"
   local key
-  for key in AUTH_SECRET SETUP_TOKEN RUSTFS_SECRET_KEY ZUGOID_HOST_TOKEN; do put_env "$key" "$(openssl rand -hex 32)" "$stage/.env"; done
+  for key in AUTH_SECRET SETUP_TOKEN ZUGOID_HOST_TOKEN; do put_env "$key" "$(openssl rand -hex 32)" "$stage/.env"; done
   [[ -z ${ZUGOID_SITE:-} ]] || put_env ZUGOID_SITE "$(coverage_site)" "$stage/.env"
-  put_env RUSTFS_ACCESS_KEY "zugoid-$(openssl rand -hex 12)" "$stage/.env"
+  put_env ZUGOID_RUNTIME workerd "$stage/.env"
   put_env ZUGOID_PROJECT "$project" "$stage/.env"
   put_env ZUGOID_VERSION "$pinned_version" "$stage/.env"
-  put_env ZUGOID_IMAGE "zugoid:$pinned_version" "$stage/.env"
+  put_env ZUGOID_IMAGE "zugoid-vps:$pinned_version" "$stage/.env"
   put_env SERVER_ID "$(uuid4)" "$stage/.env"
   put_env PUBLIC_ORIGIN "$origin" "$stage/.env"
   put_env ZUGOID_ORIGINS "$origin" "$stage/.env"
@@ -264,8 +266,6 @@ configure_new() {
     (( ${#ZUGOID_ADMIN_PASSWORD} >= 12 )) || fail 'ZUGOID_ADMIN_PASSWORD must be at least 12 characters'
     put_env ADMIN_PASSWORD "$ZUGOID_ADMIN_PASSWORD" "$stage/.env"
   fi
-  put_env RUSTFS_BUCKET cells "$stage/.env"
-  put_env AWS_REGION us-east-1 "$stage/.env"
   put_env ZUGOID_CHANNEL "$channel" "$stage/.env"
   put_env ZUGOID_BACKUP_KEEP "${ZUGOID_BACKUP_KEEP:-7}" "$stage/.env"
 }
@@ -276,7 +276,7 @@ apply_files() {
   if [[ -f $dir/.env ]]; then
     sed '/^ZUGOID_VERSION=/d; /^ZUGOID_IMAGE=/d' "$dir/.env" > "$stage/next.env"
     put_env ZUGOID_VERSION "$pinned_version" "$stage/next.env"
-    put_env ZUGOID_IMAGE "zugoid:$pinned_version" "$stage/next.env"
+    put_env ZUGOID_IMAGE "zugoid-vps:$pinned_version" "$stage/next.env"
     install -m 600 "$stage/next.env" "$dir/.env"
   else install -m 600 "$stage/.env" "$dir/.env"; fi
   printf '%s\n' "$project" > "$dir/.zugoid-managed"
@@ -464,7 +464,7 @@ backup_stack() {
   restart_needed=true
   compose stop >/dev/null
   for file in .env .zugoid-managed zugoid-compose.yml compose.vps.yml Caddyfile Caddyfile.vps zugoid-release.json zugoid; do cp -p "$dir/$file" "$work/$file"; done
-  for key in rustfs-data celld-data caddy-data caddy-config; do
+  for key in "${volume_keys[@]}"; do
     docker run --rm --network none --read-only --mount "type=volume,src=${project}_$key,dst=/source,readonly" alpine:3.24 tar -C /source -cf - . > "$work/$key.tar"
   done
   (cd "$work"; sha256sum .env .zugoid-managed zugoid-compose.yml compose.vps.yml Caddyfile Caddyfile.vps zugoid-release.json zugoid ./*.tar > SHA256SUMS; tar -czf "$archive.partial" .)
@@ -485,21 +485,22 @@ unpack_backup() {
   mkdir "$stage/restore"
   # Outer backup contains only these regular files, no directories/links/paths.
   while IFS= read -r entry; do
-    case "$entry" in ./|./.env|./.zugoid-managed|./zugoid-compose.yml|./compose.vps.yml|./Caddyfile|./Caddyfile.vps|./zugoid-release.json|./zugoid|./SHA256SUMS|./rustfs-data.tar|./celld-data.tar|./caddy-data.tar|./caddy-config.tar) ;; *) fail "Unsafe backup member: $entry" ;; esac
+    case "$entry" in ./|./.env|./.zugoid-managed|./zugoid-compose.yml|./compose.vps.yml|./Caddyfile|./Caddyfile.vps|./zugoid-release.json|./zugoid|./SHA256SUMS|./workerd-data.tar|./caddy-data.tar|./caddy-config.tar) ;; ./celld-data.tar|./rustfs-data.tar) fail 'Restore this backup with its original celld VPS installer.' ;; *) fail "Unsafe backup member: $entry" ;; esac
   done < <(tar -tzf "$archive")
   [[ -z $(tar -tvzf "$archive" | awk 'substr($0,1,1)!="-" && substr($0,1,1)!="d"') ]] || fail 'Backup contains links or special files'
   tar -xzf "$archive" --no-same-owner -C "$stage/restore"
   (cd "$stage/restore"; sha256sum --check --status SHA256SUMS) || fail 'Backup checksum verification failed'
-  for entry in .env .zugoid-managed zugoid-compose.yml compose.vps.yml Caddyfile Caddyfile.vps zugoid-release.json zugoid rustfs-data.tar celld-data.tar caddy-data.tar caddy-config.tar; do [[ -f $stage/restore/$entry ]] || fail "Incomplete backup: $entry"; done
+  for entry in .env .zugoid-managed zugoid-compose.yml compose.vps.yml Caddyfile Caddyfile.vps zugoid-release.json zugoid "${volume_keys[@]/%/.tar}"; do [[ -f $stage/restore/$entry ]] || fail "Incomplete backup: $entry"; done
+  grep -Fxq "ZUGOID_RUNTIME='workerd'" "$stage/restore/.env" || fail 'Backup requires a workerd VPS installation.'
 }
 restore_volumes() {
   local key
   check_owned_volumes
-  for key in rustfs-data celld-data caddy-data caddy-config; do
+  for key in "${volume_keys[@]}"; do
     if ! docker volume inspect "${project}_$key" >/dev/null 2>&1; then docker volume create --label "com.docker.compose.project=$project" --label "com.docker.compose.volume=$key" "${project}_$key" >/dev/null; fi
     docker run --rm --network none --read-only --mount "type=volume,src=${project}_$key,dst=/data" alpine:3.24 sh -c 'test -z "$(ls -A /data)"' || fail "Restore requires empty volume ${project}_$key"
   done
-  for key in rustfs-data celld-data caddy-data caddy-config; do
+  for key in "${volume_keys[@]}"; do
     docker run --rm -i --network none --read-only --mount "type=volume,src=${project}_$key,dst=/data" alpine:3.24 tar -C /data -xf - < "$stage/restore/$key.tar"
   done
 }
@@ -516,7 +517,7 @@ rollback() {
   compose down --remove-orphans >/dev/null
   check_owned_volumes
   local key
-  for key in rustfs-data celld-data caddy-data caddy-config; do docker volume rm "${project}_$key" >/dev/null; done
+  for key in "${volume_keys[@]}"; do docker volume rm "${project}_$key" >/dev/null; done
   load_installation
   restore_volumes
   compose_up
@@ -635,11 +636,11 @@ install_server() {
   done
   ensure_docker
   local key
-  for key in rustfs-data celld-data caddy-data caddy-config; do
+  for key in "${volume_keys[@]}" celld-data rustfs-data; do
     if docker volume inspect "${project}_$key" >/dev/null 2>&1; then fail 'Live volumes already exist without this installation configuration; restore the original .env or a backup.'; fi
   done
   docker load -i "$stage/zugoid-runtime-linux-amd64.tar.gz" >/dev/null
-  [[ $(docker image inspect "zugoid:$pinned_version" --format '{{.Os}}/{{.Architecture}}') == linux/amd64 ]] || fail 'Runtime image architecture mismatch'
+  [[ $(docker image inspect "zugoid-vps:$pinned_version" --format '{{.Os}}/{{.Architecture}}') == linux/amd64 ]] || fail 'Runtime image architecture mismatch'
   install -m 700 -d "$dir"
   apply_files
   install -m 700 "$dir/zugoid" /usr/local/bin/zugoid
@@ -687,7 +688,7 @@ apply_upgrade() {
   validate_payload_metadata
   ensure_docker
   docker load -i "$stage/zugoid-runtime-linux-amd64.tar.gz" >/dev/null
-  [[ $(docker image inspect "zugoid:$pinned_version" --format '{{.Os}}/{{.Architecture}}') == linux/amd64 ]] || fail 'Runtime image architecture mismatch'
+  [[ $(docker image inspect "zugoid-vps:$pinned_version" --format '{{.Os}}/{{.Architecture}}') == linux/amd64 ]] || fail 'Runtime image architecture mismatch'
   # Fetch the helper before stopping the Server; backup/rollback work offline.
   docker image inspect alpine:3.24 >/dev/null 2>&1 || docker pull alpine:3.24 >/dev/null
   backup_stack
@@ -722,7 +723,7 @@ restore_server() {
   check_hash "$hash" "$stage/zugoid-runtime-linux-amd64.tar.gz"
   ensure_docker
   docker load -i "$stage/zugoid-runtime-linux-amd64.tar.gz" >/dev/null
-  [[ $(docker image inspect "zugoid:$restore_version" --format '{{.Os}}/{{.Architecture}}') == linux/amd64 ]] || fail 'Runtime image architecture mismatch'
+  [[ $(docker image inspect "zugoid-vps:$restore_version" --format '{{.Os}}/{{.Architecture}}') == linux/amd64 ]] || fail 'Runtime image architecture mismatch'
   install -m 700 -d "$dir"
   restore_files
   load_installation
@@ -746,7 +747,7 @@ uninstall_server() {
   disable_host_updater
   compose down --remove-orphans >/dev/null
   if [[ $purge == true ]]; then
-    for key in rustfs-data celld-data caddy-data caddy-config; do docker volume rm "${project}_$key" >/dev/null; done
+    for key in "${volume_keys[@]}"; do docker volume rm "${project}_$key" >/dev/null; done
   fi
   # Keep .env and the CLI for recovery. Never remove Docker, shared images or backups.
   say "Stopped $project. Live volumes purged: $purge. Configuration: $dir. Backups: $backup_dir"
@@ -1002,7 +1003,7 @@ doctor_server() {
     return 1
   fi
   load_installation
-  for key in AUTH_SECRET SETUP_TOKEN RUSTFS_ACCESS_KEY RUSTFS_SECRET_KEY SERVER_ID PUBLIC_ORIGIN ZUGOID_IMAGE; do
+  for key in AUTH_SECRET SETUP_TOKEN ZUGOID_HOST_TOKEN SERVER_ID PUBLIC_ORIGIN ZUGOID_IMAGE; do
     if ! value=$(get_env "$key") || [[ -z $value ]]; then doctor_fail "Missing or duplicate setting: $key"; config_ok=false; fi
   done
   server_id=$(get_env SERVER_ID 2>/dev/null) || server_id=''
@@ -1012,7 +1013,7 @@ doctor_server() {
   if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
     doctor_fail 'ZUGOID_VERSION is invalid.'; config_ok=false
   fi
-  for key in AUTH_SECRET SETUP_TOKEN; do
+  for key in AUTH_SECRET SETUP_TOKEN ZUGOID_HOST_TOKEN; do
     value=$(get_env "$key" 2>/dev/null) || value=''
     if [[ ${#value} -lt 32 ]]; then doctor_fail "$key must have at least 32 characters."; config_ok=false; fi
   done
@@ -1025,7 +1026,7 @@ doctor_server() {
   if [[ $config_ok == true && $daemon_ok == true ]]; then
     if rows=$(doctor_compose ps --all --format json 2>/dev/null) &&
       printf '%s' "$rows" | jq -es 'if length == 1 and (.[0] | type) == "array" then .[0] else . end' > "$stage/doctor-containers.json" 2>/dev/null; then
-      for service in rustfs zugoid gateway; do
+      for service in zugoid gateway; do
         if jq -e --arg service "$service" 'any(.[]; .Service == $service and .State == "running" and (if $service == "gateway" then ((.Health // "") == "" or .Health == "healthy") else .Health == "healthy" end))' "$stage/doctor-containers.json" >/dev/null 2>&1; then
           doctor_ok "$service container"
         else doctor_fail "$service is missing, stopped or unhealthy. Inspect with zugoid logs."; fi
@@ -1033,7 +1034,7 @@ doctor_server() {
     else doctor_fail 'Cannot read container status.'; fi
     if doctor_compose exec -T zugoid /usr/local/bin/zugoid-healthcheck >/dev/null 2>&1; then
       doctor_ok 'Server database and migrations (an unclaimed Owner is allowed)'
-    else doctor_fail 'Server readiness failed. Check migrations and RustFS with zugoid logs.'; fi
+    else doctor_fail 'Server readiness failed. Check workerd and D1 migrations with zugoid logs.'; fi
   fi
   if [[ $config_ok == true ]]; then
     if origins=$(domain_origins 2>/dev/null); then
@@ -1070,6 +1071,7 @@ main() {
   umask 077
   pinned_version='@@VERSION@@' pinned_commit='@@COMMIT@@' runtime_sha='@@RUNTIME_SHA256@@'
   asset_pins='@@ASSET_PINS@@'
+  local -ar volume_keys=(workerd-data caddy-data caddy-config)
   # State outlives main so EXIT can restart a stack if backup was interrupted.
   dir=${ZUGOID_DIR:-/opt/zugoid} project='' version='' os='' codename='' base='' stage='' restart_needed=false backup_result=''
   channel=${ZUGOID_CHANNEL:-stable} backup_dir=${ZUGOID_BACKUP_DIR:-} command=${1:-}

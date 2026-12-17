@@ -99,9 +99,9 @@ jobs:
         if: steps.existing.outputs.published != 'true'
         run: |
           mkdir -p .installer/runtime
-          docker buildx build --platform linux/amd64 --load -f self-host/Dockerfile -t "zugoid:${RELEASE_VERSION}" .
-          test "$(docker image inspect "zugoid:${RELEASE_VERSION}" --format '{{.Os}}/{{.Architecture}}')" = linux/amd64
-          docker save "zugoid:${RELEASE_VERSION}" | gzip -1 > .installer/runtime/zugoid-runtime-linux-amd64.tar.gz
+          docker buildx build --platform linux/amd64 --target vps --load -f self-host/Dockerfile -t "zugoid-vps:${RELEASE_VERSION}" .
+          test "$(docker image inspect "zugoid-vps:${RELEASE_VERSION}" --format '{{.Os}}/{{.Architecture}}')" = linux/amd64
+          docker save "zugoid-vps:${RELEASE_VERSION}" | gzip -1 > .installer/runtime/zugoid-runtime-linux-amd64.tar.gz
           node scripts/build-vps-release.mjs
           node scripts/build-factory-release.mjs
       - name: Build the complete versioned Server bundle
