@@ -39,7 +39,7 @@ export default defineEventHandler(async event => {
     registration: await serverRegistrationOpen(env),
     // Whether an Owner exists, so an installer can see the claim land.
     owner: await serverReady(env.DB),
-    ...(linkSite ? { accountLinkSite: linkSite } : {}),
+    ...(linkSite ? { accountLinkSite: linkSite, accountLinkConfirmation: true } : {}),
     ...(linkedChallenge ? { linkedChallenge } : {}),
   }
 })

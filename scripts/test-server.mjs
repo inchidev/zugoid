@@ -99,7 +99,7 @@ async function api(
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
         ...headers,
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body instanceof URLSearchParams ? body : body === undefined ? undefined : JSON.stringify(body),
     },
   )
   for (const cookie of response.headers.getSetCookie()) {
@@ -236,7 +236,25 @@ try {
     assert.equal((await api(name, '/.well-known/zugoid')).payload.ready, true)
     const linkInput = { challenge: `${'r'.repeat(16)}.${'x'.repeat(64)}`, site: 'https://zugoid.com' }
     const linkPath = '/api/setup/cloud-account-link'
-    assert.equal((await api(name, '/.well-known/zugoid', { actor: 'anonymous' })).payload.accountLinkSite, linkInput.site)
+    const linkDiscovery = (await api(name, '/.well-known/zugoid', { actor: 'anonymous' })).payload
+    assert.equal(linkDiscovery.accountLinkSite, linkInput.site)
+    assert.equal(linkDiscovery.accountLinkConfirmation, true)
+    const confirmation = `${linkPath}?${new URLSearchParams(linkInput)}`
+    const signedOut = await api(name, confirmation, { actor: 'anonymous' })
+    assert.match(await signedOut.response.text(), /Sign in to this Server/u)
+    const document = await api(name, confirmation)
+    assert.match(document.response.headers.get('content-type'), /text\/html/u)
+    assert.equal(document.response.headers.get('cache-control'), 'no-store')
+    assert.match(document.response.headers.get('content-security-policy'), /frame-ancestors 'none'/u)
+    assert.match(await document.response.text(), /Confirm as Owner/u)
+    const approved = await api(name, linkPath, {
+      method: 'POST', body: new URLSearchParams(linkInput), redirect: 'manual', expected: 303,
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    })
+    const approval = new URL(approved.response.headers.get('location'))
+    const approvalProof = new URLSearchParams(approval.hash.slice(1)).get('proof')
+    assert.equal(approval.origin, linkInput.site)
+    assert.equal((await api(name, '/.well-known/zugoid', { actor: 'anonymous', headers: { 'x-zugoid-account-link': approvalProof } })).payload.linkedChallenge, linkInput.challenge)
     await api(name, linkPath, { method: 'POST', actor: 'anonymous', body: linkInput, expected: 401 })
     await api(name, linkPath, { method: 'POST', body: { ...linkInput, site: 'https://zugoid.ru' }, expected: 409 })
     const linkResult = await api(name, linkPath, { method: 'POST', body: linkInput })

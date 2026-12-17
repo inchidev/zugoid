@@ -475,6 +475,7 @@ export const ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
   'servers/[id]/updates/run.post': onServer('updates-run.create'),
   'partner/members/remove.post': unscoped('partner-member-remove.create'),
   'setup/favicon.get': unscoped('setup-favicon.read'),
+  'setup/cloud-account-link.get': onServer('cloud-account-link.read'),
   'setup/cloud-account-link.post': onServer('cloud-account-link.create'),
   'setup/health.get': unscoped('setup-health.read'),
   'setup/owner.post': unscoped('setup-owner.create'),
