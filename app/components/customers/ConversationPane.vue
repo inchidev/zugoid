@@ -13,8 +13,9 @@ import { errorMessage } from '~/composables/useApi'
 const props = defineProps<{
   conversationId: string
   serverId: string
+  byContact?: boolean
 }>()
-const emit = defineEmits<{ back: []; changed: []; forward: [message: MailMessageDTO, subject: string] }>()
+const emit = defineEmits<{ back: []; openTopic: [threadId: string]; changed: []; forward: [message: MailMessageDTO, subject: string] }>()
 
 const { api } = useApi()
 const qc = useQueryClient()
@@ -102,6 +103,27 @@ function onForward(message: MessageDTO) {
   if (message.email) emit('forward', message as MailMessageDTO, detail.value?.email?.subject ?? '')
 }
 
+// Unlike a channel socket, a read request survives navigating to the next email.
+async function readMail(threadId: string, messageId: string, generation: number) {
+  const mailboxId = detail.value?.conversation.sourceChannelId
+  try {
+    await api(`/api/mail/threads/${threadId}/read`, {
+      method: 'POST', body: { messageId, generation }, retry: 2, retryDelay: 500, keepalive: true,
+    })
+    for (const queryKey of [['mailboxes'], ['mail-threads', mailboxId], ['mail-history', mailboxId], ['mail-thread', threadId]]) {
+      void qc.invalidateQueries({ queryKey })
+    }
+  }
+  catch {
+    toast.add({ title: 'Could not mark email as read', color: 'error', actions: [{ label: 'Retry', onClick: () => readMail(threadId, messageId, generation) }] })
+  }
+}
+
+function onRead(messageId: string, generation: number) {
+  if (detail.value?.email) void readMail(props.conversationId, messageId, generation)
+  else send({ t: 'read', messageId, generation })
+}
+
 function onReply(id: string) {
   ui.startReply(props.conversationId, id)
 }
@@ -128,7 +150,16 @@ function onReply(id: string) {
         <USelect v-model="assignee" :items="assigneeItems" :disabled="!detail.canReply" size="sm" class="w-40" aria-label="Assignee" />
         <USelect v-model="status" :items="statusItems" :disabled="!detail.canReply" size="sm" class="w-32" aria-label="Status" />
       </header>
+      <MailContactHistory
+        v-if="byContact && detail.email"
+        :thread-id="conversationId"
+        :mailbox-id="detail.conversation.sourceChannelId"
+        :members="members"
+        @open-topic="emit('openTopic', $event)"
+        @read="readMail"
+      />
       <ChatMessageList
+        v-else
         :channel-id="conversationId"
         :members="members"
         :channel-name="detail.conversation.contactName"
@@ -138,7 +169,7 @@ function onReply(id: string) {
         :read-only="!detail.canReply"
         :read-on-open="Boolean(detail.email)"
         @reply="onReply"
-        @read="(messageId, generation) => send({ t: 'read', messageId, generation })"
+        @read="onRead"
         @retry="retry"
         @mail-retry="mailRetry"
         @forward="onForward"
@@ -163,7 +194,10 @@ function onReply(id: string) {
             :variant="mode === 'note' ? 'soft' : 'ghost'"
             @click="mode = 'note'"
           />
-          <span class="ms-2 truncate text-xs text-muted">{{ mode === 'reply' ? (detail.email ? 'Goes out as an email' : `Goes to ${where}`) : 'Only the team sees it' }}</span>
+          <span v-if="byContact && detail.email" class="ms-2 truncate text-xs text-muted" :title="detail.email.subject">
+            {{ mode === 'reply' ? 'Reply in' : 'Note in' }} “{{ detail.email.subject }}”
+          </span>
+          <span v-else class="ms-2 truncate text-xs text-muted">{{ mode === 'reply' ? (detail.email ? 'Goes out as an email' : `Goes to ${where}`) : 'Only the team sees it' }}</span>
         </div>
         <div v-if="detail.email && mode === 'reply' && selectedMailText" class="px-3 pt-1 sm:px-5">
           <UButton label="Quote selection" icon="i-ph-quotes" size="xs" color="neutral" variant="ghost" @mousedown.prevent @click="composer?.appendQuote(selectedMailText)" />

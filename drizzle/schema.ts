@@ -621,6 +621,7 @@ export const attachments = sqliteTable('attachments', {
   width: integer('width'),
   height: integer('height'),
   createdAt: text('created_at').notNull(),
+  position: integer('position').notNull().default(0),
 }, table => [
   index('attachments_message_id_idx').on(table.messageId),
   index('attachments_channel_id_idx').on(table.channelId),

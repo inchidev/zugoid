@@ -19,16 +19,17 @@ async function upload(list: FileList | null) {
   const limit = mailAttachmentLimitError([...files.value, ...picked.map(file => ({ sizeBytes: file.size }))])
   if (limit) { toast.add({ title: limit, color: 'error' }); return }
   uploading.value += picked.length
-  await Promise.all(picked.map(async (file) => {
+  const uploaded = await Promise.all(picked.map(async (file) => {
     try {
       const form = new FormData()
       form.append('file', file)
       const result = await api<{ attachment: AttachmentDTO }>(`/api/mail/mailboxes/${props.mailboxId}/attachments`, { method: 'POST', body: form })
-      files.value = [...files.value, result.attachment]
+      return result.attachment
     }
     catch (error) { toast.add({ title: `${file.name}: ${errorMessage(error)}`, color: 'error' }) }
     finally { uploading.value -= 1 }
   }))
+  files.value = [...files.value, ...uploaded.filter((item): item is AttachmentDTO => Boolean(item))]
 }
 
 function remove(file: AttachmentDTO) {

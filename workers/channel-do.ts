@@ -1352,9 +1352,9 @@ export class ChannelDurableObject extends DurableObject<ZugoidEnv> {
       this.env.DB.prepare(
         'INSERT INTO messages (id, channel_id, author_id, content, reply_to_id, edited_at, deleted_at, created_at) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?)',
       ).bind(dto.id, dto.channelId, dto.author.id, dto.content, replyToId, dto.createdAt),
-      ...dto.attachments.map((attachment) => this.env.DB.prepare(
-        'UPDATE attachments SET message_id = ? WHERE id = ? AND message_id IS NULL AND channel_id = ? AND uploader_id = ?',
-      ).bind(dto.id, attachment.id, dto.channelId, dto.author.id)),
+      ...dto.attachments.map((attachment, position) => this.env.DB.prepare(
+        'UPDATE attachments SET message_id = ?, position = ? WHERE id = ? AND message_id IS NULL AND channel_id = ? AND uploader_id = ?',
+      ).bind(dto.id, position, attachment.id, dto.channelId, dto.author.id)),
       ...dto.mentions.map((uid) => this.env.DB.prepare(
         'INSERT OR IGNORE INTO message_mentions (message_id, user_id) VALUES (?, ?)',
       ).bind(dto.id, uid)),
@@ -1433,7 +1433,7 @@ export class ChannelDurableObject extends DurableObject<ZugoidEnv> {
     const mentionRows = await this.env.DB.prepare('SELECT user_id FROM message_mentions WHERE message_id = ? AND role_id IS NULL').bind(id).all<{ user_id: string }>()
     const roleRows = await this.env.DB.prepare(`SELECT DISTINCT role_id FROM message_mentions WHERE message_id = ? AND role_id IS NOT NULL AND role_id NOT LIKE '!%'`).bind(id).all<{ role_id: string }>()
     const attRows = await this.env.DB.prepare(
-      'SELECT id, r2_key, filename, content_type, size_bytes, width, height FROM attachments WHERE message_id = ?',
+      'SELECT id, r2_key, filename, content_type, size_bytes, width, height FROM attachments WHERE message_id = ? ORDER BY position, created_at, id',
     ).bind(id).all<{
       id: string
       r2_key: string

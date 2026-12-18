@@ -49,6 +49,13 @@ export async function testInboundMail({ runtimes, origins, signingSecret, api })
   assert.doesNotMatch(formatted.payload.html, /tracker|private evidence/)
   assert.match(formatted.response.headers.get('cache-control'), /no-store/)
   await api('alpha', threadPath + '/messages/' + crypto.randomUUID() + '/html', { expected: 404 })
+  const history = (await api('alpha', threadPath + '/history')).payload
+  assert.deepEqual(history.messages.map(m => m.id), [message.message_id])
+  const read = messageId => ({ method: 'POST', body: { messageId, generation: 0 } })
+  await api('alpha', threadPath + '/read', { ...read(crypto.randomUUID()), expected: 404 })
+  await db.prepare('DELETE FROM channel_reads WHERE channel_id=?').bind(message.thread_channel_id).run()
+  await api('alpha', threadPath + '/read', read(message.message_id))
+  assert.equal((await db.prepare('SELECT last_read_message_id AS id FROM channel_reads WHERE channel_id=? AND user_id=(SELECT owner_id FROM server)').bind(message.thread_channel_id).first()).id, message.message_id)
   const oversized = 'From: sender@example.test\r\nTo: support@inbound.example.test\r\nSubject: ' + 'a'.repeat(2 * 1024 * 1024 + 1) + '\r\n\r\nBody'
   const refusal = await deliver(oversized)
   assert.equal(refusal.status, 422)

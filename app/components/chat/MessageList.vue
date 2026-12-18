@@ -123,7 +123,7 @@ const readSnapshot = useQuery({
 let boundarySettled = false
 watchEffect(() => {
   const page = q.data.value?.pages[0] as MessageResponse | undefined
-  if (boundarySettled || !page || q.isFetching.value || q.isStale.value) return
+  if (props.readOnOpen || boundarySettled || !page || q.isFetching.value || q.isStale.value) return
   boundarySettled = true
   if (!('lastReadMessageId' in page)) return
   const lastReadId = page.lastReadMessageId
@@ -291,7 +291,7 @@ function scrollToBottom(smooth = false) {
 
 function markReadIfVisible() {
   const message = messages.value.findLast(item => !isStream(item))
-  if (leaveUnread.value || !scroller.value || !message || message.channelId !== props.channelId || ui.searchOpen || document.hidden || !document.hasFocus()) return
+  if (leaveUnread.value || !scroller.value || !message || message.channelId !== props.channelId || (!props.readOnOpen && ui.searchOpen) || document.hidden || !document.hasFocus()) return
   if (message.id === lastRead || message.id.startsWith('tmp:')) return
   if ((!props.readOnOpen || lastRead) && distanceFromBottom() > BOTTOM_SLACK) return
   if (readGeneration === undefined && (!readSnapshot.isFetchedAfterMount.value || readSnapshot.isFetching.value)) return
@@ -594,7 +594,7 @@ function actionsFor(message: MessageDTO): DropdownMenuItem[][] {
       children: [quickReactions().map(emoji => ({ label: emoji, onSelect: () => { prefs.useEmoji(emoji); void react(message.id, emoji) } }))],
     },
   ]
-  if (mine && !props.readOnly) main.push({ label: 'Edit message', icon: 'i-ph-pencil-simple', onSelect: () => startEdit(message) })
+  if (mine && !message.email && !props.readOnly) main.push({ label: 'Edit message', icon: 'i-ph-pencil-simple', onSelect: () => startEdit(message) })
   if (!props.readOnly) main.push({ label: 'Reply', icon: 'i-ph-arrow-bend-up-left', onSelect: () => emit('reply', message.id) })
   if (message.email && !message.deletedAt && !message.id.startsWith('tmp:')) {
     main.push({ label: 'Forward', icon: 'i-ph-arrow-bend-double-up-right', onSelect: () => emit('forward', message) })
@@ -617,7 +617,7 @@ function actionsFor(message: MessageDTO): DropdownMenuItem[][] {
     copyItems.unshift({ label: 'Save for later', icon: 'i-ph-bookmark-simple', onSelect: () => { void saveForLater({ kind: 'message', id: message.id }) } })
   }
   const groups = [main, copyItems]
-  if (mine || props.canModerate) groups.push([{ label: 'Delete message', icon: 'i-ph-trash', color: 'error', onSelect: () => remove(message.id) }])
+  if (!message.email && (mine || props.canModerate)) groups.push([{ label: 'Delete message', icon: 'i-ph-trash', color: 'error', onSelect: () => remove(message.id) }])
   if (props.canMarkUnread && !props.readOnly && !message.deletedAt && message.channelId === props.channelId) main.push({ label: 'Mark unread from here', icon: 'i-ph-envelope-simple', onSelect: () => markUnread(message) })
   return groups
 }
@@ -706,11 +706,11 @@ function onRowKey(event: KeyboardEvent) {
     event.preventDefault()
     focusRow(messages.value[index + (key === 'arrowup' ? -1 : 1)]?.id)
   }
-  else if (key === 'e' && mine && !props.readOnly) { event.preventDefault(); startEdit(message) }
+  else if (key === 'e' && mine && !message.email && !props.readOnly) { event.preventDefault(); startEdit(message) }
   else if (key === 'r' && !props.readOnly) { event.preventDefault(); emit('reply', message.id) }
   else if (key === 't' && canThread(message)) { event.preventDefault(); emit('thread', message) }
   else if (key === 'p' && canPinHere.value) { event.preventDefault(); void togglePin(message) }
-  else if ((key === 'delete' || key === 'backspace') && (mine || props.canModerate)) { event.preventDefault(); remove(message.id, event.shiftKey) }
+  else if ((key === 'delete' || key === 'backspace') && !message.email && (mine || props.canModerate)) { event.preventDefault(); remove(message.id, event.shiftKey) }
 }
 
 /* ------------------------------------------------------------------ jumping */
@@ -872,7 +872,7 @@ defineExpose({ focusMessage, rememberScroll })
               :editing="editingId === m.id"
               :highlighted="highlightId === m.id"
               :mentions-me="mentionsMe(m)"
-              :actions="activeId === m.id ? actionsFor(m) : undefined"
+              :actions="m.email || activeId === m.id ? actionsFor(m) : undefined"
               @reply="emit('reply', m.id)"
               @edit="startEdit(m)"
               @save-edit="saveEdit(m)"

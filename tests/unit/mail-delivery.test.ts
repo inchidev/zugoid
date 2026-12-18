@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getDb, INIT_SQL } from '../../server/utils/db'
 import { deliverOutboundEmail, replyRecipients, replyThreading } from '../../server/utils/mail-outbound'
-import { listMailThreads } from '../../server/utils/mail-threads'
+import { listMailThreads, mailContactHistory } from '../../server/utils/mail-threads'
 import { hydrateMailMessages } from '../../server/utils/mail-data'
 import { messages } from '../../drizzle/schema'
 import { MAIL_LIMITS } from '../../shared/mail'
@@ -80,6 +80,27 @@ beforeEach(() => {
 afterEach(() => { sqlite.close(); vi.unstubAllGlobals() })
 
 describe('inbound email', () => {
+  it('pages contacts by last topic, scopes history to the mailbox and separates spam', async () => {
+    const to = 'support@example.com'
+    for (const subject of ['First', 'Second', 'Junk', 'Another']) {
+      await receive(email({ id: `<${subject}@example.net>`, to, subject, from: subject === 'Another' ? 'other@example.net' : undefined }), to)
+    }
+    await receive(email({ id: '<private@example.net>', to: 'sales@example.com', subject: 'Private' }), 'sales@example.com')
+    sqlite.exec("UPDATE customer_conversations SET status='spam' WHERE channel_id IN (SELECT channel_id FROM email_threads WHERE subject='Junk')")
+    const input = { mailboxId: 'support', userId: 'owner', folder: 'inbox' as const, byContact: true, limit: 1 }
+    const first = await listMailThreads(env, input)
+    expect(first.threads.map(t => t.subject)).toEqual(['Another'])
+    const second = await listMailThreads(env, { ...input, before: first.nextCursor })
+    expect(second.nextCursor).toBeNull()
+    expect(second.threads[0]).toMatchObject({ subject: 'Second', unread: true, unreadCount: 2 })
+    const threadId = second.threads[0]!.channelId
+    const history = await mailContactHistory(env, 'support', threadId, 'owner')
+    expect(history.messages.map(m => m.subject)).toEqual(['First', 'Second'])
+    expect((await mailContactHistory(env, 'sales', threadId, 'owner')).messages).toEqual([])
+    expect((await mailContactHistory(env, 'support', threadId, 'owner', history.messages[1]!.id)).messages.map(m => m.subject)).toEqual(['First'])
+    expect((await listMailThreads(env, { ...input, search: 'First' })).threads[0]?.subject).toBe('First')
+  })
+
   it('reads HTML mislabeled as quoted-printable plain text without exposing markup', async () => {
     const body = '<table style=3D"max-width:600px"width=3D100%><tr><td><h2>Welcome to Example!</h2><p>Grow &amp; sell.</p><a href=3D"https://example.com/start">Get started</a></td></tr></table>'
     const raw = email({ id: '<html-text@example.net>', to: 'support@example.com', body })

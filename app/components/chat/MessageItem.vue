@@ -75,7 +75,7 @@ watch([() => props.actions, moreOpen], ([actions, open]) => {
 })
 const profileOpen = ref(false)
 const nameProfileOpen = ref(false)
-const toolbarVisible = computed(() => actionable.value && !props.editing
+const toolbarVisible = computed(() => actionable.value && !props.message.email && !props.editing
   && (props.active || pickerOpen.value || moreOpen.value))
 
 // Phones cannot hover, so a long press opens the message's actions in a sheet.
@@ -151,7 +151,7 @@ function taskLinkState(link: TaskSourceLinkDTO) {
     class="message-row group relative pe-12 ps-4 focus-visible:outline-none"
     :class="[
       compact ? 'py-0.5' : 'mt-[1.0625rem] py-0.5',
-      mentionsMe ? 'bg-warning/8 hover:bg-warning/12 before:absolute before:inset-y-0 before:start-0 before:w-0.5 before:bg-warning' : 'hover:bg-elevated/40 focus-within:bg-elevated/40',
+      message.email ? '' : mentionsMe ? 'bg-warning/8 hover:bg-warning/12 before:absolute before:inset-y-0 before:start-0 before:w-0.5 before:bg-warning' : 'hover:bg-elevated/40 focus-within:bg-elevated/40',
       highlighted ? 'bg-primary/10' : '',
       editing ? 'bg-elevated/40' : '',
     ]"
@@ -204,6 +204,9 @@ function taskLinkState(link: TaskSourceLinkDTO) {
         <UBadge v-if="note" label="Internal note" color="warning" variant="subtle" size="sm" class="self-center" />
         <UBadge v-else-if="message.email?.direction === 'outbound' && message.customer?.status === 'sent'" label="Sent" color="neutral" variant="subtle" size="sm" class="self-center" />
       </div>
+      <UDropdownMenu v-if="message.email && actionable && menuActions?.length" v-model:open="moreOpen" :items="menuActions" :content="{ align: 'end' }">
+        <UButton class="absolute end-3 top-0" size="xs" color="neutral" variant="ghost" square icon="i-ph-dots-three" aria-label="Email actions" />
+      </UDropdownMenu>
       <p v-if="message.email" class="truncate text-xs text-muted">
         {{ message.email.direction === 'outbound' ? `To ${message.email.to.join(', ')}` : `From ${message.email.fromAddress}` }}<template v-if="message.email.cc.length"> · Cc {{ message.email.cc.join(', ') }}</template>
       </p>

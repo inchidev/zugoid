@@ -30,6 +30,10 @@ const folderMeta: Record<MailFolder, { label: string; icon: string }> = {
   trash: { label: 'Trash', icon: 'i-ph-trash' },
 }
 
+function viewPath(mailbox: string, folder?: MailFolder) {
+  return mailPath(mailbox, folder) + (route.query.view === 'contacts' ? '?view=contacts' : '')
+}
+
 async function compose() {
   if (activeMailboxId.value) nav.composeOpen.value = true
 }
@@ -49,7 +53,7 @@ async function compose() {
     <ul v-else>
       <li v-for="mailbox in mailboxes" :key="mailbox.channelId">
         <LayoutNavRow
-          :to="mailPath(mailbox.channelId)" :title="mailbox.address"
+          :to="viewPath(mailbox.channelId)" :title="mailbox.address"
           :ancestor="mailbox.channelId === activeMailboxId"
           :unread="Boolean(mailbox.unreadCount)"
         >
@@ -74,7 +78,7 @@ async function compose() {
         <ul v-if="mailbox.channelId === activeMailboxId" class="ms-4 border-s border-default ps-2">
           <li v-for="folder in folders" :key="folder">
             <LayoutNavRow
-              :to="mailPath(mailbox.channelId, folder)"
+              :to="viewPath(mailbox.channelId, folder)"
               :active="folder === activeFolder"
             >
               <template #leading>

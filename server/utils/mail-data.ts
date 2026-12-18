@@ -55,6 +55,9 @@ type ThreadRow = {
   preview?: string
   previewInbound?: number | boolean
   previewMarkdown?: number | boolean
+  contactId?: string | null
+  contactName?: string | null
+  unreadCount?: number
   unread?: number
 }
 
@@ -74,7 +77,8 @@ export function mailThreadDto(row: ThreadRow): MailThreadDTO {
     participants: mailAddressList(row.participantsJson),
     preview: (row.previewInbound ? inboundPreview(preview) : row.previewMarkdown ? mailMarkdownText(preview.slice(0, 2_000)) : preview).slice(0, 240),
     lastMessageAt: row.lastMessageAt,
-    unread: Boolean(row.unread),
+    unread: Boolean(row.unreadCount ?? row.unread),
+    ...(row.unreadCount === undefined ? {} : { contactId: row.contactId, contactName: row.contactName, unreadCount: row.unreadCount }),
   }
 }
 

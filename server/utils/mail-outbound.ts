@@ -108,7 +108,7 @@ function base64(bytes: Uint8Array): string {
 /** The files stored on an outbound email, read back for each delivery attempt. */
 async function outboundAttachments(env: ZugoidEnv, messageId: string): Promise<ServerEmailAttachment[]> {
   const rows = (await env.DB.prepare(
-    'SELECT r2_key as r2Key, filename, content_type as contentType FROM attachments WHERE message_id = ? ORDER BY created_at, id',
+    'SELECT r2_key as r2Key, filename, content_type as contentType FROM attachments WHERE message_id = ? ORDER BY position, created_at, id',
   ).bind(messageId).all<{ r2Key: string; filename: string; contentType: string }>()).results ?? []
   if (!rows.length) return []
   if (!mailFilesAvailable(env)) throw new Error(MAIL_FILES_UNAVAILABLE)

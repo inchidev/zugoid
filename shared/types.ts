@@ -572,7 +572,15 @@ export type WidgetVisitorFileDTO = {
   height: number | null
 }
 
+export type MailHistoryPageDTO = {
+  messages: Array<MessageDTO & { subject: string; readGeneration: number; unread: boolean }>
+  nextCursor: string | null
+}
+
 export type MailThreadDTO = {
+  contactId?: string | null
+  contactName?: string | null
+  unreadCount?: number
   channelId: string
   mailboxChannelId: string
   subject: string

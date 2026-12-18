@@ -296,9 +296,9 @@ export async function sendChannelMessage(env: ZugoidEnv, actor: Membership, chan
     env.DB.prepare(
       'INSERT INTO messages (id, channel_id, author_id, content, reply_to_id, edited_at, deleted_at, created_at) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?)',
     ).bind(id, channelId, member.user.id, content, body.replyToId ?? null, created),
-    ...attachmentRows.map((attachment) => env.DB.prepare(
-      'UPDATE attachments SET message_id = ? WHERE id = ? AND message_id IS NULL',
-    ).bind(id, attachment.id)),
+    ...requestedAttachments.map((attachmentId, position) => env.DB.prepare(
+      'UPDATE attachments SET message_id = ?, position = ? WHERE id = ? AND message_id IS NULL',
+    ).bind(id, position, attachmentId)),
     ...mentionIds.map((userId) => env.DB.prepare(
       'INSERT OR IGNORE INTO message_mentions (message_id, user_id) VALUES (?, ?)',
     ).bind(id, userId)),

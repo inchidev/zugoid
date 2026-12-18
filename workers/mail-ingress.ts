@@ -249,11 +249,11 @@ export async function ingestServerEmail(message: ServerEmailEnvelope, env: Zugoi
       JSON.stringify(trusted ? mergeMailAddresses(addressList(parsed.replyTo).map(item => item.address)) : []),
       authVerdict,
     ),
-    ...(files ? attachmentRows : []).map(attachment => env.DB.prepare(
+    ...(files ? attachmentRows : []).map((attachment, position) => env.DB.prepare(
       `INSERT INTO attachments
-       (id, message_id, channel_id, uploader_id, r2_key, filename, content_type, size_bytes, width, height, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)`,
-    ).bind(attachment.id, messageId, messageChannelId, MAIL_EXTERNAL_USER_ID, attachment.key, attachment.filename, attachment.contentType, attachment.size, created)),
+       (id, message_id, channel_id, uploader_id, r2_key, filename, content_type, size_bytes, width, height, created_at, position)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)`,
+    ).bind(attachment.id, messageId, messageChannelId, MAIL_EXTERNAL_USER_ID, attachment.key, attachment.filename, attachment.contentType, attachment.size, created, position)),
   )
 
   // Files go to R2 before their rows exist; if the rows cannot be written, remove them again.

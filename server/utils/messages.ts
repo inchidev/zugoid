@@ -47,7 +47,7 @@ export async function hydrateMessages(env: ZugoidEnv, rows: Array<typeof message
     // A role mention has a row per Member it reached; the message needs only its Roles.
     db.selectDistinct({ messageId: messageMentions.messageId, roleId: messageMentions.roleId }).from(messageMentions)
       .where(and(inArray(messageMentions.messageId, ids), isNotNull(messageMentions.roleId))),
-    db.select().from(attachments).where(inArray(attachments.messageId, [...new Set([...ids, ...replyIds])])),
+    db.select().from(attachments).where(inArray(attachments.messageId, [...new Set([...ids, ...replyIds])])).orderBy(attachments.position, attachments.createdAt, attachments.id),
     db.select().from(messages).where(inArray(messages.id, replyIds)),
     db.select().from(messageReactions).where(inArray(messageReactions.messageId, ids)),
     // Written out, not bound: the partial index on a Thread's root message needs to see the value.
