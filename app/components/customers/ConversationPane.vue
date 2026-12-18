@@ -70,6 +70,9 @@ watch(() => props.conversationId, () => { mode.value = 'reply'; selectedMailText
 const where = computed(() => detail.value?.conversation.sourceKind === 'telegram' ? 'Telegram' : 'the chat on your site')
 
 if (import.meta.client) {
+  useEventListener(pane, 'mail-selection', (event: Event) => {
+    if (detail.value?.email && detail.value.canReply) selectedMailText.value = (event as CustomEvent<string>).detail || ''
+  })
   useEventListener(document, 'selectionchange', () => {
     selectedMailText.value = ''
     if (!detail.value?.email || !detail.value.canReply) return

@@ -271,6 +271,16 @@ function distanceFromBottom() {
 function scrollToBottom(smooth = false) {
   const el = scroller.value
   if (!el) return
+  // When the newest email is taller than the pane, start at its heading.
+  // Recheck after the formatted body replaces the text and the virtual row grows.
+  if (!smooth && props.readOnOpen && messages.value.at(-1)?.email?.direction === 'inbound') {
+    const last = virtualRows.value.at(-1)
+    if (last && last.index === messages.value.length - 1 && last.size > el.clientHeight) {
+      pinned.value = false
+      virtualizer.value.scrollToIndex(last.index, { align: 'start' })
+      return
+    }
+  }
   if (messages.value.length) virtualizer.value.scrollToEnd({ behavior: smooth ? 'smooth' : 'auto' })
   else el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' })
   pinned.value = true
@@ -889,7 +899,7 @@ defineExpose({ focusMessage, rememberScroll })
       leave-active-class="transition duration-100 ease-in"
       leave-to-class="translate-y-2 opacity-0"
     >
-      <div v-if="!pinned && messages.length" class="pointer-events-none absolute inset-x-4 bottom-2 z-20 flex justify-center">
+      <div v-if="!pinned && messages.length && (!readOnOpen || messages.length > 1 || unseen)" class="pointer-events-none absolute inset-x-4 bottom-2 z-20 flex justify-center">
         <button
           type="button"
           class="pointer-events-auto flex items-center gap-2 rounded-full bg-primary px-3 py-1.5 text-sm font-medium text-inverted shadow-lg hover:bg-primary/90"

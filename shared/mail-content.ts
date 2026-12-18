@@ -33,7 +33,9 @@ function convertHtml(content: string): string {
 
 /** Returns text only: callers must continue rendering it as escaped text. */
 export function readableMailContent(content: string): string {
-  return isHtmlLayout(content) ? convertHtml(content) : content
+  if (isHtmlLayout(content)) return convertHtml(content)
+  // Some text alternatives contain Outlook conditional comments between lines.
+  return content.replace(/<!--\[if [^\]\r\n]+\]>(?:<!)?-->|<!--<!\[endif\]-->/giu, '')
 }
 
 export function plainMailBody(text: string | undefined, html: string | undefined): string {

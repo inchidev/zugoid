@@ -472,7 +472,7 @@ try {
   await testDesktop(api, ids.alpha)
   const verifyDataRecovery = await testDataStores({ api, ids, runtime: runtimes.alpha, origin: origins.alpha, db: await runtimes.alpha.getD1Database('DB') })
   const snapshotRepo = await testSnapshots(api, ids.alpha, runtimes.alpha, origins.alpha, cookies['alpha-owner'])
-  await testInboundMail({ runtimes, origins, signingSecret: ('alpha-inbound-secret-').repeat(4) })
+  await testInboundMail({ runtimes, origins, api, signingSecret: ('alpha-inbound-secret-').repeat(4) })
   await testAgentBudget({ api, runtimes, ids, signingSecret: ('alpha-server-secret-').repeat(4), channelId: general.id })
   await testAgentToolDiscovery({ api, runtimes, ids, signingSecret: ('alpha-server-secret-').repeat(4), channelId: general.id })
   const outboundMcp = await testOutboundMcp({ api, runtimes, ids, signingSecret: ('alpha-server-secret-').repeat(4), channelId: general.id, memberId })

@@ -32,6 +32,8 @@ Open **Customers** in the rail. Under **Contacts**, your Mailboxes are listed wi
 - Move a conversation with **Archive**, **Spam** or **Trash** in its header. Moving it changes it for everyone with the Mailbox, and needs a Read and send or Manage grant plus **Send email**.
 - New mail can reopen an archived conversation. Mail filed as Spam or Trash stays there.
 
+When the Server has the original email, Mail displays its formatted version, including links and buttons. This also works for earlier messages. External images stay blocked to protect your privacy. Select **Show plain text** to switch to the text version. If the original or its HTML is unavailable, Mail shows the saved text.
+
 Your Inbox rail section lists Mailboxes with unread mail. Individual conversations stay in Mail.
 
 ## Send email

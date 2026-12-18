@@ -167,11 +167,12 @@ export function emailDto(email: typeof emailMessages.$inferSelect): MessageEmail
     deliveryError: email.deliveryError,
     deliveryUncertain: mailDeliveryUncertain(email),
     ...(email.authVerdict === 'failed' || email.authVerdict === 'unverified' ? { authWarning: email.authVerdict } : {}),
+    ...(email.direction === 'inbound' && email.rawR2Key ? { hasOriginal: true } : {}),
     format: email.bodyFormat,
   }
 }
 
-/** Mail is shown as text: inbound HTML and formatted outbound mail alike, then escaped by the view. */
+/** Message content stays text. The Client requests formatted inbound mail separately. */
 function emailContent(content: string, email: typeof emailMessages.$inferSelect | undefined): string {
   if (!email) return content
   if (email.direction === 'inbound') return readableMailContent(content)

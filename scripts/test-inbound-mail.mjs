@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
 
 /** A real signed HTTP delivery exercises parsing, storage, deduplication and permanent rejection. */
-export async function testInboundMail({ runtimes, origins, signingSecret }) {
+export async function testInboundMail({ runtimes, origins, signingSecret, api }) {
   const db = await runtimes.alpha.getD1Database('DB')
   const mailbox = crypto.randomUUID(), domain = crypto.randomUUID()
   await db.batch([
@@ -22,7 +22,10 @@ export async function testInboundMail({ runtimes, origins, signingSecret }) {
   }
   const raw = ['From: Sender <sender@example.test>', 'To: support@inbound.example.test', 'Message-ID: <qa-inbound@example.test>',
     'Subject: =?UTF-8?B?UXVhbGl0eSDwn5iA?=', 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary="qa"', '',
-    '--qa', 'Content-Type: text/plain; charset=UTF-8', '', 'Signed inbound smoke', '--qa', 'Content-Type: text/plain',
+    '--qa', 'Content-Type: multipart/alternative; boundary="alt"', '',
+    '--alt', 'Content-Type: text/plain; charset=UTF-8', '', 'Signed inbound smoke. Click here',
+    '--alt', 'Content-Type: text/html; charset=UTF-8', '', '<p>Signed inbound smoke. Click <a href="https://example.test/review">here</a></p><img src="https://tracker.test/pixel">',
+    '--alt--', '--qa', 'Content-Type: text/plain',
     'Content-Disposition: attachment; filename="evidence.txt"', 'Content-Transfer-Encoding: base64', '', Buffer.from('private evidence').toString('base64'), '--qa--'].join('\r\n')
   assert.equal((await deliver(raw, false)).status, 401)
   assert.equal((await deliver(raw)).status, 202)
@@ -31,6 +34,21 @@ export async function testInboundMail({ runtimes, origins, signingSecret }) {
   assert.equal(stored.results.length, 1); assert.equal(stored.results[0].subject, 'Quality 😀')
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM email_messages WHERE mailbox_channel_id=?').bind(mailbox).first()).n, 1)
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM attachments a JOIN email_messages em ON em.message_id=a.message_id WHERE em.mailbox_channel_id=?').bind(mailbox).first()).n, 1)
+  const message = await db.prepare('SELECT thread_channel_id, message_id FROM email_messages WHERE mailbox_channel_id=?').bind(mailbox).first()
+  const threadPath = '/api/mail/threads/' + message.thread_channel_id
+  const path = threadPath + '/messages/' + message.message_id + '/html'
+  await db.prepare("INSERT OR IGNORE INTO channel_members(channel_id,user_id,joined_at) SELECT ?, owner_id, datetime('now') FROM server").bind(mailbox).run()
+  await api('alpha', path, { expected: 404 })
+  await db.prepare("INSERT INTO grants(id, member_id, permissions, mailbox_id, created_at) SELECT ?, owner_id, ?, ?, datetime('now') FROM server").bind(crypto.randomUUID(), 1 << 29, mailbox).run()
+  const detail = (await api('alpha', threadPath)).payload.messages[0]
+  assert.equal(detail.email.hasOriginal, true)
+  assert.equal(detail.content, 'Signed inbound smoke. Click here')
+  assert.ok(!JSON.stringify(detail).includes('/mail/raw/'))
+  const formatted = await api('alpha', path)
+  assert.match(formatted.payload.html, /href="https:\/\/example.test\/review"/)
+  assert.doesNotMatch(formatted.payload.html, /tracker|private evidence/)
+  assert.match(formatted.response.headers.get('cache-control'), /no-store/)
+  await api('alpha', threadPath + '/messages/' + crypto.randomUUID() + '/html', { expected: 404 })
   const oversized = 'From: sender@example.test\r\nTo: support@inbound.example.test\r\nSubject: ' + 'a'.repeat(2 * 1024 * 1024 + 1) + '\r\n\r\nBody'
   const refusal = await deliver(oversized)
   assert.equal(refusal.status, 422)
