@@ -3,6 +3,7 @@ import type { AgentModelOption } from './agent-providers'
 
 // Settings lists these in this order: everyday jobs first, Help with Apps last.
 export const aiFunctions = [
+  { id: 'desktop.arrange', label: 'Arrange Desktop', description: 'Choose windows using the request and available window names.', maxOutputTokens: 200 },
   { id: 'web.search', label: 'Web search', description: 'Choose a model that supports tool calls on an OpenRouter connection with Web search enabled. An Exa key under Integrations takes precedence.', maxOutputTokens: 2000 },
   { id: 'thread.title', label: 'Thread titles', description: 'Name new threads from their root message. Existing titles stay unchanged.', maxOutputTokens: 120 },
   { id: 'video.youtube', label: 'YouTube videos', description: 'Let agents watch public YouTube videos by link and cite timestamps. Choose a model on a direct Google Gemini connection.', maxOutputTokens: 2500 },
@@ -26,7 +27,7 @@ export type AiFunctionModelOption = AgentModelOption & { webSearch: boolean; you
 /** The shapes an agent may ask a picture in. */
 export const imageAspectRatios = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9'] as const
 export type ImageAspectRatio = typeof imageAspectRatios[number]
-export const aiFunctionIdSchema = z.enum(['apps.assist', 'thread.title', 'web.search', 'avatar.generate', 'image.generate', 'image.describe', 'audio.transcribe', 'video.youtube'])
+export const aiFunctionIdSchema = z.enum(['desktop.arrange', 'apps.assist', 'thread.title', 'web.search', 'avatar.generate', 'image.generate', 'image.describe', 'audio.transcribe', 'video.youtube'])
 export const aiFunctionConfigSchema = z.object({
   model: z.string().min(1).max(300).nullable(),
 }).strict()

@@ -1100,6 +1100,9 @@ void project
           </UTooltip>
           <span class="mx-1 h-4 w-px shrink-0 bg-default" />
         </template>
+        <UTooltip v-if="activeCanvas.nodes.some(n => n.meta.desktop || n.kind === 'task' || n.kind === 'database')" text="Open in Desktop">
+          <UButton color="neutral" variant="ghost" size="xs" square icon="i-ph-desktop" aria-label="Open in Desktop" :to="{ path: '/desktop', query: { canvas: activeCanvas.id } }" />
+        </UTooltip>
         <UTooltip text="Fit to screen">
           <UButton color="neutral" variant="ghost" size="xs" square icon="i-ph-corners-in" aria-label="Fit view" @click="fitView({ padding: 0.2, duration: 250 })" />
         </UTooltip>

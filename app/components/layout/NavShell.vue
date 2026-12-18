@@ -174,6 +174,7 @@ const serverItems = computed<DropdownMenuItem[][]>(() => {
   }
   // A page with no menu pane has no header to hold the search button.
   const search: DropdownMenuItem[] = [{ label: 'Search and commands', icon: 'i-ph-magnifying-glass', kbds: ['meta', 'k'], onSelect: () => { emit('closeMobileHub'); nextTick(() => { commands.show() }) } }]
+  search.push({ label: 'Desktop', icon: 'i-ph-desktop', onSelect: () => { emit('closeMobileHub'); void navigateTo('/desktop') } })
   return [search, servers, invite, manage].filter(group => group.length)
 })
 

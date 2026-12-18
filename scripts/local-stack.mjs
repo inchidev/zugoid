@@ -110,7 +110,15 @@ function createGateway(frontend, backend) {
   const backendPath = /^\/(?:api(?:\/|$)|ws\/|\.well-known\/|\.zugoid\/|mcp(?:\/|$)|widget\/|telegram\/)/u
   const pathname = request => request.url.split('?')[0]
   const target = request => backendPath.test(pathname(request)) ? (backendReady ? backend : null) : frontend
+  // Each Nuxt frame subscribes to the same dev overlay. Leave HTTP/1
+  // connections available for the Desktop's windows, saves and reloads.
+  let overlays = 0
   const server = createServer((request, response) => {
+    if (pathname(request) === '/__nuxt_dev__/error/events') {
+      if (overlays >= 2) { response.writeHead(204).end(); return }
+      overlays++
+      response.once('close', () => { overlays-- })
+    }
     if (pathname(request) === '/.zugoid/migrate') { response.writeHead(404).end(); return }
     const origin = target(request)
     if (!origin) { response.writeHead(503).end('Local Server is starting.'); return }
