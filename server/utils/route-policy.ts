@@ -263,6 +263,7 @@ export const ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
   'mail/mailboxes/[id]/threads.get': inSpace('channel', 'id', 'mail.read'),
   'mail/threads/[id].get': inSpace('channel', 'id', 'mail.read'),
   'mail/threads/[id].patch': inSpace('channel', 'id', 'mail.update'),
+  'mail/threads/[id]/messages/[messageId]/html.get': inSpace('channel', 'id', 'mail.read'),
   'mail/threads/[id]/note.post': inSpace('channel', 'id', 'mail.create'),
   'mail/threads/[id]/read.post': inSpace('channel', 'id', 'mail.create'),
   'mail/threads/[id]/reply.post': inSpace('channel', 'id', 'mail.send'),
