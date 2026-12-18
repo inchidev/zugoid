@@ -44,6 +44,7 @@ function link(label: string, icon: string, path: string, description?: string): 
 const icons = { item: 'i-ph-file-text', database: 'i-ph-table', task: 'i-ph-check-square', message: 'i-ph-chat-circle' }
 const groups = computed<CommandPaletteGroup[]>(() => {
   const navigation = [
+    link('Desktop', 'i-ph-desktop', '/desktop'),
     link('Inbox', 'i-ph-tray', '/inbox'), link('Chat', 'i-ph-chats-circle', '/channels'),
     ...(canAnyProject(Permission.readTasks) ? [link('Tasks', 'i-ph-kanban', '/projects/board'), link('My tasks', 'i-ph-user-check', '/projects/my-tasks')] : []),
     ...(can(Permission.readData) ? [link('Data', 'i-ph-stack', '/data')] : []),

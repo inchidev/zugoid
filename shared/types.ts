@@ -305,6 +305,8 @@ export type CanvasNodeMeta = {
   /** For embedded database / view nodes */
   targetDatabaseId?: string
   targetViewId?: string | null
+  /** A Desktop window stores a fingerprint, never the source title or URL. */
+  desktop?: { salt: string; key: string }
   /** For frame/group nodes */
   label?: string
   /** For freehand draw strokes (points relative to node x,y as [x, y, pressure?]) */

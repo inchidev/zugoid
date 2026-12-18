@@ -7,6 +7,7 @@ import { useThreadNavigation } from '../../composables/useThreadNavigation'
 
 const ui = useUiStore()
 const props = defineProps<{
+  embedded?: boolean
   serverId?: string
 }>()
 const { serverId: defaultServerId } = useServer()
@@ -241,7 +242,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   >
     <div class="relative flex min-h-0 flex-1 overflow-clip">
       <aside
-        v-if="serverId"
+        v-if="serverId && (!embedded || isMobile)"
         id="channel-navigation"
         ref="drawer"
         class="channel-drawer flex min-h-0 shrink-0 bg-muted dark:bg-black md:border-e md:border-default"
@@ -293,7 +294,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         :overlay="isMobile"
       />
       <LayoutFloatingNavigation
-        v-if="serverId && isMobile && ui.mobileNavigationMode === 'floating'"
+        v-if="!embedded && serverId && isMobile && ui.mobileNavigationMode === 'floating'"
         v-model:side="ui.floatingNavigationSide"
         v-model:height="ui.floatingNavigationHeight"
         :open="open"
@@ -309,7 +310,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       />
     </div>
     <LayoutMobileNavigation
-      v-if="serverId && !keyboardOpen && !mobileThreadOpen && ui.mobileNavigationMode === 'bar'"
+      v-if="!embedded && serverId && !keyboardOpen && !mobileThreadOpen && ui.mobileNavigationMode === 'bar'"
       :views="navigation.views.value"
       :section="section"
       :hub-open="open"

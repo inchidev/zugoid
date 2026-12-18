@@ -1,3 +1,4 @@
+import type { CanvasLayout } from '../../shared/desktop'
 import type { z } from 'zod'
 import {
   createItemSchema,
@@ -131,6 +132,7 @@ export async function createItem(
   env: ZugoidEnv,
   auth: AuthorizationContext,
   input: z.input<typeof createItemSchema>,
+  desktop?: CanvasLayout,
 ): Promise<DataItemDetail> {
   const body = createItemSchema.parse(input)
   const spaceId = creationSpaceId(auth)
@@ -149,7 +151,7 @@ export async function createItem(
   // The response includes current content; reject missing read grants before committing a write.
   authorizeItem(auth, { id, kind: body.kind, databaseId })
   const content = documentInputHtml(body.content ?? '', body.format)
-  await env.DB.prepare(
+  const insert = env.DB.prepare(
     `INSERT INTO data_items(id,space_id,kind,parent_id,database_id,title,content,icon,cover,full_width,position,created_by,created_at,updated_at)
     VALUES(?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(position),0)+1024 FROM data_items WHERE space_id=?),?,?,?)`,
   )
@@ -169,7 +171,15 @@ export async function createItem(
       now,
       now,
     )
-    .run()
+  if (desktop && body.kind === 'canvas') {
+    const frame = env.DB.prepare(`INSERT INTO canvas_nodes
+      (id,canvas_id,kind,content,x,y,width,height,meta_json,created_by,created_at,updated_at)
+      VALUES(?,?,'frame',?,?,?,?,?,?,?,?,?)`)
+    await env.DB.batch([insert, ...desktop.items.map((t, i) => frame.bind(
+      newId(), id, 'Window ' + (i + 1), t.x, t.y, t.w, t.h, JSON.stringify({ desktop: { salt: desktop.salt, key: t.key } }),
+      auth.principal.id, now, now,
+    ))])
+  } else await insert.run()
   await syncMentionReferences(env, auth, id, spaceId, content)
   await writeAudit(env, {
     serverId: auth.serverId,

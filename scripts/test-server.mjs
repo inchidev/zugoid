@@ -1,4 +1,5 @@
 import { workshop, publishGame } from './test-app-unot.mjs'
+import { testDesktop } from './test-desktop.mjs'
 import { testAppPackages, testGamePackage, testPortableApps } from './test-app-packages.mjs'
 import { testDirectRecovery, testSnapshots } from './test-snapshots.mjs'
 import { testDataStores } from './test-data-stores.mjs'
@@ -468,6 +469,7 @@ try {
   })
   await testAccounts({ api, ids, invite: invite.payload.invite.code, memberId, password, db: await runtimes.alpha.getD1Database('DB') })
   await testData({ api, ids })
+  await testDesktop(api, ids.alpha)
   const verifyDataRecovery = await testDataStores({ api, ids, runtime: runtimes.alpha, origin: origins.alpha, db: await runtimes.alpha.getD1Database('DB') })
   const snapshotRepo = await testSnapshots(api, ids.alpha, runtimes.alpha, origins.alpha, cookies['alpha-owner'])
   await testInboundMail({ runtimes, origins, signingSecret: ('alpha-inbound-secret-').repeat(4) })
