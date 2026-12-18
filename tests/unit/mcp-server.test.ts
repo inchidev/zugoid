@@ -136,6 +136,7 @@ describe('Zugoid MCP server', () => {
 
     expect(response.status).toBe(200)
     expect(payload.result.tools?.map(tool => tool.name)).toEqual([
+      'list_apps', 'read_app', 'invoke_app',
       'list_tables',
       'create_table',
       'read_records',

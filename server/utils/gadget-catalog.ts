@@ -1,4 +1,5 @@
-import { authorize, AuthorizationError, ServerAction, type AuthorizationContext } from '../../shared/authorization'
+import { readAppPackage } from './app-releases'
+import { authorizeResource, authorize, AuthorizationError, ServerAction, type AuthorizationContext } from '../../shared/authorization'
 import { emptyGadgetSpec, type GadgetDetailDTO, type GadgetListDTO, type GadgetSpec, type GadgetSummaryDTO, type GadgetWebBuild } from '../../shared/gadgets'
 import { newId, nowIso } from '../../shared/ids'
 import { Permission } from '../../shared/permissions'
@@ -73,7 +74,10 @@ export async function getGadgetDetail(env: ZugoidEnv, actor: GadgetActor, id: st
   let draftSpec: GadgetSpec
   try { draftSpec = parseGadgetSpec(JSON.parse(row.draftSpecJson)) }
   catch { fail(409, 'gadget_draft_invalid', 'The App draft is invalid') }
-  await validateGadgetSpec(env, draftSpec, { authorization: actor.authorization, spaceId: row.spaceId })
+  // Keep the installer reachable to repair deleted or edited Views.
+  if (draftSpec.release) {
+    for (const binding of draftSpec.bindings) authorizeResource(actor.authorization, 'databases', binding.source.databaseId)
+  } else await validateGadgetSpec(env, draftSpec, { authorization: actor.authorization, spaceId: row.spaceId })
   return { ...summary(row), draftSpec, roleIds: (access.results ?? []).map(item => item.roleId) }
 }
 
@@ -86,14 +90,14 @@ async function validateRoleIds(env: ZugoidEnv, roleIds: string[]): Promise<strin
   return ids
 }
 
-async function replaceRoleAccess(env: ZugoidEnv, gadgetId: string, roleIds: string[], actorId: string): Promise<void> {
+function roleStatements(env: ZugoidEnv, gadgetId: string, roleIds: string[], actorId: string) {
   const statements = [env.DB.prepare('DELETE FROM grants WHERE gadget_id = ?').bind(gadgetId)]
   const now = nowIso()
   for (const roleId of roleIds) {
     statements.push(env.DB.prepare('INSERT INTO grants (id, role_id, permissions, gadget_id, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .bind(newId(), roleId, Permission.useGadgets, gadgetId, actorId, now))
   }
-  await env.DB.batch(statements)
+  return statements
 }
 
 export async function createGadget(
@@ -105,6 +109,7 @@ export async function createGadget(
   const spaceId = creationSpaceId(actor.authorization)
   if (!spaceId) fail(403, 'forbidden', 'Choose a Space first')
   const spec = await validateGadgetSpec(env, input.spec ?? emptyGadgetSpec(), { authorization: actor.authorization, spaceId })
+  if (spec.release) fail(400, 'invalid_package', 'Stage the package in an App draft')
   const roleIds = await validateRoleIds(env, input.roleIds ?? [])
   const duplicate = await env.DB.prepare('SELECT id FROM gadgets WHERE space_id = ? AND lower(name) = lower(?) LIMIT 1').bind(spaceId, input.name).first()
   if (duplicate) fail(409, 'duplicate_name', 'An App with this name already exists')
@@ -115,7 +120,7 @@ export async function createGadget(
     `INSERT INTO gadgets (id, space_id, name, description, draft_spec_json, draft_revision, position, created_by, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
   ).bind(id, spaceId, input.name, input.description ?? '', JSON.stringify(spec), position?.value ?? 1024, actor.user.id, now, now).run()
-  await replaceRoleAccess(env, id, roleIds, actor.user.id)
+  await env.DB.batch(roleStatements(env, id, roleIds, actor.user.id))
   await writeAudit(env, { serverId: actor.serverId, actorId: actor.user.id, action: 'gadget.create', targetType: 'gadget', targetId: id, meta: { name: input.name }, authorization: actor.authorization })
   return { id, name: input.name, description: input.description ?? '', position: position?.value ?? 1024, draftRevision: 1, publishedVersion: null, createdBy: actor.user.id, createdAt: now, updatedAt: now, draftSpec: spec, roleIds }
 }
@@ -133,13 +138,27 @@ export async function updateGadget(
     fail(409, 'duplicate_name', 'An App with this name already exists')
   }
   const spec = await validateGadgetSpec(env, input.spec ?? JSON.parse(current.draftSpecJson), { authorization: actor.authorization, spaceId: current.spaceId })
+  const previous = parseGadgetSpec(JSON.parse(current.draftSpecJson))
+  if ((previous.release || spec.release) && JSON.stringify(previous) !== JSON.stringify(spec))
+    fail(400, 'invalid_package', 'Use the package installer to change App resources')
   const roleIds = input.roleIds ? await validateRoleIds(env, input.roleIds) : null
-  const updated = await env.DB.prepare(
-    `UPDATE gadgets SET name = ?, description = ?, draft_spec_json = ?, draft_revision = draft_revision + 1, updated_at = ?
-     WHERE id = ? AND draft_revision = ?`,
-  ).bind(input.name ?? current.name, input.description ?? current.description, JSON.stringify(spec), nowIso(), id, input.revision).run()
-  if (!updated.meta.changes) fail(409, 'stale_gadget', 'This App changed elsewhere. Reload and try again.')
-  if (roleIds) await replaceRoleAccess(env, id, roleIds, actor.user.id)
+  try {
+    await env.DB.batch([
+      env.DB.prepare(`UPDATE gadgets SET name=?,description=?,draft_spec_json=?,
+        draft_revision=CASE WHEN draft_revision=? THEN draft_revision+1 ELSE 0 END,updated_at=? WHERE id=?`)
+        .bind(input.name ?? current.name, input.description ?? current.description, JSON.stringify(spec), input.revision, nowIso(), id),
+      ...(roleIds ? roleStatements(env, id, roleIds, actor.user.id) : []),
+      // Removing an App role revokes live access immediately. Additions still require publish.
+      ...(roleIds && previous.release ? [env.DB.prepare(`DELETE FROM grants WHERE gadget_version_id=(
+        SELECT v.id FROM gadget_versions v JOIN gadgets g ON g.id=v.gadget_id AND g.published_version=v.version
+        WHERE g.id=? AND json_extract(v.spec_json,'$.release') IS NOT NULL)
+        AND role_id NOT IN (SELECT role_id FROM grants WHERE gadget_id=?)`).bind(id, id)] : []),
+    ])
+  } catch (error) {
+    if ((await requireGadget(env, id, actor.authorization)).draftRevision !== input.revision)
+      fail(409, 'stale_gadget', 'This App changed elsewhere. Reload and try again.')
+    throw error
+  }
   await writeAudit(env, { serverId: actor.serverId, actorId: actor.user.id, action: 'gadget.update', targetType: 'gadget', targetId: id, meta: { fields: Object.keys(input).filter(key => key !== 'revision') }, authorization: actor.authorization })
   return getGadgetDetail(env, actor, id)
 }
@@ -155,6 +174,11 @@ export async function publishGadget(env: ZugoidEnv, actor: GadgetActor, id: stri
     fail(409, 'duplicate_name', 'An App with this name already exists')
   }
   const spec = await validateGadgetSpec(env, build?.spec ?? JSON.parse(current.draftSpecJson), { publish: true, authorization: actor.authorization, spaceId: current.spaceId })
+  if (build && (spec.release || JSON.parse(current.draftSpecJson).release)) fail(409, 'incompatible_build', 'Use the package installer for this App')
+  if (spec.release) {
+    const pkg = await readAppPackage(env, id, spec)
+    if (!pkg.html && (!spec.release.playUrl || Date.parse(spec.release.expiresAt ?? '') <= Date.now())) fail(409, 'missing_invite', 'Attach the Unot play link before publishing')
+  }
   const version = (current.publishedVersion ?? 0) + 1
   const versionId = newId()
   const now = nowIso()
@@ -177,6 +201,6 @@ export async function publishGadget(env: ZugoidEnv, actor: GadgetActor, id: stri
       AND EXISTS (SELECT 1 FROM gadget_versions WHERE id=?)`).bind(version, build.id, versionId)] : []),
   ])
   if (!results[0]?.meta.changes) fail(409, 'stale_gadget', 'This App changed elsewhere. Reload and try again.')
-  await writeAudit(env, { serverId: actor.serverId, actorId: actor.user.id, action: 'gadget.publish', targetType: 'gadget', targetId: id, meta: { version }, authorization: actor.authorization })
+  await writeAudit(env, { serverId: actor.serverId, actorId: actor.user.id, action: 'gadget.publish', targetType: 'gadget', targetId: id, meta: { version, digest: spec.release?.digest }, authorization: actor.authorization })
   return getGadgetDetail(env, actor, id)
 }

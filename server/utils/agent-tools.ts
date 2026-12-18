@@ -1,3 +1,4 @@
+import { appReadSchema, appWriteSchema, callApp, listInstalledApps } from './app-operations'
 import { agentProviderCatalog } from './agent-providers'
 import { canAssistSetup, prepareDefaultModel } from './server-setup'
 import { factoryChecklist } from './factory-checklist'
@@ -197,6 +198,9 @@ export function agentTools(env: ZugoidEnv, authorization: AuthorizationContext, 
   for (const action of ['trash', 'restore'] as const) add(`${action}_data`, ServerAction.manageData, z.object({ type: z.enum(DataTrashTypes), id: z.string().min(1) }), `${action === 'trash' ? 'Move to Trash' : 'Restore'} an authorized Data resource. Requires Manage data. Permanent purge is human-only.`, ({ type, id }) => changeDataTrash(env, authorization, type, id, action))
   add('list_item_revisions', undefined, z.object({ itemId: z.string().min(1) }), 'List the last 50 changed document versions.', async ({ itemId }) => ({ revisions: await listDocumentRevisions(env, authorization, itemId) }))
   add('restore_item_revision', undefined, z.object({ itemId: z.string().min(1), revision: z.number().int().positive(), version: z.number().int().positive() }), 'Restore an earlier document revision as a new version. Supply the current version to protect concurrent edits.', async ({ itemId, revision, version }) => ({ item: await restoreDocumentRevision(env, authorization, itemId, revision, version) }))
+  add('list_apps', ServerAction.readRecords, z.object({}), 'List installed package Apps and their deployments.', () => listInstalledApps(env, authorization))
+  add('read_app', ServerAction.readRecords, appReadSchema, 'Omit source for App resources, fields and actions. Supply source for a page of records.', input => callApp(env, authorization, input))
+  add('invoke_app', ServerAction.writeRecords, appWriteSchema, 'Use read_app first. Create with title and stable requestId. Update or trash with recordId and version.', input => callApp(env, authorization, input))
   // Agents draft Apps; giving access and publishing stay with a person in Apps.
   const appActor: GadgetActor = { user: { id: authorization.principal.id }, serverId: authorization.serverId, roleId: authorization.principal.roleId, authorization }
   const appDraft = (app: Awaited<ReturnType<typeof getGadgetDetail>>) => ({ appId: app.id, name: app.name, description: app.description, revision: app.draftRevision, publishedVersion: app.publishedVersion, spec: app.draftSpec,
@@ -326,7 +330,7 @@ export function agentTools(env: ZugoidEnv, authorization: AuthorizationContext, 
     } catch { return false }
   })
   const catalog: DiscoverableTool[] = allowed.map(([name, definition]) => {
-    const effect = /^(create|add|update|delete|connect|move|publish|execute|cancel|delegate|bulk|trash|restore)_/u.test(name) || OUTWARD_TOOLS.has(name) ? 'write' : 'read'
+    const effect = /^(invoke|create|add|update|delete|connect|move|publish|execute|cancel|delegate|bulk|trash|restore)_/u.test(name) || OUTWARD_TOOLS.has(name) ? 'write' : 'read'
     const cost: ToolGuidance['cost'] = name === 'watch_youtube' || name === 'search_x' ? 'inference' : name === 'search_web' ? (env.EXA_API_KEY ? 'network' : 'inference') : ['open_browser_page', 'control_browser', 'read_url', 'search_threads', 'search_instagram', 'search_tiktok_trends'].includes(name) || (name.includes('code') || name.includes('github')) ? 'network' : 'local'
     return { name, description: definition.description, parameters: definition.parameters ?? z.toJSONSchema(definition.schema), ...(definition.provenance ? { provenance: definition.provenance } : {}), deferred: name !== 'get_current_time' && name !== 'start_build' && name !== 'open_browser_page' && name !== 'control_browser',
       guidance: definition.guidance ?? { effect, cost, useWhen: definition.description,

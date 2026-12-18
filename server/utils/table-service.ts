@@ -27,6 +27,14 @@ export const createTableSchema = z.object({
 
 /** Create a complete research table atomically; partial schemas are never published. */
 export async function createTable(env: ZugoidEnv, authorization: AuthorizationContext, input: z.input<typeof createTableSchema>): Promise<DatabaseDTO> {
+  const plan = await planTable(env, authorization, input)
+  await dataNameWrite(() => env.DB.batch(plan.statements))
+  void signalDataChanged(env, 'database', plan.database.id, plan.database.id)
+  return plan.database
+}
+
+/** App installs commit all new tables and the draft pointer in one catalog transaction. */
+export async function planTable(env: ZugoidEnv, authorization: AuthorizationContext, input: z.input<typeof createTableSchema>, sibling?: string) {
   authorize(authorization, ServerAction.manageData)
   const spaceId = creationSpaceId(authorization)
   if (!spaceId) fail(403, 'forbidden', 'Choose a Space first')
@@ -38,7 +46,7 @@ export async function createTable(env: ZugoidEnv, authorization: AuthorizationCo
   const position = await env.DB.prepare('SELECT COALESCE(MAX(position),0) as position FROM database_definitions WHERE archived_at IS NULL AND space_id=?').bind(spaceId).first<{ position: number }>()
   const id = newId()
   const now = nowIso()
-  const storeId = body.storeId ?? id
+  const storeId = body.storeId ?? sibling ?? id
   if (body.storeId) {
     const parent = await env.DB.prepare(`SELECT id FROM database_definitions WHERE ${storeIdSql}=? AND space_id=? AND deleted_at IS NULL AND archived_at IS NULL LIMIT 1`)
       .bind(storeId, spaceId).first<{ id: string }>()
@@ -59,7 +67,7 @@ export async function createTable(env: ZugoidEnv, authorization: AuthorizationCo
   }
   const audit = await auditStatement(env, { serverId: authorization.serverId, actorId: authorization.principal.id, action: 'database.create',
     targetType: 'database', targetId: id, meta: { name: body.name, fieldCount: fields.length }, authorization })
-  await dataNameWrite(() => env.DB.batch([
+  const statements = [
     env.DB.prepare('INSERT INTO database_definitions(id,space_id,name,position,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?)')
       .bind(id, spaceId, body.name, (position?.position ?? 0) + 1024, authorization.principal.id, now, now),
     env.DB.prepare('INSERT OR IGNORE INTO data_stores(id,storage_key) VALUES(?,?)').bind(storeId, newId()),
@@ -67,8 +75,8 @@ export async function createTable(env: ZugoidEnv, authorization: AuthorizationCo
     ...fields.map(field => env.DB.prepare('INSERT INTO database_fields(id,database_id,name,type,slot,config_json,position,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
       .bind(field.id, id, field.name, field.type, field.slot, databaseFieldConfig(field), field.position, authorization.principal.id, now, now)),
     audit,
-  ]))
-  void signalDataChanged(env, 'database', id, id)
-  return { id, storeId, name: body.name, position: (position?.position ?? 0) + 1024, createdBy: authorization.principal.id, archivedAt: null,
+  ]
+  const database: DatabaseDTO = { id, storeId, name: body.name, position: (position?.position ?? 0) + 1024, createdBy: authorization.principal.id, archivedAt: null,
     createdAt: now, updatedAt: now, fields: fields.map(({ slot: _slot, ...field }) => field), items: [] }
+  return { statements, database }
 }

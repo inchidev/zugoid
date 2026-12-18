@@ -1,3 +1,4 @@
+import { testAppPackages, testGamePackage, testPortableApps } from './test-app-packages.mjs'
 import { testDirectRecovery, testSnapshots } from './test-snapshots.mjs'
 import { testDataStores } from './test-data-stores.mjs'
 import { testData } from './test-data.mjs'
@@ -349,6 +350,7 @@ try {
     throw new Error('Timed out waiting for incremental backup')
   }
   if (basicStorage) {
+    await testPortableApps(api, ids.alpha)
     const storage = (await api('alpha', `/api/servers/${ids.alpha}/storage`)).payload
     assert.equal(storage.backend, 'kv'); assert.equal(storage.r2Available, false)
     const general = (await api('alpha', `/api/servers/${ids.alpha}/channels`)).payload.channels.find(channel => channel.type === 'text')
@@ -466,6 +468,8 @@ try {
   })
   await testRoleManagement({ api, runtimes, ids, memberId })
   await testAgentRoles({ api, runtimes, ids, memberId })
+  await testGamePackage(api, ids.alpha)
+  await testAppPackages({ api, runtimes, ids, memberId, origin: origins.alpha })
   await testGadgetAuthorization({ api, runtimes, ids, memberId })
   if (!basicStorage) {
     await testWebApp({ api, runtimes, ids })

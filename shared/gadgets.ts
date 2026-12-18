@@ -19,6 +19,8 @@ export type GadgetBinding = {
   source: GadgetDatabaseViewSource
   fieldIds: string[]
   operations: GadgetBindingOperation[]
+  viewVersion?: number
+  trash?: boolean
 }
 
 export type GadgetSection = {
@@ -30,6 +32,7 @@ export type GadgetSection = {
 
 export type GadgetSpec = {
   schemaVersion: 1
+  release?: import('./app-package').AppRelease
   bindings: GadgetBinding[]
   sections: GadgetSection[]
 }

@@ -6,7 +6,7 @@ import { newId, nowIso } from '../../shared/ids'
 import type { DatabaseValue } from '../../shared/database'
 import type { DatabaseItemDTO } from '../../shared/types'
 import type { ZugoidEnv } from '../../workers/env'
-import { canManageGadgets, canUseGadgets, getGadgetDetail, requireGadget, type GadgetRow } from './gadget-catalog'
+import { canManageGadgets, canUseGadgets, getGadgetDetail, requireGadget, type GadgetActor, type GadgetRow } from './gadget-catalog'
 import { fail } from './cf'
 import { databaseFieldsFor, databaseSqlValue, storedItemDto, loadDatabaseItem, requireDatabase, requireDatabaseItem } from './database-data'
 import { databaseItemMatchesView, loadDatabasePage } from './database-views'
@@ -14,7 +14,7 @@ import { validateGadgetSpec } from './gadget-spec'
 import type { Membership } from './guards'
 import { writeAudit } from './messages'
 
-async function requireRuntimeAccess(env: ZugoidEnv, actor: Membership, gadgetId: string): Promise<{ gadget: GadgetRow, authorization?: AuthorizationContext }> {
+async function requireRuntimeAccess(env: ZugoidEnv, actor: GadgetActor, gadgetId: string, packageOnly = false): Promise<{ gadget: GadgetRow, authorization?: AuthorizationContext }> {
   if (!canUseGadgets(actor)) fail(403, 'forbidden', 'Missing permission')
   const gadget = await requireGadget(env, gadgetId, actor.authorization)
   if (!gadget.publishedVersion) fail(404, 'not_found', 'App not found')
@@ -23,7 +23,7 @@ async function requireRuntimeAccess(env: ZugoidEnv, actor: Membership, gadgetId:
      JOIN grants access ON access.gadget_version_id = versions.id
      WHERE versions.gadget_id = ? AND versions.version = ? AND access.role_id = ?`,
   ).bind(gadgetId, gadget.publishedVersion, actor.roleId).first()
-  if (!access && !canManageGadgets(actor)) fail(404, 'not_found', 'App not found')
+  if (!access && !canManageGadgets(actor) && !(packageOnly && actor.authorization.principal.isOwner && !actor.authorization.delegation)) fail(404, 'not_found', 'App not found')
   return { gadget, authorization: access ? undefined : actor.authorization }
 }
 
@@ -55,7 +55,7 @@ export async function openGadget(env: ZugoidEnv, actor: Membership, gadgetId: st
   const { gadget, authorization } = await requireRuntimeAccess(env, actor, gadgetId)
   const published = await loadPublishedGadget(env, gadget, authorization)
   const info = { id: gadget.id, name: published.name, description: published.description, version: gadget.publishedVersion! }
-  if (published.web) return { gadget: info, spec: published.spec, datasets: [], web: true }
+  if (published.web || published.spec.release) return { gadget: info, spec: published.spec, datasets: [], web: true }
   return renderGadget(env, info, published.spec, authorization)
 }
 
@@ -70,6 +70,10 @@ export async function requirePublishedWebApp(env: ZugoidEnv, actor: Membership, 
 /** Use the editor's own Data access for Preview. Only published Apps can invoke actions. */
 export async function previewGadget(env: ZugoidEnv, actor: Membership, gadgetId: string): Promise<GadgetRuntimeDTO> {
   const draft = await getGadgetDetail(env, actor, gadgetId)
+  if (draft.draftSpec.release) return {
+    gadget: { id: draft.id, name: draft.name, description: draft.description, version: draft.draftRevision },
+    spec: draft.draftSpec, datasets: [], web: true,
+  }
   return renderGadget(env, { id: draft.id, name: draft.name, description: draft.description, version: draft.draftRevision }, draft.draftSpec, actor.authorization)
 }
 
@@ -219,8 +223,17 @@ async function updateRecord(
 export async function invokeGadget(env: ZugoidEnv, actor: Membership, gadgetId: string, input: GadgetInvocation): Promise<DatabaseItemDTO> {
   const { gadget, authorization } = await requireRuntimeAccess(env, actor, gadgetId)
   const { spec } = await loadPublishedGadget(env, gadget, authorization)
+  if (spec.release) fail(403, 'app_version_required', 'Use the versioned App operation')
   const binding = spec.bindings.find(candidate => candidate.id === input.bindingId)
   if (!binding || !binding.operations.includes(input.operation)) fail(403, 'gadget_operation_denied', 'This App does not allow that operation')
   if (input.operation === 'create') return createRecord(env, actor, gadgetId, binding, input)
   return updateRecord(env, actor, gadgetId, binding, input)
+}
+
+export async function activeAppSpec(env: ZugoidEnv, actor: GadgetActor, id: string, version: number) {
+  const { gadget } = await requireRuntimeAccess(env, actor, id, true)
+  if (gadget.publishedVersion !== version) fail(409, 'app_version_changed', 'Reopen the updated App')
+  const { spec } = await loadPublishedGadget(env, gadget, actor.authorization)
+  if (!spec.release) fail(404, 'not_found', 'No active App package')
+  return spec
 }
