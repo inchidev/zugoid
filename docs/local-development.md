@@ -37,3 +37,7 @@ ZUGOID_CATALOG_ROWS=10000000 pnpm exec vitest run tests/unit/data-catalog-volume
 ```
 
 The test calls the import service with batches of 1,000 synthetic model cards. Each card has a title, triangle count, format and file key. It checks the row count, retries, unfiltered first page, and change counter and page count of the Server database. It runs the SQL implementation against separate Node SQLite files and simulates Durable Object metadata in memory. It excludes file payloads, HTTP, authentication, network latency and provider limits. The Server integration suite exercises the HTTP and MCP paths on workerd with smaller batches.
+
+To measure Chat storage latency during an import, run
+`ZUGOID_CHAT_LOAD=1 ZUGOID_CATALOG_ROWS=10000000 pnpm exec vitest run tests/unit/data-catalog-volume.test.ts --reporter=verbose`.
+An independent connection writes one message and reads the newest 50 messages every 200 ms in the same Server database. The report includes the median, p95, p99 and maximum elapsed time for each write and read together. HTTP, permissions, WebSocket delivery and network latency are outside this measurement.

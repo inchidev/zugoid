@@ -14,6 +14,7 @@ onMounted(async () => {
   const params = new URLSearchParams(window.location.hash.slice(1))
   const ticket = params.get('ticket') || ''
   const handoff = partnerDestination(params.get('next'))
+  const app = params.get('app')
   window.history.replaceState({}, '', window.location.pathname)
   if (!ticket) {
     error.value = 'This link is incomplete. Open the server again from the app.'
@@ -21,7 +22,8 @@ onMounted(async () => {
   }
   try {
     const result = await api<{ next?: string }>('/api/auth/partner/sign-in', { method: 'POST', body: { ticket } })
-    const next = result.next ? partnerDestination(result.next) : handoff
+    const destination = result.next ? partnerDestination(result.next) : handoff
+    const next = destination === '/apps' && app ? partnerDestination('/apps?app=' + app + '&edit=1') : destination
     await session.refresh(api)
     await navigateTo(session.user?.onboardingRequired ? { path: '/signup/accept', query: { next } } : next, { replace: true })
   }

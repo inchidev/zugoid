@@ -10,6 +10,9 @@ it('binds a studio to one environment and opens only the Apps root', () => {
   for (const suffix of ['.unot.app.example', '.unot.app:8443', '.unot.app/', '-test.unot.app'])
     expect(studioGameOrigin(host + suffix)).toBeNull()
   expect(partnerDestination('/apps')).toBe('/apps')
+  const edit = '/apps?app=' + crypto.randomUUID() + '&edit=1'
+  expect(partnerDestination(edit)).toBe(edit)
+  expect(partnerDestination(edit + '&url=https://example.org')).toBe('/')
   expect(partnerDestination('/apps?next=//example.org')).toBe('/')
   const path = '/join#maaaaaaaaaaaaaa.1.' + 'a'.repeat(24)
   expect(releaseSchema.shape.playUrl.safeParse('https://unot.app' + path).success).toBe(true)

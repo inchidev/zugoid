@@ -41,7 +41,7 @@ function changed(game: Game, old: Game) {
 }
 
 // Unot owns the live Room and the invitation. Only the four SDK files and title leave this Server.
-export async function sendMatch(call: Call, game: NonNullable<AppPackage['unot']>, base?: AppRelease['match']) {
+export async function sendMatch(call: Call, game: NonNullable<AppPackage['unot']>, base?: AppRelease['match'], appId?: string) {
   await call('game_sdk', { section: 'multiplayer' })
   let result
   if (base) {
@@ -54,7 +54,7 @@ export async function sendMatch(call: Call, game: NonNullable<AppPackage['unot']
       remote.parse(await call('save_draft', { id: base.id, baseVersion: old.version, files, card: { title: game.title } }))
     if (result.id !== base.id) fail(409, 'unot_conflict', 'Unot changed the draft id')
   } else {
-    result = remote.parse(await call('create_draft', game))
+    result = remote.parse(await call('create_draft', { ...game, appId }))
   }
   const match = matchVersionSchema.parse(result)
   const saved = draft.parse(await call('read_draft', match))
