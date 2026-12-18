@@ -141,6 +141,14 @@ function save() {
   if (value.success) void sync(value.data)
   else warning.value = 'Move the windows closer to save this layout.'
 }
+// Vue Flow emits viewport-change-end for pointer input only. Also persist
+// the final transform after fitting windows, keyboard and MiniMap navigation.
+watch(() => [viewport.value.x, viewport.value.y, viewport.value.zoom], (_, __, cleanup) => {
+  if (!ready.value || !sync || shared.value) return
+  const current = sync
+  const timer = setTimeout(() => { if (sync === current) save() }, 200)
+  cleanup(() => clearTimeout(timer))
+})
 function commit(next: WindowTile[]) {
   past.value = [...past.value.slice(-49), windows.value]
   future.value = []
@@ -243,8 +251,7 @@ watch([scope, canvasId, () => source.data.value, () => route.hash, () => shared.
   } catch { warning.value = 'Could not open this layout.' }
   if (seq !== sequence) return
   ready.value = true
-  if (savedViewport) restoreViewport()
-  else fitLater()
+  if (!savedViewport) fitLater()
 }, { immediate: true })
 
 function keydown(event: KeyboardEvent) {
