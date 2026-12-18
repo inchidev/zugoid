@@ -126,7 +126,8 @@ export async function saveMcpConnection(env: ZugoidEnv, actor: AuthorizationCont
   if (current) canManage(actor, current)
   if ((current && isManaged(env, current)) || isManaged(env, input)) requireDeployment(env, actor, deploymentKey)
   if (input.providerId === UNOT_DRAFT_PROVIDER) {
-    if (!unotDraftsEnabled(env) || input.ownership !== 'member') fail(403, 'mcp_manage_denied', 'Unot draft tools require a personal connection in an Unot dev studio')
+    if (env.UNOT_STUDIO_MCP_KEY && !isManaged(env, input)) fail(403, 'managed_by_deployment', 'Use the managed studio connection')
+    if (!unotDraftsEnabled(env) || input.ownership !== 'member') fail(403, 'mcp_manage_denied', 'Use the linked Unot studio')
     if ((!current || input.credential !== undefined) && (!input.credential || !input.credentialExpiresAt || Date.parse(input.credentialExpiresAt) <= Date.now())) {
       fail(400, 'mcp_credentials', 'Enter the Unot access token and its expiry')
     }
@@ -262,7 +263,7 @@ export async function refreshMcpConnection(env: ZugoidEnv, actor: AuthorizationC
   if (custom && mcpEndpointProblem(row.endpoint ?? '', serverOrigin)) fail(400, 'mcp_endpoint', 'This connection URL is no longer permitted')
   try {
     const auth = await credential(env, row)
-    const found = await withMcpClient(row, auth, undefined, async client => custom ? discoverMcpTools(client, row.id)
+    const found = await withMcpClient({ ...row, studioOrigin: env.PUBLIC_ORIGIN }, auth, undefined, async client => custom ? discoverMcpTools(client, row.id)
       : { tools: await readMcpTools(client, row.id, row.providerId, JSON.parse(row.toolNamesJson)), hiddenWriteTools: [] as string[] })
     const { tools, hiddenWriteTools } = found
     if (mcpAuthSecrets(auth).some(token => mcpSecretForms(token).some(secret => JSON.stringify(found).includes(JSON.stringify(secret).slice(1, -1))))) fail(409, 'mcp_credentials', 'MCP metadata echoed credentials')
@@ -376,7 +377,7 @@ async function invokeMcpTool(env: ZugoidEnv, run: AgentRun, id: string, name: st
   let status = 'failed'
   try {
     const auth = await credential(env, row, signal)
-    const result = await withMcpClient(row, auth, signal, async client => {
+    const result = await withMcpClient({ ...row, studioOrigin: env.PUBLIC_ORIGIN }, auth, signal, async client => {
       const fresh = (await readMcpTools(client, id, row.providerId, JSON.parse(row.toolNamesJson))).find(tool => tool.name === name)
       if (!fresh || fresh.hash !== snapshot.hash) fail(409, 'mcp_schema_changed', 'MCP schema changed; refresh and renew the Run mandate')
       // Recheck after untrusted network I/O and immediately before the external operation.

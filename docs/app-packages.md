@@ -46,11 +46,11 @@ The Server checks syntax on staging. Each invocation gets a new synchronous Quic
 
 For a write, add `"write": { "source": "accounts", "action": "create" }` and declare the action on the resource. Return an object with title and values. Call `zugoid.call({handler, input, source, action, requestId})`. The host picks up the row ID, optimistic version or replay key from the caller and validates the resulting operation again. A handler grants no extra authority. Declared resource actions can also be called directly. Keep mandatory access controls in Data. Use read_app and invoke_app with the same handler and input through MCP or an Agent.
 
-## Unot dev
+## Unot studios
 
-1. Open the studio Server from Unot dev as the studio owner. Create an App in the Space with the managed Unot Studio Games connection. The platform supplies the studio credential. Guests need only an invitation.
+1. Open the studio Server from Unot as the studio owner. Create an App in the Space with the managed Unot Studio Games connection. The platform supplies the studio credential. Guests need only an invitation.
 2. Choose **Start from SDK**, enter an existing multiplayer draft ID and choose **Import draft**, or import a package like [Flux Basin](../examples/flux-basin). Loading the latest Unot version replaces local game edits in the draft.
 3. Choose **Edit game** to change the title and the four SDK files. An Agent can read one file with get_app_draft and gameFile and update a standalone game with update_app_draft, revision and gameFiles. Stage changes and review them before publication.
-4. **Publish to Unot** sends the title and game files to the dev workshop. The Server checks the base version, sends only changed files on updates, and reads back the exact sources and invitation before activating the local deployment. A different remote edit stops publication. Import the latest version and reconcile changes. Republishing unchanged sources reuses a valid invitation or renews an expired one.
+4. **Publish to Unot** sends the title and game files to the studio’s Unot environment. The Server checks the base version, sends only changed files on updates, and reads back the exact sources and invitation before activating the local deployment. A different remote edit stops publication. Import the latest version and reconcile changes. Republishing unchanged sources reuses a valid invitation or renews an expired one.
 
 The App holds authoring history and local roles. Unot builds the game and runs its authoritative room. Guests use a private link for up to seven days. Removing a local role cannot revoke a link someone already copied. The game remains outside the public catalog. A failed network or local commit after a remote save may leave a private version on Unot. Import that draft by ID to recover it.

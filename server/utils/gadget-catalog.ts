@@ -182,7 +182,7 @@ export async function publishGadget(env: ZugoidEnv, actor: GadgetActor, id: stri
       if (!unotToken) fail(409, 'missing_invite', 'Publish this build to Unot from Apps')
       const game = pkg.unot
       const base = spec.release.match
-      const link = await unotSession(unotToken, call => sendMatch(call, game, base))
+      const link = await unotSession(env.PUBLIC_ORIGIN, unotToken, call => sendMatch(call, game, base))
       Object.assign(spec.release, link)
     }
   }
