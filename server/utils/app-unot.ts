@@ -18,7 +18,7 @@ export function unotSession<T>(studioOrigin: string | undefined, token: string, 
     const response = await client.callTool({ name, arguments: args }, { timeout: 35000 })
     if (response.isError || !response.structuredContent)
       fail(409, 'unot_failed', 'Unot could not complete ' + name + '. Check the account, files and current version.')
-    const link = response.structuredContent.playUrl
+    const link = z.object({ playUrl: z.unknown().optional() }).parse(response.structuredContent).playUrl
     if (link !== undefined && (typeof link !== 'string' || !link.startsWith(studioGameOrigin(studioOrigin) + '/join#')))
       fail(409, 'unot_verify', 'Unexpected Unot invitation origin')
     return response.structuredContent
