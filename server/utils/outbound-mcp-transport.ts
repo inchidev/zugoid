@@ -43,7 +43,8 @@ export const mcpAuthSecrets = (auth: McpAuth): string[] => !auth ? [] : typeof a
 
 /** One exact HTTPS endpoint: reviewed, or the Owner's saved URL. No redirects, OAuth discovery, GET streams or local commands. */
 export function mcpBoundedFetch(endpoint: string, auth: McpAuth, signal: AbortSignal, rejected: () => void = () => {}, custom = false): typeof fetch {
-  if (custom ? mcpEndpointProblem(endpoint) : !outboundMcpProviders.some(provider => provider.endpoint === endpoint)) fail(403, 'mcp_destination', 'MCP destination is not permitted')
+  const gameEndpoint = endpoint === 'https://unot.app/mcp/games' || endpoint === 'https://dev.unot.app/mcp/games'
+  if (custom ? mcpEndpointProblem(endpoint) : !gameEndpoint && !outboundMcpProviders.some(provider => provider.endpoint === endpoint)) fail(403, 'mcp_destination', 'MCP destination is not permitted')
   return async (input, init) => {
     const url = input instanceof Request ? input.url : String(input)
     if (new URL(url).href !== endpoint) fail(403, 'mcp_destination', 'MCP changed its authorized destination')
@@ -70,7 +71,7 @@ export function mcpBoundedFetch(endpoint: string, auth: McpAuth, signal: AbortSi
           if (item.done) { controller.close(); return }
           bytes += item.value.byteLength
           // Multiplayer sources can appear twice, as structuredContent and escaped text.
-          if (bytes > (!custom && ['https://dev.unot.app/mcp/games', 'https://unot.app/mcp/games'].includes(endpoint) ? 640000 : 256000)) { await reader.cancel(); controller.error(new Error('MCP response limit')); return }
+          if (bytes > (!custom && gameEndpoint ? 640000 : 256000)) { await reader.cancel(); controller.error(new Error('MCP response limit')); return }
           controller.enqueue(item.value)
         } catch { controller.error(new Error('MCP response unavailable')) }
       },
