@@ -1,3 +1,4 @@
+import { detachedTable, openTable, storeForTable, storeIdSql } from './data-store'
 import {
   authorize,
   authorizeResource,
@@ -40,6 +41,14 @@ export async function listDataTrash(env: ZugoidEnv, auth: AuthorizationContext):
       `SELECT 'item' AS type,id,title,COALESCE(database_id,id) AS resourceId,deleted_at AS deletedAt FROM data_items WHERE deleted_at IS NOT NULL AND ${permittedItemSql(auth)}`,
     ).all<DataTrashEntry>()
   ).results
+  const tables = await env.DB.prepare(`SELECT table_id AS id FROM data_store_tables JOIN database_definitions ON database_definitions.id=table_id
+    JOIN data_stores s ON s.id=store_id WHERE s.storage_key NOT LIKE 'restore:%' AND space_id IN (${spaces}) AND deleted_at IS NULL`).all<{ id: string }>()
+  for (const { id } of tables.results) {
+    if (!resourceAllowed(auth, 'databases', id)) continue
+    const db = await openTable(env, id)
+    const [trash] = await db.query(id, [{ sql: 'SELECT id,title,deleted_at FROM data_items WHERE native=1 AND deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT 200', values: [] }])
+    for (const row of trash!.results) items.push({ type: 'item', id: String(row.id), title: String(row.title), resourceId: id, deletedAt: String(row.deleted_at) })
+  }
   return [
     ...items,
     ...results
@@ -48,7 +57,7 @@ export async function listDataTrash(env: ZugoidEnv, auth: AuthorizationContext):
   ].sort((a, b) => b.deletedAt.localeCompare(a.deletedAt))
 }
 
-/** Trash keeps the original rows, slots, links, grants and child resources intact. */
+/** Trash keeps the original rows, columns, links, grants and child resources intact. */
 export async function changeDataTrash(
   env: ZugoidEnv,
   auth: AuthorizationContext,
@@ -82,7 +91,12 @@ export async function changeDataTrash(
   }
   if (action === 'purge') {
     if (type === 'database') {
+      const db = await storeForTable(env, id)
+      const store = await env.DB.prepare(`SELECT ${storeIdSql} AS storeId FROM database_definitions WHERE id=?`).bind(id).first<{ storeId: string }>()
       await purgeItems(env, auth, 'database', id)
+      await db.drop(id)
+      if (store) await env.DB.prepare(`DELETE FROM data_stores WHERE id=? AND NOT EXISTS(SELECT 1 FROM database_definitions WHERE ${storeIdSql}=?)`)
+        .bind(store.storeId, store.storeId).run()
       await writeAudit(env, {
         serverId: auth.serverId,
         actorId: auth.principal.id,
@@ -95,25 +109,10 @@ export async function changeDataTrash(
       void signalDataChanged(env, 'database', id, id)
       return { ok: true }
     }
-    // Only purge frees a field slot; clear its data before a new field can claim it.
-    const field =
-      type === 'field'
-        ? await env.DB.prepare('SELECT slot,type FROM database_fields WHERE id=?')
-            .bind(id)
-            .first<{ slot: string; type: string }>()
-        : null
-    const statements: D1PreparedStatement[] = []
-    if (field && field.type !== 'relation') {
-      if (!/^(text|number|boolean|date|select)_(?:[1-9]|1[0-6])$/u.test(field.slot))
-        fail(500, 'invalid_field_slot', 'Invalid field storage')
-      statements.push(
-        env.DB.prepare(
-          `UPDATE data_items SET ${field.slot}=NULL, version=version+1 WHERE database_id=? AND EXISTS (SELECT 1 FROM database_fields WHERE id=? AND deleted_at IS NOT NULL)`,
-        ).bind(row.resourceId, id),
-      )
-    }
-    statements.push(env.DB.prepare(`DELETE FROM ${source.table} WHERE id=? AND deleted_at IS NOT NULL`).bind(id))
-    await env.DB.batch(statements)
+    const db = type === 'field' ? await storeForTable(env, row.resourceId) : null
+    const [removed] = await env.DB.batch([env.DB.prepare(`DELETE FROM ${source.table} WHERE id=? AND deleted_at IS NOT NULL RETURNING id`).bind(id)])
+    if (!removed?.results.length) fail(409, 'data_conflict', 'Data changed elsewhere. Reload before deleting it.')
+    if (db) await db.drop(row.resourceId, id)
   } else {
     const now = nowIso()
     const lastViewGuard =
@@ -194,6 +193,20 @@ async function changeItemTrash(
   id: string,
   action: 'trash' | 'restore' | 'purge',
 ) {
+  const table = await detachedTable(env, id)
+  if (table) {
+    authorizeResource(auth, 'databases', table)
+    await requireDatabase(env, table, false, auth)
+    const db = await openTable(env, table)
+    const [result] = await db.query(table, [{ sql: 'SELECT version,deleted_at FROM data_items WHERE native=1 AND id=?', values: [id] }])
+    const row = result!.results[0]
+    if (!row) fail(404, 'not_found', 'Record not found')
+    if (action === 'purge' && !row.deleted_at) fail(409, 'not_in_trash', 'Move the record to Trash first')
+    if (action !== 'purge' && Boolean(row.deleted_at) === (action === 'trash')) return { ok: true }
+    if (!await db.transition(table, id, Number(row.version), action, nowIso())) fail(409, 'data_conflict', 'Record changed. Reload before retrying.')
+    void signalDataChanged(env, 'item', id, table)
+    return { ok: true }
+  }
   const item = await requireItem(env, auth, id, false, true)
   const row = await env.DB.prepare('SELECT deleted_at AS deletedAt FROM data_items WHERE id=?')
     .bind(id)

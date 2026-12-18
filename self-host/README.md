@@ -95,7 +95,7 @@ docker compose start
 
 Restore by stopping the stack, extracting those archives back onto empty volumes with the same names, and starting again. Keep the same `.env`.
 
-Server Settings → Backups can also download a TAR of D1 SQL and R2 objects. That archive does not include the celld deployment, KV, or live Durable Object state. To load its SQL into this node while the stack is up, copy `restore.sql` into the Zugoid container and run:
+Server Settings → Backups can also download a TAR of D1 SQL, separate Data snapshots and R2 objects. That archive excludes the celld deployment, KV and other live Durable Object state. To load its SQL into this node while the stack is up, copy `restore.sql` into the Zugoid container and run:
 
 ```bash
 docker compose exec -T zugoid sh -c 'cat > /tmp/restore.sql' < restore.sql
@@ -105,7 +105,7 @@ docker compose exec zugoid \
   --bucket s3://cells
 ```
 
-The database argument is the `database_name` (`zugoid` unless you set `DATABASE_NAME`). Concatenate the archive's `database/*.sql` files in order before importing. See [Manual server backups](../docs/deployment.md#manual-server-backups).
+The database argument is the `database_name` (`zugoid` unless you set `DATABASE_NAME`). Concatenate the archive's `database/*.sql` files in order before importing. After importing the catalog, sign in as Owner and use **Backups → Restore a database** with the original TAR for each Data database. See [Manual server backups](../docs/deployment.md#manual-server-backups).
 
 ## Troubleshooting
 

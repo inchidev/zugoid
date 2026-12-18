@@ -1,3 +1,4 @@
+import { trackedFiles } from '../../shared/snapshots'
 import { z } from 'zod'
 import type { RunMandate } from '../../shared/agent-execution'
 import type { RunEnvironment } from '../../shared/code-environments'
@@ -341,7 +342,7 @@ export async function submitReview(env: ZugoidEnv, nodeId: string, approvalId: s
   }
   if (!env.FILES) fail(503, 'files_unavailable', 'File storage is unavailable')
   const text = JSON.stringify(parsed.review), diffDigest = await factoryHash(text), key = reviewKey(row.boxId, row.id)
-  await env.FILES.put(key, text, { httpMetadata: { contentType: 'application/json' } })
+  await trackedFiles(env, [key], () => env.FILES!.put(key, text, { httpMetadata: { contentType: 'application/json' } }))
   const digest = await factoryHash(JSON.stringify({ request: row.digest, diff: diffDigest }))
   const updated = await env.DB.prepare("UPDATE factory_approvals SET status='pending',diff_key=?,diff_digest=?,digest=? WHERE id=? AND status='pending_diff' RETURNING id").bind(key, diffDigest, digest, row.id).first()
   return { accepted: Boolean(updated) }

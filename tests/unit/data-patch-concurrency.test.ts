@@ -1,3 +1,4 @@
+import { dataEnv } from '../helpers/data-env'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { INIT_SQL } from '../../server/utils/db'
@@ -21,7 +22,8 @@ vi.mock('../../server/utils/guards', () => ({ requireMember: async () => ({
 vi.mock('../../server/utils/messages', () => ({ writeAudit: async () => context.afterWrite?.() }))
 vi.mock('../../server/utils/cf', () => ({
   fail: (statusCode: number, code: string, message: string) => { throw Object.assign(new Error(message), { statusCode, code }) },
-  cf: () => ({ env: { DB: {
+  asRpc: (stub: unknown) => stub,
+  cf: () => ({ env: { ...dataEnv(context.sqlite!), DB: {
     async batch(statements: Array<{ run: () => Promise<unknown> }>) {
       context.sqlite!.exec('BEGIN')
       try { const results = []; for (const statement of statements) results.push(await statement.run()); context.sqlite!.exec('COMMIT'); return results }
@@ -32,12 +34,12 @@ vi.mock('../../server/utils/cf', () => ({
       const statement = {
         bind(...args: SQLInputValue[]) { values = args; return statement },
         async first() {
-          if (sql.startsWith('UPDATE ')) context.beforeUpdate?.()
+          if (sql.startsWith('UPDATE ') && !sql.includes('data_store_changes')) context.beforeUpdate?.()
           return context.sqlite!.prepare(sql).get(...values) ?? null
         },
         async all() { return { results: context.sqlite!.prepare(sql).all(...values) } },
         async run() {
-          if (sql.startsWith('UPDATE ')) context.beforeUpdate?.()
+          if (sql.startsWith('UPDATE ') && !sql.includes('data_store_changes')) context.beforeUpdate?.()
           const query = context.sqlite!.prepare(sql)
           return query.columns().length ? { results: query.all(...values) } : { meta: query.run(...values) }
         },

@@ -136,6 +136,7 @@ describe('backup format', () => {
       'database/999999-indexes.sql',
       'r2/00000001.json',
       'r2/00000001.bin',
+      'data/index.json',
       'summary.json',
     ])
     expect(ascii(files.get('database/000001-000001.sql')!)).toContain("VALUES ('note-1', 'owner''s note');")
@@ -222,4 +223,50 @@ describe('backup format', () => {
     }
   })
 
+})
+
+const releaseRecord = {
+  serverId: 'server', requestId: 'update', sourceVersion: '1.0.0', targetVersion: '1.1.0',
+  sourceManifest: 'a'.repeat(64), targetManifest: 'b'.repeat(64),
+}
+
+it('writes a code checkpoint without any D1, file or Data reads', async () => {
+  const checkpoint = { ...releaseRecord, scope: 'code' as const }
+  const bytes = await streamBytes(createServerBackup({} as ZugoidEnv, new Date().toISOString(), '1.0.0', checkpoint))
+  const files = tarFiles(bytes)
+  expect([...files.keys()]).toEqual(['README.txt', 'manifest.json', 'summary.json'])
+  expect(JSON.parse(ascii(files.get('manifest.json')!))).toMatchObject({ schemaVersion: 2, update: checkpoint })
+  expect(bytes.length).toBeLessThan(8192)
+})
+
+it('restores core SQL with the existing Data and basic storage references, without reading payloads', async () => {
+  const db = new DatabaseSync(':memory:'), restored = new DatabaseSync(':memory:')
+  try {
+    db.exec(`
+      CREATE TABLE data_stores(id TEXT, storage_key TEXT);
+      INSERT INTO data_stores VALUES ('models', 'original-object');
+      CREATE TABLE server_settings(key TEXT, value TEXT);
+      INSERT INTO server_settings VALUES ('storage.backend', 'basic'), ('storage.migration', 'pending');
+      CREATE TABLE file_objects(storage_key TEXT, copied INTEGER);
+      INSERT INTO file_objects VALUES ('original-kv-key', 0);
+      CREATE TABLE server_update_control(id INTEGER, revision INTEGER, payload TEXT);
+    `)
+    db.prepare('INSERT INTO server_update_control VALUES (1, 8, ?)').run(JSON.stringify({ ...emptyUpdateRecord(), backupToken: 'temporary' }))
+    const env = {
+      DB: { withSession: () => ({ prepare(sql: string) {
+        let values: SQLInputValue[] = []
+        return { bind(...args: SQLInputValue[]) { values = args; return this }, async all() { return { results: db.prepare(sql).all(...values) } } }
+      } }) },
+      FILES: { list() { throw new Error('unexpected file enumeration') } },
+      DATA_DO: { getByName() { throw new Error('unexpected database snapshot') } },
+    } as unknown as ZugoidEnv
+    const files = tarFiles(await streamBytes(createServerBackup(env, new Date().toISOString(), '1.0.0', { ...releaseRecord, scope: 'core' })))
+    expect([...files.keys()].some(key => /^(data|r2)\//.test(key))).toBe(false)
+    for (const [name, bytes] of files) if (name.startsWith('database/')) restored.exec(ascii(bytes))
+    for (const table of ['data_stores', 'server_settings', 'file_objects']) {
+      expect(restored.prepare('SELECT * FROM ' + table).all()).toEqual(db.prepare('SELECT * FROM ' + table).all())
+    }
+    expect(JSON.parse(String(restored.prepare('SELECT payload FROM server_update_control').get()!.payload))).toEqual(emptyUpdateRecord())
+    expect(JSON.parse(ascii(files.get('summary.json')!))).toMatchObject({ scope: 'core', tables: 4, databaseRows: 5, r2Objects: 0 })
+  } finally { db.close(); restored.close() }
 })

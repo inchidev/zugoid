@@ -11,6 +11,7 @@ services:
       - "${ZUGOID_BIND:-0.0.0.0}:${ZUGOID_HTTPS_PORT:-443}:443/udp"
     volumes:
       - ./Caddyfile.vps:/etc/caddy/Caddyfile:ro
+      - ./.zugoid-switch:/run/zugoid-switch:ro
 
   livekit:
     image: zugoid-vps-livekit:${ZUGOID_VERSION:-unreleased}

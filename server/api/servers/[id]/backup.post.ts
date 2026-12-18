@@ -1,10 +1,10 @@
-import { sha256 } from '@noble/hashes/sha2.js'
 import { changeUpdateRecord } from '../../../../shared/server-updates'
 import { updateStorage } from '../../../utils/server-updates'
 import { serverVersion } from '../../../utils/version'
 import { cf, requireFiles, fail, originOk } from '../../../utils/cf'
 import { requireMember } from '../../../utils/guards'
 import { writeAudit } from '../../../utils/messages'
+import { updateSnapshot } from '../../../utils/update-snapshot'
 import { createServerBackup } from '../../../utils/server-backup'
 
 export default defineEventHandler(async (event) => {
@@ -17,6 +17,23 @@ export default defineEventHandler(async (event) => {
   requireFiles(env)
   const createdAt = new Date().toISOString()
   const version = serverVersion(env)
+  const updateId = getQuery(event).update
+  if (updateId !== undefined) {
+    setHeader(event, 'Cache-Control', 'no-store')
+    const store = updateStorage(env, serverId)
+    const { value } = await store.read()
+    if (getQuery(event).checkpointVersion !== '3' || env.BACKUPS || typeof updateId !== 'string' || value.job?.id !== updateId || value.job.stage !== 'queued')
+      fail(409, 'backup_request', 'Start an incremental update from the current Server interface')
+    const result = await updateSnapshot(env, value.job)
+    if (!result) return { pending: true }
+    await changeUpdateRecord(store, record => {
+      if (record.job?.id !== updateId || record.job.createdAt !== value.job!.createdAt || record.job.stage !== 'queued') throw new Error('The update request changed during backup')
+      if (!record.job.backup?.verified) record.job.backup = result.backup
+    })
+    setHeader(event, 'Content-Type', 'application/octet-stream')
+    setHeader(event, 'Content-Disposition', 'attachment; filename="zugoid-update-' + updateId + '.json"')
+    return result.bytes
+  }
   await writeAudit(env, {
     serverId,
     actorId: member.user.id,
@@ -32,21 +49,5 @@ export default defineEventHandler(async (event) => {
   setHeader(event, 'Cache-Control', 'no-store, max-age=0')
   setHeader(event, 'Cross-Origin-Resource-Policy', 'same-origin')
   setHeader(event, 'X-Content-Type-Options', 'nosniff')
-  const updateId = getQuery(event).update
-  if (typeof updateId !== 'string') return createServerBackup(env, createdAt, version)
-  const store = updateStorage(env, serverId)
-  const { value } = await store.read()
-  if (env.BACKUPS || value.job?.id !== updateId || value.job.stage !== 'queued' || value.job.sourceVersion !== version) fail(409, 'backup_request', 'Start a new update request before downloading its backup')
-  const hash = sha256.create()
-  let sizeBytes = 0
-  return createServerBackup(env, createdAt, version).pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) { hash.update(chunk); sizeBytes += chunk.byteLength; controller.enqueue(chunk) },
-    async flush() {
-      const digest = Array.from(hash.digest()).map(byte => byte.toString(16).padStart(2, '0')).join('')
-      await changeUpdateRecord(store, record => {
-        if (record.job?.id !== updateId || record.job.stage !== 'queued') throw new Error('The update request changed during backup')
-        record.job.backup = { destination: 'download', key: `zugoid-backup-${stamp}.tar`, bucket: '', sizeBytes, sha256: digest, createdAt, verified: false }
-      })
-    },
-  }))
+  return createServerBackup(env, createdAt, version)
 })

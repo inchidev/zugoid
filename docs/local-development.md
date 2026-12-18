@@ -26,3 +26,14 @@ For a local Client connected to an existing Server, use [remote development](rem
 From an isolated checkout, `pnpm test:stack` starts a disposable Server through the same launcher and verifies the Client, Owner setup, invitations, chat, private attachments, WebSockets, backend reload, recovery from a failed build and persistence after restart. Run it in a checkout where nobody is editing `server/api`, as it adds and removes a test route while the watcher runs.
 
 `node scripts/test-mail-stack.mjs` tests a disposable VPS Compose stack with a local mail capture gateway and signed inbound fixtures. This check requires local Docker. The local workerd configuration permits outbound requests to public addresses, so a loopback mail gateway is tested in the VPS stack.
+
+## Large Data catalogs
+
+Run the disk-backed catalog test with a small sample or opt in to the ten-million-row case. The larger run needs several gigabytes of free temporary space.
+
+```sh
+pnpm exec vitest run tests/unit/data-catalog-volume.test.ts --reporter=verbose
+ZUGOID_CATALOG_ROWS=10000000 pnpm exec vitest run tests/unit/data-catalog-volume.test.ts --reporter=verbose
+```
+
+The test calls the import service with batches of 1,000 synthetic model cards. Each card has a title, triangle count, format and file key. It checks the row count, retries, unfiltered first page, and change counter and page count of the Server database. It runs the SQL implementation against separate Node SQLite files and simulates Durable Object metadata in memory. It excludes file payloads, HTTP, authentication, network latency and provider limits. The Server integration suite exercises the HTTP and MCP paths on workerd with smaller batches.

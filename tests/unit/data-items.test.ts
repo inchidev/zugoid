@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createError } from 'h3'
 import { INIT_SQL } from '../../server/utils/db'
-import { d1 } from '../helpers/sqlite-d1'
+import { dataEnv } from '../helpers/data-env'
 import { createItem, getItem, listItems, moveItem, updateItem } from '../../server/utils/item-service'
 import { createRecord, readRecords, updateRecord } from '../../server/utils/record-service'
 import { changeDataTrash, listDataTrash } from '../../server/utils/data-trash'
@@ -39,7 +39,7 @@ beforeEach(() => {
   db = new DatabaseSync(':memory:')
   db.exec(INIT_SQL)
   db.exec(seed)
-  env = { DB: d1(db) } as ZugoidEnv
+  env = dataEnv(db) as ZugoidEnv
 })
 afterEach(() => {
   db.close()

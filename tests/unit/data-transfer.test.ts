@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, afterEach, expect, it } from 'vitest'
 import { INIT_SQL } from '../../server/utils/db'
-import { d1 } from '../helpers/sqlite-d1'
+import { dataEnv } from '../helpers/data-env'
 import { ALL_PERMISSIONS } from '../../shared/permissions'
 import type { AuthorizationContext } from '../../shared/authorization'
 import type { ZugoidEnv } from '../../workers/env'
@@ -25,7 +25,7 @@ beforeEach(() => {
     INSERT INTO server(id,name,owner_id) VALUES('${auth.serverId}','Test','owner');
     INSERT INTO database_definitions(id,name,created_by) VALUES('db','Records','owner');
     INSERT INTO database_fields(id,database_id,name,type,slot,created_by) VALUES('score','db','Score','number','number_1','owner');`)
-  env = { DB: d1(db) } as ZugoidEnv
+  env = dataEnv(db) as ZugoidEnv
 })
 afterEach(() => db.close())
 
@@ -47,9 +47,26 @@ it('validates each row, previews without writes and retries successful imports o
   expect(result.results.map(row => row.ok)).toEqual([true, false, false])
   const retry = await bulkCreateRecords(env, auth, { databaseId: 'db', rows, preview: false })
   expect(retry.results[0]).toEqual(result.results[0])
-  expect(db.prepare('SELECT COUNT(*) AS n FROM data_items').get()?.n).toBe(1)
+  expect(db.prepare('SELECT COUNT(*) AS n FROM data_items').get()?.n).toBe(0)
+  expect((await loadDatabasePage(env, 'db', { page: 1, pageSize: 50 })).total).toBe(1)
   const conflicting = await bulkCreateRecords(env, auth, { databaseId: 'db', rows: [{ ...rows[0], title: 'Changed' }], preview: false })
   expect(conflicting.results[0]).toMatchObject({ ok: false, error: { code: 'request_conflict' } })
+})
+
+it('rejects an invalid atomic batch and never recreates its purged receipt row', async () => {
+  const input = { batchId: 'models', databaseId: 'db', rows: [{ title: 'First' }, { title: 'Second' }], preview: false }
+  await expect(bulkCreateRecords(env, auth, { ...input, rows: [...input.rows, { values: { score: 'invalid' } }] })).rejects.toThrow()
+  const total = async () => (await loadDatabasePage(env, 'db', { page: 1, pageSize: 50 })).total
+  expect(await total()).toBe(0)
+  const result = await bulkCreateRecords(env, auth, input)
+  expect(await total()).toBe(2)
+  const first = result.results[0]!
+  if (!first.ok || !first.recordId) throw new Error('Missing first row')
+  await changeDataTrash(env, auth, 'item', first.recordId, 'trash')
+  await changeDataTrash(env, auth, 'item', first.recordId, 'purge')
+  expect(await bulkCreateRecords(env, auth, input)).toEqual(result)
+  expect(await total()).toBe(1)
+  expect(db.prepare('SELECT COUNT(*) AS n FROM data_items').get()?.n).toBe(0)
 })
 
 it('exports all matching records in view order, with only visible fields and safe titles', async () => {

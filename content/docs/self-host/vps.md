@@ -112,16 +112,42 @@ The command adds the origin to `ZUGOID_ORIGINS`, adds the name to Caddy, restart
 sudo zugoid backup
 ```
 
-A backup stops the stack for consistency, archives `.env`, the deployment and CLI files, and the workerd and Caddy volumes, then starts the stack again (also when the archive fails). Archives are mode 0600 under `/var/backups/zugoid/<installation-key>`. The latest seven are kept; set `ZUGOID_BACKUP_KEEP` on first install to change this.
+The Server keeps accepting requests during both full and incremental backups. Only the manual export command above creates a standalone Server TAR with `.env`, the deployment and CLI files, and the workerd and Caddy volumes. Archives are mode 0600 under `/var/backups/zugoid/<installation-key>`. The latest seven are kept; set `ZUGOID_BACKUP_KEEP` on first install to change this.
+
+The CLI copies SQLite databases online and uses hard links to keep file versions available through the copy, even if someone replaces or deletes a file. Allow space on the workerd volume for database copies, temporary directory entries and old file versions until capture finishes. A full TAR also needs space in the backup directory for both uncompressed and compressed archives. For large file stores, use incremental snapshots.
+
+Each database is consistent individually. If a restore must reflect a single point across all databases and files, pause writes for capture. If the CLI reports a missed file event, retry the backup. It never switches to a stopped backup on failure. [Upgrades](#upgrade) use incremental snapshots in the same repository as scheduled backups.
 
 > [!IMPORTANT]
 > The VPS disk and backup archives contain secrets such as `AUTH_SECRET`. Copy backups off the host, encrypted, and test a restore.
 
-Scheduled backups are not supported yet. Run `zugoid backup` yourself or from your own scheduler.
+### Incremental snapshots
+
+```bash
+sudo zugoid backup --incremental
+sudo zugoid snapshots
+sudo zugoid snapshots enable
+```
+
+The first snapshot, including one made automatically during an update, creates an encrypted restic repository under `restic/` in the backup directory. The command above saves the installation files and all three Docker volumes. The first complete snapshot reads all files, even if the repository already contains smaller upgrade checkpoints. Later runs reuse unchanged content, scan file metadata and copy the SQLite databases locally. Schedule them outside busy hours to limit disk contention.
+
+Save a separate encrypted copy of `restic.password` and copy the repository off-host. Without that password you cannot recover any snapshot. To keep the key elsewhere, set `ZUGOID_RESTIC_PASSWORD_FILE` to an existing private password file for every operation and use your own scheduler.
+
+The optional systemd timer runs on Sundays at 03:00 in the host time zone. Use `sudo zugoid snapshots disable` to stop it. The timer does not prune old snapshots. Run `sudo zugoid snapshots check` for a full content check. After testing recovery, `sudo zugoid snapshots prune 12 --yes` keeps the last 12 snapshots of each kind for this installation and removes unused data. A code or database checkpoint cannot displace a complete recovery point. TAR rotation is independent.
+
+For a cold restore, copy the repository and password to a clean host. Use the CLI from a verified release, an unused installation directory and an ID tagged `zugoid` in `zugoid snapshots`. The CLI rejects partial checkpoints tagged `zugoid-code` or `zugoid-core` before creating a Server.
+
+```bash
+sudo env ZUGOID_BACKUP_DIR=/mnt/backups ZUGOID_DIR=/opt/zugoid-restored zugoid restore <id>
+```
+
+The CLI verifies the small configuration first, loads the published runtime and restores workerd and the two gateway volumes directly from restic. Allow space for the restored Server. You do not need a second copy as a TAR. The original `restore-snapshot <id>` spelling also works.
+
+If a volume transfer stops, repeat exactly the same command with the same directory, repository and snapshot ID. Leave the recovery marker and Docker volumes intact. The CLI checks that those volumes belong to the unfinished restore and that no container is using them. Restic can reuse matching data. Once volume recovery finishes, the CLI removes the marker and starts the Server. If startup fails, use `zugoid status` and `zugoid logs` on the recovered installation. Check the Server and private files before moving traffic.
 
 ## Upgrade
 
-The Owner updates the Server from **Server settings → Deployment → Updates**: choose a newer release and select **Back up and update**. A small updater the installer adds to the VPS (a systemd timer, `zugoid-updater-<project>`) asks the Server every half minute whether an update was requested, and runs the same upgrade as the command below. Settings shows its progress; the Server is offline for a few minutes while it restarts. The updater talks only to its own Server, with a token kept in `.env`, and installs only a published release the Owner chose. On a host without systemd, or to update from the terminal:
+The Owner updates the Server from **Server settings → Deployment → Updates**: choose a newer release and select **Back up and update**. A small updater the installer adds to the VPS (a systemd timer, `zugoid-updater-<project>`) asks the Server every half minute whether an update was requested, and runs the same upgrade as the command below. Settings shows progress. The Server keeps serving requests during backup and verification. It goes offline when the new version starts, applies any migrations and passes its health checks. The updater talks only to its own Server, with a token kept in `.env`, and installs only a published release the Owner chose. On a host without systemd, or to update from the terminal:
 
 ```bash
 sudo zugoid upgrade                                         # latest stable release
@@ -134,10 +160,22 @@ An upgrade:
 2. Downloads the selected release's installer and verifies it.
 3. Refuses a downgrade.
 4. Verifies and loads the new runtime image.
-5. Takes a mandatory backup.
-6. Starts the new version and checks it.
+5. Saves and checks the checkpoint while the current Server is still online. A backup failure cancels the update before restart.
+6. Restarts into the new version and checks it before reopening access.
 
-If startup or discovery fails, it stops the failed stack, restores the previous Compose files, `.env`, CLI and all three volumes, and checks the old version again. The old image stays on the machine. Expect a short outage, because a single node restarts. If the rollback itself fails, the backup is kept and the command fails; read `zugoid logs` before you change anything else.
+Every upgrade uses the same encrypted restic repository. The updater checks the repository and restores the configuration from the new snapshot to a temporary directory before restarting. A failed check cancels the upgrade without switching to a TAR.
+
+| Release change | Snapshot contents | Tag |
+| --- | --- | --- |
+| Code only | Previous configuration, CLI and workerd version marker | `zugoid-code` |
+| Server schema | The above plus an online copy of Server D1 | `zugoid-core` |
+| Storage layout change or missing compatibility information | Installation files and all three volumes, reusing existing blocks | `zugoid` |
+
+The first two cases skip file contents and separate Data databases. To request a complete incremental snapshot for a compatible upgrade, run `sudo env ZUGOID_FULL_UPDATE_BACKUP=true zugoid upgrade`. To seed the repository before upgrading a large Server, run `sudo zugoid backup --incremental` in advance. Save the password separately. Keep using the same backup directory and key for all operations.
+
+For schema and storage updates, the updater keeps a SQLite read transaction open from the last write before migration. If startup or discovery fails, it can recover D1 from that point, including changes made during backup. It restores the prior configuration and starts the previous image. Files and separate Data databases stay in place. A failed update can take longer to recover than a successful restart.
+
+If the host loses power or the rollback reader fails, the snapshot may predate the last writes. Preserve the live volumes, repository and password. Check `zugoid logs` before choosing a recovery point.
 
 A Server installed before 0.3.0 has no updater yet: run `sudo zugoid upgrade` once, and every later update can come from Settings. Updates never install on their own; the Owner chooses each one.
 
@@ -161,7 +199,7 @@ sudo zugoid uninstall           # confirms the project and backs up first
 sudo zugoid uninstall --purge   # also removes this Server's live volumes
 ```
 
-`--yes` confirms without a prompt; `--no-backup` explicitly skips the backup. Uninstall keeps the configuration, the CLI, all backup archives, Docker and shared images. It never prunes Docker. After a plain uninstall, `zugoid start` brings the Server back. After `--purge`, restore from a backup.
+Uninstall creates a complete incremental snapshot by default. With `--purge`, it takes the snapshot after shutdown and verifies repository data before deleting the volumes. This can take time on a large repository. `--yes` confirms without a prompt; `--no-backup` explicitly skips the backup. Uninstall keeps the configuration, CLI, snapshots, password file, exported archives, Docker and shared images. It never prunes Docker. After a plain uninstall, `zugoid start` brings the Server back. After `--purge`, restore from a backup.
 
 ## Configuration
 
@@ -181,7 +219,7 @@ Inputs apply on first install. Reruns keep the saved values.
 | `ZUGOID_NO_TLS` | `false`. `true` serves plain HTTP, for isolated tests only. |
 | `ZUGOID_SKIP_DOCKER_INSTALL` | `false`. `true` requires an existing local Docker Engine and Compose. |
 | `ZUGOID_BACKUP_DIR` | `/var/backups/zugoid/<installation-key>`. Must be outside `ZUGOID_DIR`. |
-| `ZUGOID_BACKUP_KEEP` | `7`. |
+| `ZUGOID_BACKUP_KEEP` | `7` manual TAR exports. Use `zugoid snapshots prune` for restic retention. |
 | `ZUGOID_FACTORY`, `ZUGOID_SHARED_KERNEL_TRUSTED` | Set both (`true`, `1`) to add a [Compute Node](compute-nodes.md) during install. |
 
 The version is chosen by the installer or `zugoid upgrade`, never by editing an environment variable.

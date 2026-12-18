@@ -48,8 +48,8 @@ The Owner opens **Server settings → Deployment → Updates**, chooses a newer 
 
 There are two ways the update runs:
 
-- **On the Server.** If the Server keeps Cloudflare access (**Keep Cloudflare access on this Server**, on by default when installing), it updates itself. It verifies the release, writes a backup to the separate backups bucket and reads it back, uploads the release and lets the new version confirm itself. You can close the page. **Retry update** resumes after the verified backup.
-- **Through the official installer.** Without kept access, Settings sends you to the installer at zugoid.com, which asks for fresh Cloudflare consent, makes and verifies the backup, then uploads the release.
+- **On the Server.** If the Server keeps Cloudflare access (**Keep Cloudflare access on this Server**, on by default when installing), it updates itself. It verifies the release, writes an update checkpoint to the separate backups bucket and reads it back, uploads the release and lets the new version confirm itself. You can close the page. **Retry update** resumes after the verified backup.
+- **Through the official installer.** Without kept access, Settings sends you to the installer at zugoid.com, which asks for fresh Cloudflare consent, makes and verifies the checkpoint, then uploads the release.
 
 The update keeps the Server's bindings, secrets, UUID and Durable Objects. See [Update a Cloudflare Server](../cloudflare/updates.md).
 
@@ -57,7 +57,7 @@ The update keeps the Server's bindings, secrets, UUID and Durable Objects. See [
 
 ### VPS installer
 
-The Owner chooses a release in **Server settings → Deployment → Updates**, as on Cloudflare; the updater on the VPS runs the upgrade within a minute and Settings shows how it goes. `sudo zugoid upgrade` does the same from the terminal. Either way it installs the release only if zugoid.com offers this Server new releases (see [Subscription and updates](#subscription-and-updates)); otherwise it stops before downloading anything and prints a link to subscribe. It takes a mandatory backup first and restores the previous version and data if the new one fails to start. See [VPS](../self-host/vps.md#upgrade).
+The Owner chooses a release in **Server settings → Deployment → Updates**, as on Cloudflare; the updater on the VPS runs the upgrade within a minute and Settings shows how it goes. `sudo zugoid upgrade` does the same from the terminal. Either way it installs the release only if zugoid.com offers this Server new releases (see [Subscription and updates](#subscription-and-updates)); otherwise it stops before downloading anything and prints a link to subscribe. It saves and verifies the checkpoint online. The Server restarts for the new version, migrations and health checks. If startup fails, the updater rolls back the version and any Server D1 migration. See [VPS](../self-host/vps.md#upgrade).
 
 ### Docker Compose and Coolify
 

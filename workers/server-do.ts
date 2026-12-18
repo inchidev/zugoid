@@ -7,6 +7,9 @@ import { sendServerEvent, type ServerSocketAttachment } from './server-events'
 import { presenceBySpace, serverPresence } from './server-presence'
 import { authorizedSockets } from './socket-access'
 import { RealtimeKitRestProvisioner } from './realtimekit-rest'
+import { IncrementalBackup } from './incremental-backup'
+import { SnapshotRecovery } from './snapshot-recovery'
+import { recoveryRunner, snapshotRunner } from '../shared/snapshots'
 import { advanceSelfUpdate } from '../server/utils/server-self-update'
 import { advanceFactoryBuilds } from '../server/utils/factory-builds'
 
@@ -118,7 +121,37 @@ export class ServerDurableObject extends DurableObject<ZugoidEnv> {
     sendServerEvent(await this.activeSockets(), new Set(recipientIds), event)
   }
 
+  private recovery() {
+    if (this.ctx.id.name !== recoveryRunner) throw new Error('Not the recovery runner')
+    return new SnapshotRecovery(this.ctx.storage, this.env)
+  }
+  async recover(id: string, storeId?: string, replace?: boolean) {
+    return this.ctx.blockConcurrencyWhile(() => this.recovery().start(id, storeId, replace))
+  }
+  async recoveryActivated(marker: string) {
+    this.recovery()
+    return this.ctx.storage.kv.get('activated') === marker
+  }
+  async recoveryStatus() { return this.recovery().status() }
+
+  private backups() {
+    if (this.ctx.id.name !== snapshotRunner) throw new Error('Not the backup runner')
+    return new IncrementalBackup(this.ctx.storage, this.env)
+  }
+  async dirtyFiles(keys: string[], write?: string, finished?: boolean) { this.backups().dirty(keys, write, finished) }
+  async startUpdateSnapshot(update: import('../shared/server-updates').SnapshotUpdate) {
+    return this.ctx.blockConcurrencyWhile(() => this.backups().startUpdate(update))
+  }
+  async localSnapshotRead(path: string) { return this.backups().local.read(path) }
+  async localSnapshotList(prefix: string, cursor?: string) { return this.backups().local.list(prefix, cursor) }
+  async snapshotStatus() { return this.backups().status() }
+  async startSnapshot(reconcile = false) {
+    return this.ctx.blockConcurrencyWhile(() => this.backups().start(reconcile))
+  }
+
   override async alarm(): Promise<void> {
+    if (this.ctx.id.name === recoveryRunner) { await this.recovery().step(); return }
+    if (this.ctx.id.name === snapshotRunner) { await this.backups().step(); return }
     const project = this.factoryBuildProject()
     if (project) {
       if (await advanceFactoryBuilds(this.env, project)) await this.scheduleFactoryBuilds(Date.now() + 7_000)

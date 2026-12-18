@@ -50,7 +50,8 @@ sudo zugoid doctor
 sudo zugoid logs
 sudo zugoid stop
 sudo zugoid start
-sudo zugoid backup
+sudo zugoid backup --incremental          # complete restic snapshot
+sudo zugoid backup                        # manual TAR export
 sudo zugoid upgrade                       # latest stable only
 sudo env ZUGOID_CHANNEL=prerelease zugoid upgrade <published-version>
 sudo zugoid domain list
@@ -67,9 +68,17 @@ The Server container runs as UID/GID 10001 with a read-only root filesystem, all
 
 `zugoid domain` manages every public address of the Server. Point the new hostname's DNS at the VPS first, then `domain add`: the command appends the origin to `ZUGOID_ORIGINS`, adds the name to the Caddy site address, restarts Compose, waits for a certificate and verifies discovery at every listed address. A failed change restores the previous `.env` and restarts the old configuration. `domain primary` changes `PUBLIC_ORIGIN` without removing the old address. The primary cannot be removed; promote another address first. Alias changes are not written to D1, because the installer-managed VPS uses `PUBLIC_ORIGIN` and `ZUGOID_ORIGINS` as its authority.
 
-An upgrade downloads the selected release's verified installer, checks SemVer (no downgrades), verifies/loads its runtime and takes a mandatory backup before changing the installation. If startup/discovery fails, it stops the failed stack and restores the old Compose, `.env`, CLI and all three volumes, then verifies the old version. The old image stays available locally for rollback. Single-node operations cause downtime. If recovery itself fails, the separate backup is retained and the command fails; inspect `zugoid logs` before further changes.
+An upgrade checks SemVer, verifies the published installer and runtime, prepares the images and checks the backup before stopping any service. All update scopes use the same restic repository as scheduled backups. A code checkpoint (`zugoid-code`) contains Compose, `.env`, the CLI and the workerd version marker. A schema checkpoint (`zugoid-core`) adds an online SQLite copy of D1. Unknown or changed storage contracts and `ZUGOID_FULL_UPDATE_BACKUP=true` select a complete incremental snapshot (`zugoid`), which includes all three volumes. Only that tag is eligible for cold restore. The first complete snapshot reads every file. Earlier partial checkpoints do not cover file contents.
 
-Backups stop the stack for consistency and include `.env`, deployment/CLI files, the workerd volume and Caddy certificate/config volumes. They restart the stack even after an archive failure. Archives are mode 0600 under `/var/backups/zugoid/<installation-key>`; the latest seven are retained. Copy encrypted backups off-host and test restoration. Protect the VPS disk and backup archives as secrets because they contain the Server’s credentials.
+The CLI checks repository metadata and verifies the restored configuration against the installation using the returned snapshot ID. An inaccessible key, failed snapshot or failed check aborts the update before shutdown. There is no automatic TAR fallback. Use the same `ZUGOID_BACKUP_DIR` and password for every operation. Newly installed systemd updater units allow long backups. If an older unit still has a three-hour limit, use the terminal for a longer first upgrade.
+
+For a schema or full upgrade, the CLI starts an isolated SQLite reader and checks WAL support while the Server is online. At restart it drains the old stack and pins read transactions before migrations. The new release starts without a recursive ownership scan. Caddy checks `.zugoid-switch/hold` and withholds client traffic until the updater verifies discovery and LiveKit. A successful start releases the readers. Allow room for WAL growth during migrations.
+
+If startup fails, the updater stops the candidate, restores the previous configuration, materializes and checks D1 from the pinned pre-migration state when needed, then starts the previous image. It keeps the live file, KV, Data and gateway volumes. Replaying the earlier snapshot could discard writes made during backup. The automatic rollback covers Server D1 migrations. A release that migrates another store during boot must add its own recovery procedure.
+
+The reader lives only for this upgrade. If the host crashes or rollback itself fails, preserve the volumes, repository and key, inspect `zugoid logs` and verify the running image, D1 migration state and discovery before clearing any leftover `.zugoid-switch/hold` file. A complete snapshot provides a separate recovery point as of capture.
+
+Manual Server TAR exports and complete incremental backups keep the stack running and include `.env`, deployment/CLI files, the workerd volume and Caddy certificate/config volumes. A failed capture leaves the stack in its original state. TAR archives are mode 0600 under `/var/backups/zugoid/<installation-key>`; the latest seven are retained. Copy encrypted backups off-host and test restoration. Protect the VPS disk and backup archives as secrets because they contain the Server’s credentials.
 
 Restore on a fresh host with the same DNS/origin, using a published installer script:
 
@@ -84,7 +93,7 @@ sudo zugoid uninstall                    # confirms the exact project; backs up 
 sudo zugoid uninstall --purge            # additionally removes this Server's live volumes
 ```
 
-`--yes` is for unattended confirmation; `--no-backup` explicitly skips backup. Uninstall keeps configuration/CLI for recovery, all backup archives, Docker and shared images. It never prunes. It checks Compose ownership labels before touching live volumes. `zugoid start` restarts a retained installation; after `--purge`, restore a backup instead.
+Uninstall uses a complete incremental snapshot. With `--purge`, it captures the last write after shutdown and runs `restic check --read-data` before removing volumes. `--yes` is for unattended confirmation; `--no-backup` explicitly skips backup. Uninstall retains configuration, CLI, repository, password file, exported archives, Docker and shared images. It never prunes. It checks Compose ownership labels before touching live volumes. `zugoid start` restarts a retained installation; after `--purge`, restore a backup instead.
 
 ## Configuration
 
@@ -105,11 +114,21 @@ sudo zugoid uninstall --purge            # additionally removes this Server's li
 | `ZUGOID_LIVEKIT` | `true` on first install. Set `false` to use a separate media server. Existing installations keep their media configuration when upgraded. |
 | `ZUGOID_LIVEKIT_IP` | Advertised IPv4 for the bundled LiveKit. Defaults to the domain's sole IPv4 address and is looked up again on restore. Set this explicitly on install or restore to override it. |
 | `ZUGOID_BACKUP_DIR` | Separate `/var/backups/zugoid/<installation-key>`; never inside `ZUGOID_DIR`. |
-| `ZUGOID_BACKUP_KEEP` | `7`; first-install default saved to `.env`. |
+| `ZUGOID_BACKUP_KEEP` | `7` manual TAR exports by default, saved to `.env` on first install. Snapshots are pruned separately. |
 
-Inputs are used on first install; reruns preserve saved values. To add providers, edit private `.env` using [the supported integration keys](../self-host/.env.example), then `zugoid start`. Version selection happens through the installer/release command, not by editing a version environment variable. Automatic updates, scheduled backups, ARM64 release artifacts and sslip.io fallback are deferred; non-default `ZUGOID_AUTOUPDATE`/`ZUGOID_BACKUP_SCHEDULE` inputs fail explicitly. Local ARM64 development is supported independently.
+Inputs are used on first install; reruns preserve saved values. To add providers, edit private `.env` using [the supported integration keys](../self-host/.env.example), then `zugoid start`. Version selection happens through the installer/release command, not by editing a version environment variable. Use [incremental snapshots](../content/docs/self-host/vps.md#incremental-snapshots) for an optional weekly systemd timer. Automatic updates, ARM64 release artifacts and sslip.io fallback are deferred; non-default `ZUGOID_AUTOUPDATE`/`ZUGOID_BACKUP_SCHEDULE` inputs fail explicitly. Local ARM64 development is supported independently.
 
 LiveKit ships in the checksum-verified runtime archive. `zugoid doctor` checks that it answers through Caddy. Verify actual media with clients on separate networks. An optional Compute installation checks the RAM and disk available after the Server and LiveKit start. Free capacity and rerun the same installer with Compute selected if the first attempt skipped the node.
+
+## Incremental recovery
+
+Both backup formats use the online capture helper embedded in the verified installer. Its pinned Python container runs without network access, copies Caddy state separately, then runs as the workerd user. It takes SQLite online backups with a read transaction per database and runs `quick_check` on each copy. It pins the current workerd R2 records and blobs with hard links, replays directory changes via Linux inotify around the D1 read transaction, checks object and multipart references and pins large KV values referenced by the copied index. Event overflow, missing content or unreadable databases fail the backup. Keep this helper and its integration test aligned with the pinned workerd storage layout.
+
+The temporary `.zugoid-snapshot` tree lives on the local workerd volume. It needs space for database copies and files deleted or replaced during capture. The CLI releases it after use and discards leftovers on the next backup. This gives a consistent copy per database, with no global transaction across independent Durable Objects, KV, files and gateway state.
+
+Both `restore <snapshot-id>` and `restore-snapshot <snapshot-id>` resolve a full snapshot and restore directly into the three Docker volumes. The only staged payloads are the configuration and published runtime. The CLI keeps a private `.zugoid-restore` file in the new directory until volume recovery and configuration installation finish. A retry checks the full snapshot ID, a random token on the three volumes, Compose ownership and the absence of attached containers. Live installations and mismatches are refused. Restic restores with verification. Only `restore <archive-file>` invokes the legacy TAR reader.
+
+The pinned restic container has no network access. It reads the staged view and installation files through read-only mounts. The repository and password file are separate mounts. Explicit pruning retains the requested count per Server and tag group. Old TAR checkpoints are independent of restic retention. Backups and recovery use the installation lock. Uninstall removes the timer and retains the repository. Run `bash scripts/test-vps-snapshots.sh` on a local Docker host to exercise live workerd writes, TAR and restic recovery, deduplication, missing blobs and pruning on disposable volumes.
 
 ## Verification
 

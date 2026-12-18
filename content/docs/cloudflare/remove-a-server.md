@@ -11,7 +11,7 @@ Zugoid does not delete Servers for you. You remove a Cloudflare Server's resourc
 
 ## 1. Find the Server's resources
 
-In your Server, open **Server settings → Deployment → Overview**. **Runtime** shows the Worker name, `zugoid-<uuid>`. Every resource of this Server uses the same UUID:
+In your Server, open **Server settings → Deployment → Overview**. **Runtime** shows the Worker name, `zugoid-<uuid>`. These are the default names for a new Server. For a restored Server, check the actual Worker bindings in Cloudflare. Live resources can have a different UUID from the backup resources.
 
 | Resource | Name | Remove? |
 | --- | --- | --- |
@@ -19,6 +19,7 @@ In your Server, open **Server settings → Deployment → Overview**. **Runtime*
 | D1 database | `zugoid-<uuid>-db` | Yes |
 | KV namespace | `zugoid-<uuid>-tickets` | Yes |
 | R2 files bucket | `zugoid-<uuid>-files` | Yes, if it exists |
+| Recovery KV namespace | `zugoid-<uuid>-recovery` | **No. Keep it.** |
 | R2 backups bucket | `zugoid-<uuid>-backups` | **No. Keep it.** |
 
 A Server created by an older release may use a different Worker name; the Overview tab always shows the real one.
@@ -26,8 +27,8 @@ A Server created by an older release may use a different Worker name; the Overvi
 ## 2. Make a backup
 
 1. Open **Server settings → Deployment → Remove** and select **Review backups**, or go to **Server settings → Deployment → Backups**.
-2. Select **Download backup**, or save one to a separate S3-compatible bucket.
-3. Keep the archive somewhere safe.
+2. Make a complete snapshot and check that you can find it under **Restore from backup** in Create. Keep the backup bucket and recovery KV namespace.
+3. For an additional offline copy, select **Download backup** and keep the archive somewhere safe.
 
 See [Backups](backups.md).
 
@@ -51,10 +52,10 @@ In the Cloudflare dashboard for the Server's account:
 4. Delete the R2 bucket `zugoid-<uuid>-files`, if there is one.
 5. Check your zone for anything left over for this Worker: Workers custom domains, Email Routing rules that send to it, and Email Sending configuration for its mail domains.
 
-Keep the R2 bucket `zugoid-<uuid>-backups` and any downloaded archives.
+Keep the R2 bucket `zugoid-<uuid>-backups`, the KV namespace `zugoid-<uuid>-recovery` and any downloaded archives.
 
 > [!NOTE]
-> Deleting the Worker also deletes its `AUTH_SECRET`. Settings that the Server encrypted with it, such as provider keys, cannot be decrypted from a backup afterwards.
+> Deleting the Worker removes its copy of `AUTH_SECRET`. Before removal, verify that automatic recovery works or that you have the matching Server recovery key or original secret. Without one of these options you can lose access to encrypted settings, including provider keys.
 
 ## 5. Revoke Cloudflare access
 

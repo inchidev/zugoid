@@ -1,10 +1,12 @@
+import type { StoreRpc } from '../../shared/data-store'
+import { storeIdSql } from './data-store'
 import type { CanvasDTO, CanvasEdgeDTO, CanvasNodeDTO, CanvasNodeMeta, CanvasSummaryDTO, DataBookmarkDTO, DataResourcesDTO, DatabaseSummaryDTO, DatabaseViewSummaryDTO, DocumentSummaryDTO } from '../../shared/types'
 import { itemPath } from '../../shared/data-items'
 import { boardPath, databasePath } from '../../shared/paths'
-import type { AuthorizationContext } from '../../shared/authorization'
+import { resourceAllowed, type AuthorizationContext } from '../../shared/authorization'
 import { spaceResourceDenied } from '../../shared/spaces'
 import type { ZugoidEnv } from '../../workers/env'
-import { fail } from './cf'
+import { asRpc, fail } from './cf'
 import { requireDatabase } from './database-data'
 import { ITEM_COLUMNS, requireItem, liveItemSql, readableItemSql } from './item-access'
 import { getTask } from './task-service'
@@ -18,10 +20,12 @@ export async function loadDataResources(env: ZugoidEnv, userId?: string, spaces?
   const andInSpaces = spaces ? `AND space_id IN (${spaces})` : ''
   const [databasesResult, viewsResult, documentsResult, canvasesResult, bookmarksResult] = await Promise.all([
     env.DB.prepare(
-      `SELECT id, name, archived_at as archivedAt,
-       (SELECT COUNT(*) FROM data_items WHERE database_id = database_definitions.id AND ${visible}) as itemCount
+      `SELECT id, name, ${storeIdSql} AS storeId, (SELECT storage_key FROM data_stores WHERE id=${storeIdSql}) AS storageKey, archived_at as archivedAt,
+       COALESCE((SELECT root_count FROM data_store_tables WHERE table_id=database_definitions.id),
+         (SELECT COUNT(*) FROM data_items WHERE database_id=database_definitions.id AND deleted_at IS NULL AND parent_id IS NULL))
+       + (SELECT COUNT(*) FROM data_items WHERE database_id=database_definitions.id AND parent_id IS NOT NULL AND ${visible}) as itemCount
        FROM database_definitions WHERE deleted_at IS NULL ${andInSpaces} ORDER BY position, created_at`,
-    ).all<DatabaseSummaryDTO>(),
+    ).all<DatabaseSummaryDTO & { storageKey: string | null }>(),
     env.DB.prepare(
       `SELECT id, database_id as databaseId, name, layout, position
        FROM database_views WHERE deleted_at IS NULL ${spaces ? `AND database_id IN (SELECT id FROM database_definitions ${inSpaces})` : ''} ORDER BY database_id, position, created_at`,
@@ -44,11 +48,28 @@ export async function loadDataResources(env: ZugoidEnv, userId?: string, spaces?
       : Promise.resolve({ results: [] as DataBookmarkDTO[] }),
   ])
   const views = viewsResult.results ?? []
-  const items = (await env.DB.prepare(`SELECT ${ITEM_COLUMNS.replace('title,content,','title,')} FROM data_items WHERE ${visible} ${andInSpaces} ORDER BY position,created_at,id`).all<import('../../shared/data-items').DataItemSummary>()).results.map(item => ({ ...item, fullWidth: Boolean(item.fullWidth) }))
+  const counts = new Map<string, number>()
+  if (env.DATA_DO) {
+    const groups = new Set<string>()
+    for (const table of databasesResult.results) {
+      if (!table.storageKey || table.storageKey.startsWith('restore:')) continue
+      if (!authorization || resourceAllowed(authorization, 'databases', table.id)) groups.add(table.storageKey)
+    }
+    for (const key of groups) {
+      const db = asRpc<StoreRpc>(env.DATA_DO.getByName(key))
+      for (const [tableId, count] of Object.entries(await db.counts())) counts.set(tableId, count)
+    }
+  }
+  const items = (await env.DB.prepare(`SELECT ${ITEM_COLUMNS.replace('title,content,','title,')} FROM data_items WHERE
+    id IN (SELECT id FROM data_items WHERE database_id IS NULL
+      UNION SELECT id FROM data_items WHERE parent_id IS NOT NULL
+      UNION SELECT target_id FROM data_bookmarks WHERE target_type='item')
+    AND ${visible} ${andInSpaces} ORDER BY position,created_at,id`).all<import('../../shared/data-items').DataItemSummary>()).results.map(item => ({ ...item, fullWidth: Boolean(item.fullWidth) }))
   return {
     items,
-    databases: (databasesResult.results ?? []).map(database => ({
+    databases: (databasesResult.results ?? []).map(({ storageKey: _key, ...database }) => ({
       ...database,
+      itemCount: database.itemCount + (counts.get(database.id) ?? 0),
       views: views.filter(view => view.databaseId === database.id),
     })),
     documents: documentsResult.results ?? [],

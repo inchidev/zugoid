@@ -1,3 +1,4 @@
+import { detachedTable, openTable } from './data-store'
 import { authorize, authorizeResource, ServerAction, type AuthorizationContext } from '../../shared/authorization'
 import { spaceSql } from '../../shared/spaces'
 import type { DataItem } from '../../shared/data-items'
@@ -52,7 +53,31 @@ export async function requireItem(
   )
     .bind(id)
     .first<DataItem>()
-  if (!item) fail(404, 'not_found', 'Item not found')
+  if (!item) {
+    const table = await detachedTable(env, id)
+    if (!table) fail(404, 'not_found', 'Item not found')
+    const definition = await env.DB.prepare(`SELECT space_id AS spaceId,archived_at AS archived FROM database_definitions
+      WHERE id=? AND deleted_at IS NULL AND space_id IN (${spaceSql(auth)})`).bind(table).first<{ spaceId: string; archived: string | null }>()
+    if (!definition) fail(404, 'not_found', 'Item not found')
+    authorizeItem(auth, { id, databaseId: table, kind: 'page' }, write)
+    if (write && definition.archived) fail(409, 'database_archived', 'Restore the database before changing it')
+    const db = await openTable(env, table)
+    const [result] = await db.query(table, [{ sql: `SELECT id,title,position,version,created_by AS createdBy,
+      created_at AS createdAt,updated_at AS updatedAt,native FROM data_items WHERE id=? AND native IN (1,2) AND deleted_at IS NULL`, values: [id] }])
+    const row = result?.results[0]
+    if (!row) fail(404, 'not_found', 'Item not found')
+    const page: DataItem = { id, spaceId: definition.spaceId, databaseId: table, title: String(row.title),
+      position: Number(row.position), version: Number(row.version), createdBy: String(row.createdBy),
+      createdAt: String(row.createdAt), updatedAt: String(row.updatedAt), parentId: null, kind: 'page',
+      content: '', icon: null, cover: null, fullWidth: false }
+    if (!write) return page
+    // Only document operations need a page identity. Freeze the exact row version
+    // before creating it. A retry can finish a claim interrupted before the insert.
+    if (row.native === 1 && !await db.transition(table, id, page.version, 'attach', page.updatedAt)) fail(409, 'stale_record', 'Reload this record')
+    await env.DB.prepare(`INSERT INTO data_items(id,space_id,database_id,title,position,version,created_by,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`).bind(id, page.spaceId, table, page.title, page.position, page.version, page.createdBy, page.createdAt, page.updatedAt).run()
+    return requireItem(env, auth, id, true, includeTrash)
+  }
   authorizeItem(auth, item, write)
   // Nesting never grants access to the containing page or any of its children.
   const parents = (

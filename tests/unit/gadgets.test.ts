@@ -1,4 +1,5 @@
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { dataEnv } from '../helpers/data-env'
+import { DatabaseSync } from 'node:sqlite'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { ALL_PERMISSIONS, Permission } from '../../shared/permissions'
 import type { GadgetSpec } from '../../shared/gadgets'
@@ -19,29 +20,6 @@ vi.mock('../../server/utils/ai-functions', () => ({ inferAiFunction: vi.fn() }))
 beforeAll(() => vi.stubGlobal('createError', (input: { statusCode: number; statusMessage: string; data: unknown }) => Object.assign(new Error(input.statusMessage), input)))
 afterAll(() => vi.unstubAllGlobals())
 
-function d1(sqlite: DatabaseSync): D1Database {
-  function prepare(sql: string) {
-    let values: SQLInputValue[] = []
-    const statement = {
-      sql,
-      bind(...next: SQLInputValue[]) { values = next; return statement },
-      async first<T>() { return sqlite.prepare(sql).get(...values) as T | null },
-      async all<T>() { return { results: sqlite.prepare(sql).all(...values) as T[] } },
-      async run() { const query = sqlite.prepare(sql); return query.columns().length ? { success: true, results: query.all(...values), meta: { changes: 0 } } : { success: true, meta: query.run(...values) } },
-    }
-    return statement
-  }
-  return {
-    prepare,
-    async batch(statements: Array<ReturnType<typeof prepare>>) {
-      const results = []
-      for (const statement of statements) {
-        results.push(/^\s*SELECT\b/iu.test(statement.sql) ? await statement.all() : await statement.run())
-      }
-      return results
-    },
-  } as unknown as D1Database
-}
 
 function actor(overrides: Partial<Membership> = {}): Membership {
   const base: Membership = {
@@ -113,18 +91,18 @@ const spec: GadgetSpec = {
 describe('Gadgets', () => {
   it('accepts multiple explicit Database View Bindings and rejects ambient capabilities', async () => {
     const sqlite = fixture()
-    await expect(validateGadgetSpec({ DB: d1(sqlite) } as never, spec, { publish: true })).resolves.toEqual(spec)
+    await expect(validateGadgetSpec(dataEnv(sqlite) as never, spec, { publish: true })).resolves.toEqual(spec)
     expect(() => parseGadgetSpec({ ...spec, bindings: [{ ...spec.bindings[0], operations: ['create'] }] })).toThrow('Every App Binding must allow read access')
     expect(() => parseGadgetSpec({ ...spec, sections: [{ ...spec.sections[0], bindingId: 'missing' }] })).toThrow('Every App Section must reference a Binding')
     sqlite.exec("DELETE FROM database_fields WHERE id = 'company-tier'")
-    await expect(validateGadgetSpec({ DB: d1(sqlite) } as never, spec, { publish: true })).rejects.toThrow('missing or hidden Field')
+    await expect(validateGadgetSpec(dataEnv(sqlite) as never, spec, { publish: true })).rejects.toThrow('missing or hidden Field')
     sqlite.close()
   })
 
   it('uses the assigned function model to select read-only sources without sending Record values', async () => {
     const sqlite = fixture()
     vi.mocked(inferAiFunction).mockResolvedValueOnce(JSON.stringify({ sources: [{ index: 1, presentation: 'list' }, { index: 0, presentation: 'table' }] }))
-    const generated = await composeGadgetSpec({ DB: d1(sqlite) } as never, actor().authorization, 'Combine companies and leads')
+    const generated = await composeGadgetSpec(dataEnv(sqlite) as never, actor().authorization, 'Combine companies and leads')
     expect(generated.bindings.map(binding => binding.source.databaseId)).toEqual(['companies', 'leads'])
     expect(generated.sections.map(section => section.presentation)).toEqual(['list', 'table'])
     expect(generated.bindings.every(binding => binding.operations.join() === 'read')).toBe(true)
@@ -141,7 +119,7 @@ describe('Gadgets', () => {
     authorization.principal.resourceAccess = { databases: ['leads'] }
     sqlite.exec(`UPDATE database_views SET config_json='{"visibleFieldIds":["lead-status"]}' WHERE database_id='leads'`)
     vi.mocked(inferAiFunction).mockResolvedValueOnce('{"sources":[{"index":0,"presentation":"table"}]}')
-    const generated = await composeGadgetSpec({ DB: d1(sqlite) } as never, authorization, 'Show leads')
+    const generated = await composeGadgetSpec(dataEnv(sqlite) as never, authorization, 'Show leads')
     const sent = vi.mocked(inferAiFunction).mock.calls.at(-1)![4]
     expect(sent).toContain('Leads')
     expect(sent).not.toContain('Companies')
@@ -159,13 +137,13 @@ describe('Gadgets', () => {
   ])('rejects model output that attempts to escape the prepared catalog: %s', async response => {
     const sqlite = fixture()
     vi.mocked(inferAiFunction).mockResolvedValueOnce(response)
-    await expect(composeGadgetSpec({ DB: d1(sqlite) } as never, actor().authorization, 'Build an app')).rejects.toMatchObject({ statusCode: 422 })
+    await expect(composeGadgetSpec(dataEnv(sqlite) as never, actor().authorization, 'Build an app')).rejects.toMatchObject({ statusCode: 422 })
     sqlite.close()
   })
 
   it('publishes an immutable multi-database runtime and enforces Binding operations', async () => {
     const sqlite = fixture()
-    const env = { DB: d1(sqlite) } as never
+    const env = dataEnv(sqlite) as never
     const manager = actor()
     const created = await createGadget(env, manager, { name: 'Sales desk', spec, roleIds: ['member-role'] })
     const published = await publishGadget(env, manager, created.id, created.draftRevision)
@@ -205,7 +183,7 @@ describe('Gadgets', () => {
 
   it('keeps draft identity and Role access private until the next publish', async () => {
     const sqlite = fixture()
-    const env = { DB: d1(sqlite) } as never
+    const env = dataEnv(sqlite) as never
     const manager = actor()
     const member = actor({ roleId: 'member-role', roleName: 'Member', perms: Permission.useGadgets, isOwner: false })
     const reviewer = actor({ roleId: 'reviewer-role', roleName: 'Reviewer', perms: Permission.useGadgets, isOwner: false })
@@ -255,7 +233,7 @@ describe('Gadgets', () => {
 
   it('opens a saved or built App draft with Data and leaves the published version unchanged', async () => {
     const sqlite = fixture()
-    const env = { DB: d1(sqlite) } as never
+    const env = dataEnv(sqlite) as never
     const manager = actor()
     const created = await createGadget(env, manager, { name: 'Live desk', spec, roleIds: ['member-role'] })
     const v1 = await publishGadget(env, manager, created.id, created.draftRevision)
@@ -279,7 +257,7 @@ describe('Gadgets', () => {
     const commit = 'a'.repeat(40)
     const revoke = vi.fn(async () => {})
     const env = {
-      DB: d1(sqlite),
+      ...dataEnv(sqlite),
       FILES: { put: (key: string, value: string) => values.set(key, value),
         get: (key: string) => values.has(key) ? { json: () => JSON.parse(values.get(key)!) } : null },
       AUTH_SECRET: 'factory-fixture-auth-secret-for-encryption',
@@ -349,7 +327,7 @@ describe('Gadgets', () => {
       INSERT INTO data_items (id, database_id, title, select_1, created_by) VALUES
         ('lead-won', 'leads', 'Closed deal', 'Won', 'owner');
     `)
-    const env = { DB: d1(sqlite) } as never
+    const env = dataEnv(sqlite) as never
     const filteredSpec: GadgetSpec = {
       schemaVersion: 1,
       bindings: [{
@@ -375,7 +353,7 @@ describe('Gadgets', () => {
 
 it('rejects manually supplied restricted bindings on create, edit and publish', async () => {
   const sqlite = fixture()
-  const env = { DB: d1(sqlite) } as never
+  const env = dataEnv(sqlite) as never
   const owner = actor()
   const created = await createGadget(env, owner, { name: 'Restricted draft', spec })
   const manager = actor({ isOwner: false })
@@ -389,7 +367,7 @@ it('rejects manually supplied restricted bindings on create, edit and publish', 
 })
 
 it('requires source access for draft creation, updates and publication', async () => {
-  const sqlite = fixture(), env = { DB: d1(sqlite) } as never
+  const sqlite = fixture(), env = dataEnv(sqlite) as never
   const base = actor()
   const limited = actor({ isOwner: false, authorization: { ...base.authorization, principal: { ...base.authorization.principal, isOwner: false, resourceAccess: { databases: ['leads'] } } } })
   try {
@@ -407,7 +385,7 @@ it('requires source access for draft creation, updates and publication', async (
 
 
 it('applies delegation action ceilings before listing, editing or running Apps', async () => {
-  const sqlite = fixture(), env = { DB: d1(sqlite) } as never
+  const sqlite = fixture(), env = dataEnv(sqlite) as never
   const base = actor()
   const created = await createGadget(env, base, { name: 'Published', spec, roleIds: ['member-role'] })
   await publishGadget(env, base, created.id, created.draftRevision)
@@ -421,7 +399,7 @@ it('applies delegation action ceilings before listing, editing or running Apps',
 
 
 it('does not turn manager status into private source access, but honors an explicit published Role grant', async () => {
-  const sqlite = fixture(), env = { DB: d1(sqlite) } as never
+  const sqlite = fixture(), env = dataEnv(sqlite) as never
   const base = actor()
   const limited = actor({ roleId: 'reviewer-role', isOwner: false, authorization: { ...base.authorization, principal: { ...base.authorization.principal, roleId: 'reviewer-role', isOwner: false, resourceAccess: { databases: ['leads'] } } } })
   try {
@@ -443,7 +421,7 @@ it('denies model composition before inference when the delegated Apps action is 
   const delegated = { ...base, delegation: { by: 'delegator', permissions: ALL_PERMISSIONS, isOwner: true, actions: [] } }
   const calls = vi.mocked(inferAiFunction).mock.calls.length
   try {
-    await expect(composeGadgetSpec({ DB: d1(sqlite) } as never, delegated, 'Compose an app')).rejects.toMatchObject({ statusCode: 403 })
+    await expect(composeGadgetSpec(dataEnv(sqlite) as never, delegated, 'Compose an app')).rejects.toMatchObject({ statusCode: 403 })
     expect(vi.mocked(inferAiFunction).mock.calls).toHaveLength(calls)
   } finally { sqlite.close() }
 })
@@ -461,8 +439,22 @@ describe('Agent App drafts', () => {
       credential: { kind: 'agent_runtime' as const, id: 'run-1' },
       delegation: { by: 'owner', permissions: initiatorPermissions, isOwner: initiatorPermissions === ALL_PERMISSIONS },
     }
-    return { sqlite, env: { DB: d1(sqlite) } as never, tools: agentTools({ DB: d1(sqlite) } as never, authorization as never, () => {}) }
+    return { sqlite, env: dataEnv(sqlite) as never, tools: agentTools(dataEnv(sqlite) as never, authorization as never, () => {}) }
   }
+
+  it('shares typed records with the published App while preserving each grant', async () => {
+    const { sqlite, env, tools } = agentFixture()
+    try {
+      const app = await createGadget(env, actor(), { name: 'Pipeline', spec, roleIds: ['member-role'] })
+      await publishGadget(env, actor(), app.id, app.draftRevision)
+      const added = await tools.call('create_record', { databaseId: 'leads', title: 'Zeta deal', values: { 'lead-status': 'Open' } }) as { item: { id: string } }
+      const runtime = await openGadget(env, actor(), app.id)
+      expect(runtime.datasets[0]?.items.find(row => row.id === added.item.id)?.values).toEqual({ 'lead-status': 'Open' })
+      await invokeGadget(env, actor(), app.id, { bindingId: 'leads', operation: 'update', recordId: added.item.id, version: 1, values: { 'lead-status': 'Won' } })
+      const read = await tools.call('read_records', { databaseId: 'leads', search: 'Zeta deal' })
+      expect(read).toMatchObject({ items: [{ id: added.item.id, version: 2, values: { 'lead-status': 'Won' } }] })
+    } finally { sqlite.close() }
+  })
 
   it('lets an Agent create and change a draft that nobody else can open until a person publishes it', async () => {
     const { sqlite, env, tools } = agentFixture()

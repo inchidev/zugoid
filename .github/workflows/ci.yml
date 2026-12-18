@@ -176,10 +176,15 @@ jobs:
         with:
           persist-credentials: false
       - name: Check shell diagnostics
-        run: docker run --rm -v "$PWD:/repo:ro" koalaman/shellcheck:v0.11.0 --severity=warning /repo/self-host/install/install.sh
+        run: docker run --rm -v "$PWD:/repo:ro" koalaman/shellcheck:v0.11.0 --severity=warning /repo/self-host/install/install.sh /repo/scripts/test-vps-snapshots.sh
       - name: Exercise installer transactions in a disposable Linux container
         run: |
           docker run --rm -v "$PWD:/repo:ro" -w /repo node:24.21.0-bookworm-slim bash -c '
             apt-get update -qq &&
             apt-get install -y -qq curl jq openssl util-linux iproute2 >/dev/null &&
             node scripts/test-vps-installer.mjs'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+      - name: Back up a running workerd and restore both formats
+        run: sudo env "PATH=$PATH" bash scripts/test-vps-snapshots.sh

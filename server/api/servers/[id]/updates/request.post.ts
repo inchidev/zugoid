@@ -27,7 +27,7 @@ export default defineEventHandler(async (event) => {
   const releases = await zugoidReleases(undefined, { prereleases: body.prereleases, installable: true })
   if (!releases.some(r => r.tagName === body.release)) fail(400, 'release_unavailable', 'Choose an available published Zugoid release')
   const now = new Date().toISOString()
-  const job: ServerUpdateJob = { id: body.requestId, serverId, requestedBy: member.user.id, sourceVersion: installed, targetVersion: body.release.slice(1), stage: 'queued', buildId: null, createdAt: now, updatedAt: now, backup: null, error: null }
+  const job: ServerUpdateJob = { backupProtocol: 3, id: body.requestId, serverId, requestedBy: member.user.id, sourceVersion: installed, targetVersion: body.release.slice(1), stage: 'queued', buildId: null, createdAt: now, updatedAt: now, backup: null, error: null }
   let created = false
   await changeUpdateRecord(store, record => {
     created = record.job?.id !== job.id

@@ -14,7 +14,7 @@ export async function testData({ api, ids }) {
   const exported = await api('alpha', `/api/databases/${database.id}/export`)
   assert.match(await exported.response.text(), /Title,Score\r\nFirst,1/)
   await api('beta', `/api/databases/${database.id}`, { expected: 404 })
-  // Different logical types sharing one physical pool must both survive.
+  // Concurrent field additions must both survive.
   const fieldResponses = await Promise.all(['text', 'url'].map((type, index) => api('alpha', `/api/databases/${database.id}/fields`, { method: 'POST', body: { name: `Concurrent ${index}`, type, options: [] } })))
   assert.equal(fieldResponses.length, 2)
   const doc = (await api('alpha', `/api/servers/${ids.alpha}/items`, { method: 'POST', body: { title: 'Data integration brief', content: '# Finding\n\nRare evidence\n<script>alert(1)</script>', format: 'markdown' } })).payload.item
@@ -65,5 +65,5 @@ export async function testData({ api, ids }) {
     await api('alpha', `/api/${route}/${id}`, { method: 'DELETE' })
     await api('alpha', '/api/data-trash', { method: 'POST', body: { type, id, action: 'purge' } })
   }
-  console.log('Data integration passed: CSV retries, slots, safe Markdown, history, search, links and Trash')
+  console.log('Data integration passed: CSV retries, concurrent fields, safe Markdown, history, search, links and Trash')
 }

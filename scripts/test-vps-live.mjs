@@ -88,6 +88,11 @@ else{const r=spawnSync(${JSON.stringify(realCurl)},args,{stdio:'inherit'});proce
   assert.equal(hostPoll.status, 200)
   assert.equal((await hostPoll.json()).job, null)
   const discovery = await (await api('/.well-known/zugoid')).json()
+  const hold = join(target, '.zugoid-switch', 'hold')
+  writeFileSync(hold, '')
+  assert.equal((await fetch(origin + '/api/me')).status, 503)
+  assert.equal((await (await api('/.well-known/zugoid')).json()).id, discovery.id)
+  rmSync(hold)
   const setupPage = await api('/setup')
   assert.match(setupPage.headers.get('content-type'), /text\/html/)
   const clientAsset = (await setupPage.text()).match(/["'](\/_nuxt\/[^"']+\.js)["']/)?.[1]

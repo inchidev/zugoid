@@ -3,10 +3,10 @@ import { DatabaseSync } from 'node:sqlite'
 import { INIT_SQL } from '../../server/utils/db'
 import { DatabaseSlotCounts, databaseSlots, isDatabaseSlot, normalizeDatabaseOptions } from '../../shared/database'
 import { loadDatabasePage } from '../../server/utils/database-views'
-import { d1 } from '../helpers/sqlite-d1'
+import { dataEnv } from '../helpers/data-env'
 
-describe('database field slots', () => {
-  it('allocates bounded typed columns', () => {
+describe('legacy field import', () => {
+  it('identifies the released column names', () => {
     expect(databaseSlots('text')).toHaveLength(DatabaseSlotCounts.text)
     expect(databaseSlots('text')[0]).toBe('text_1')
     expect(databaseSlots('number').at(-1)).toBe(`number_${DatabaseSlotCounts.number}`)
@@ -36,7 +36,7 @@ describe('fresh server Data schema', () => {
     db.exec("INSERT INTO data_items (id, database_id, title, created_by, text_1, number_1, boolean_1) VALUES ('item-1', 'db-1', 'Acme', 'user-1', 'Acme Inc', 42.5, 1)")
 
     expect(db.prepare('SELECT text_1, number_1, boolean_1 FROM data_items WHERE id = ?').get('item-1')).toEqual({ text_1: 'Acme Inc', number_1: 42.5, boolean_1: 1 })
-    const page = await loadDatabasePage({ DB: d1(db) } as never, 'db-1', { page: 1, pageSize: 100 })
+    const page = await loadDatabasePage(dataEnv(db) as never, 'db-1', { page: 1, pageSize: 100 })
     expect(page.database.fields).toMatchObject([{ id: 'field-1', name: 'Company' }])
     expect(page.items).toMatchObject([{ id: 'item-1', values: { 'field-1': 'Acme Inc' } }])
     expect(page.database.fields[0]).not.toHaveProperty('slot')

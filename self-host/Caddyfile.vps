@@ -18,6 +18,14 @@
 {$ZUGOID_SITE_ADDRESS} {
   import zugoid-livekit-{$ZUGOID_MANAGED_LIVEKIT:false}
   respond /.zugoid/migrate 404
+  @switching {
+    not path /.well-known/zugoid /livekit/
+    file {
+      root /run/zugoid-switch
+      try_files /hold
+    }
+  }
+  respond @switching 503
   # Only Cloudflare's edge may assert CF-Connecting-IP; never forward a client's copy.
   reverse_proxy zugoid:8080 {
     header_up -CF-Connecting-IP

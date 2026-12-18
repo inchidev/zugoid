@@ -79,12 +79,18 @@ async function downloadUpdateBackup() {
   downloading.value = true
   const id = job.value.id
   try {
-    const blob = await api<Blob>(`/api/servers/${props.serverId}/backup`, { method: 'POST', query: { update: id }, responseType: 'blob', retry: 0 })
+    let blob: Blob
+    for (;;) {
+      blob = await api<Blob>(`/api/servers/${props.serverId}/backup`, { method: 'POST', query: { update: id, checkpointVersion: 3 }, responseType: 'blob', retry: 0 })
+      if (!blob.type.includes('application/json')) break
+      if (!(await blob.text().then(JSON.parse)).pending || job.value?.id !== id) throw new Error('The update request changed')
+      await new Promise(resolve => setTimeout(resolve, 3000))
+    }
     const hash = sha256.create(), reader = blob.stream().getReader()
     try { while (true) { const next = await reader.read(); if (next.done) break; hash.update(next.value) } } finally { reader.releaseLock() }
     const digest = Array.from(hash.digest()).map(byte => byte.toString(16).padStart(2, '0')).join('')
     const href = URL.createObjectURL(blob), link = document.createElement('a')
-    link.href = href; link.download = `zugoid-backup-before-${id}.tar`; document.body.appendChild(link); link.click(); link.remove()
+    link.href = href; link.download = `zugoid-update-${id}.json`; document.body.appendChild(link); link.click(); link.remove()
     setTimeout(() => URL.revokeObjectURL(href), 60000)
     await api(`/api/servers/${props.serverId}/updates/downloaded`, { method: 'POST', body: { requestId: id, sha256: digest, sizeBytes: blob.size } })
     await progressQ.refetch()
@@ -121,7 +127,7 @@ const needsDownload = computed(() => status.value?.updateControl?.backupDestinat
     <div class="flex items-start justify-between gap-4">
       <div>
         <h1 class="text-xl font-semibold text-highlighted">Updates</h1>
-        <p class="mt-1 text-sm text-muted">Choose a release and save a verified backup before your Server is updated.</p>
+        <p class="mt-1 text-sm text-muted">Choose a release. The Server saves a recovery checkpoint before updating.</p>
       </div>
       <UButton icon="i-ph-arrows-clockwise" color="neutral" variant="ghost" square aria-label="Check for updates" :loading="updateQ.isFetching.value" @click="refresh" />
     </div>
@@ -150,17 +156,17 @@ const needsDownload = computed(() => status.value?.updateControl?.backupDestinat
           </ol>
           <p v-if="job.stage === 'complete'" class="text-sm text-muted">Updated from {{ job.sourceVersion }} · {{ formatDateTime(job.updatedAt) }}</p>
           <p v-else-if="job.stage === 'queued' && hostMode" class="text-sm text-muted">The request is saved. The updater on this Server's VPS starts it within a minute.</p>
-          <p v-else-if="hostMode && active" class="text-sm text-muted">The VPS backs up the Server, installs the verified release and checks it; if anything fails, it restores the previous Server. The Server is offline for a few minutes. You can close this page and check back later.</p>
+          <p v-else-if="hostMode && active" class="text-sm text-muted">The Server stays online during backup. Access pauses while the new version starts, applies migrations and passes its health checks. If startup fails, the VPS rolls back to the previous version. You can close this page and check back later.</p>
           <p v-else-if="job.stage === 'queued'" class="text-sm text-muted">{{ selfMode ? 'The request is saved. Start it here; this Server runs the update itself.' : 'The request is saved on this Server. Continue on zugoid.com to authorize Cloudflare for this one update.' }}</p>
           <p v-else-if="selfRun && active" class="text-sm text-muted">This Server is updating itself. You can close this page and check back later.</p>
-          <p v-else-if="job.stage === 'backing_up'" class="text-sm text-muted">Keep Server activity low while the database and files are archived.</p>
-          <p v-if="job.backup" class="text-sm text-muted" :title="job.backup.key">{{ job.backup.verified ? 'Backup verified' : 'Backup uploaded' }} · {{ formatBytes(job.backup.sizeBytes) }} · {{ formatDateTime(job.backup.createdAt) }}</p>
+          <p v-else-if="job.stage === 'backing_up'" class="text-sm text-muted">Keep Server activity low while the update checkpoint is prepared.</p>
+          <p v-if="job.backup" class="text-sm text-muted" :title="job.backup.key">{{ job.backup.scope === 'code' ? 'Release record' : job.backup.scope === 'core' ? 'Server database checkpoint' : 'Incremental snapshot' }} · {{ job.backup.verified ? 'Verified' : 'Uploaded' }} · {{ formatBytes(job.backup.added ?? job.backup.sizeBytes) }} · {{ formatDateTime(job.backup.createdAt) }}</p>
           <UAlert v-if="job.error" :color="job.stage === 'attention' ? 'warning' : 'error'" :title="job.error" />
           <UAlert v-if="progressQ.error.value && active" color="warning" title="Waiting for the Server" :description="selfRun || hostMode ? 'The Server may be switching to the new version. Refresh in a minute.' : 'The update may still be running. Open zugoid.com to check its progress before starting another update.'" />
           <UAlert v-if="$pwa?.error?.value" color="warning" :title="$pwa.error.value" />
           <div class="flex flex-wrap gap-2">
             <UButton v-if="job.stage === 'complete' && ($pwa?.waiting.value || staleClient)" :label="`Load the ${installed} interface`" icon="i-ph-arrow-clockwise" data-client-update-action :loading="$pwa?.updating.value" @click="loadClient" />
-            <UButton v-if="needsDownload && job.stage === 'queued'" label="Download backup" icon="i-ph-download" :loading="downloading" @click="downloadUpdateBackup" />
+            <UButton v-if="needsDownload && job.stage === 'queued'" label="Save snapshot and download manifest" icon="i-ph-download" :loading="downloading" @click="downloadUpdateBackup" />
             <UButton v-if="selfMode && (job.stage === 'queued' || (job.stage === 'attention' && selfRun))" :label="job.stage === 'queued' ? 'Start update' : 'Retry update'" icon="i-ph-cloud-arrow-up" :loading="busy" @click="run" />
             <UButton v-if="!selfRun && !(selfMode && job.stage === 'queued') && !needsDownload && launchUrl && ['queued', 'backing_up', 'updating', 'verifying', 'attention'].includes(job.stage)" :to="launchUrl" external target="_blank" rel="noopener" :label="job.stage === 'queued' ? 'Continue on zugoid.com' : 'Check or resume on zugoid.com'" icon="i-ph-cloud-arrow-up" />
             <UButton v-if="!selfRun && !selfMode && canResume && launchUrl" :to="launchUrl" external target="_blank" rel="noopener" color="neutral" variant="outline" label="Open the official installer" />
@@ -191,7 +197,7 @@ const needsDownload = computed(() => status.value?.updateControl?.backupDestinat
             <a v-if="selectedRelease" :href="selectedRelease.url" target="_blank" rel="noopener noreferrer" class="text-sm underline">View {{ selectedRelease.tagName }} release notes</a>
             <!-- Release notes are Markdown; the release title repeats the version, so it is dropped. -->
             <div v-if="selectedRelease?.notes" class="release-notes max-h-72 overflow-y-auto rounded-md border border-default p-3 text-sm text-muted"><ChatMarkdownView :content="selectedRelease.notes.replace(/^#\s+[^\n]*\n+/u, '')" /></div>
-            <p class="text-sm text-muted">{{ status.updateControl?.backupDestination === 'host' ? 'The VPS saves a complete backup in its backup directory first, and restores it if the update does not succeed.' : status.updateControl?.backupDestination === 'download' ? 'Download a backup of the database and files to your computer before continuing in the installer.' : 'Database and files are saved to the separate backup bucket and verified before the update.' }} Existing Accounts, UUID and storage are kept.</p>
+            <p class="text-sm text-muted">{{ status.updateControl?.backupDestination === 'host' ? 'The VPS saves an incremental snapshot and rolls back if startup fails.' : status.updateControl?.backupDestination === 'download' ? 'The Server saves incremental blocks locally. Download the signed manifest before continuing. It needs the blocks on this Server for recovery.' : 'The Server saves and verifies the checkpoint in its separate backup bucket.' }} Compatible updates skip files and Data databases. Keep a complete recovery copy off the Server.</p>
             <UButton label="Back up and update" icon="i-ph-cloud-arrow-up" :loading="busy" :disabled="active || !selectedRelease" @click="start" />
           </template>
           <p v-if="freeUntil && !active" class="text-sm text-muted">Every Server is free for its first 30 days. This one gets new releases until {{ freeUntil }}; after that a <a v-if="coverage?.subscribeUrl" :href="coverage.subscribeUrl" target="_blank" rel="noopener" class="underline">subscription</a><template v-else>subscription</template> keeps them coming.</p>

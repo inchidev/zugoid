@@ -1,3 +1,4 @@
+import { trackedFiles } from '../../shared/snapshots'
 import { z } from 'zod'
 import { buildInput, pipelineTargets, type ProjectBuild, type PipelineTarget } from '../../shared/factory-builds'
 import { appPath } from '../../shared/paths'
@@ -199,7 +200,7 @@ async function settleBuild(env: ZugoidEnv, build: BuildRow, project: string) {
       checksum = target.kind === 'unot' && 'files' in output
         ? await digest(JSON.stringify(Object.entries(output.files).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)))
         : await digest(normalized)
-      await env.FILES.put(objectKey(project, id), JSON.stringify({ target, output }))
+      await trackedFiles(env, [objectKey(project, id)], () => env.FILES!.put(objectKey(project, id), JSON.stringify({ target, output })))
     } catch { checksum = null; log = (log + '\nThe checked build did not produce a valid factory-build.json.').slice(-6000) }
   }
   await env.DB.prepare("UPDATE project_builds SET state=?,log=?,digest=?,sandbox=NULL WHERE id=? AND state='running'")

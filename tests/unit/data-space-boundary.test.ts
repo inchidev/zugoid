@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createError } from 'h3'
 import { INIT_SQL } from '../../server/utils/db'
-import { d1 } from '../helpers/sqlite-d1'
+import { dataEnv } from '../helpers/data-env'
 import { changeDataReference, listDataReferences } from '../../server/utils/data-references'
 import { searchData } from '../../server/utils/data-search'
 import { changeDataTrash, listDataTrash } from '../../server/utils/data-trash'
@@ -36,7 +36,7 @@ beforeEach(() => {
     INSERT INTO data_items(id,space_id,title,content,created_by) VALUES('sales-doc','${SALES}','Plan sales','','owner'),('legal-doc','${LEGAL}','Plan legal','','owner');
     INSERT INTO database_definitions(id,space_id,name,created_by) VALUES('sales-db','${SALES}','Plan deals','owner'),('legal-db','${LEGAL}','Plan cases','owner');
     INSERT INTO data_items(id,space_id,database_id,title,created_by) VALUES('sales-item','${SALES}','sales-db','Plan A','owner'),('legal-item','${LEGAL}','legal-db','Plan B','owner');`)
-  env = { DB: d1(db) } as ZugoidEnv
+  env = dataEnv(db) as ZugoidEnv
 })
 afterEach(() => { db.close(); vi.unstubAllGlobals() })
 

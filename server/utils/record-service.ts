@@ -1,3 +1,5 @@
+import { detachedTable, openTable, propertyPatch, storedValues } from './data-store'
+import { fieldColumn, rowTable } from '../../shared/data-store'
 import { liveItemSql, requireItem } from './item-access'
 import { sha256Hex } from '../../shared/server-settings'
 import { z } from 'zod'
@@ -5,7 +7,7 @@ import { newId, nowIso } from '../../shared/ids'
 import { authorize, authorizeResource, ServerAction, type AuthorizationContext } from '../../shared/authorization'
 import type { ZugoidEnv } from '../../workers/env'
 import { fail } from './cf'
-import { type StoredDatabaseField, databaseFieldsFor, databaseItemDto, linkStatements, loadDatabaseItem, prepareRecordValues, requireDatabase, requireDatabaseItem } from './database-data'
+import { type StoredDatabaseField, type PreparedRecordValues, databaseFieldsFor, databaseItemDto, storedItemDto, linkStatements, loadDatabaseItem, prepareRecordValues, requireDatabase, requireDatabaseItem } from './database-data'
 import { loadDatabasePage } from './database-views'
 import { writeAudit } from './messages'
 import { signalDataChanged } from '../../workers/data-events'
@@ -20,7 +22,7 @@ export const updateRecordSchema = z.object({
   version: z.number().int().positive(),
 }).refine(body => body.title !== undefined || body.values !== undefined || body.position !== undefined, 'No changes')
 
-/** Metadata is checked inside the write transaction, so a purged/reused slot cannot capture stale values. */
+/** Metadata is checked inside the write transaction, so a removed or reconfigured field cannot capture stale values. */
 function recordWriteGuard(databaseId: string, fields: StoredDatabaseField[], supplied: Record<string, unknown>) {
   const expected = fields.filter(field => Object.hasOwn(supplied, field.id)).map(field => ({ id: field.id, slot: field.slot, type: field.type, options: JSON.stringify(field.options), relation: field.relation?.databaseId ?? null }))
   return {
@@ -47,54 +49,55 @@ export async function createRecord(env: ZugoidEnv, authorization: AuthorizationC
   authorizeResource(authorization, 'databases', databaseId)
   const body = createRecordSchema.parse(input)
   await requireDatabase(env, databaseId, true, authorization)
-  const bodyHash = body.requestId ? await sha256Hex(JSON.stringify({ title: body.title, values: Object.fromEntries(Object.entries(body.values).sort(([a], [b]) => a.localeCompare(b))) })) : null
-  const replay = async () => {
-    if (!body.requestId) return null
-    const receipt = await env.DB.prepare('SELECT record_id as recordId,body_hash as bodyHash FROM data_record_requests WHERE principal_id=? AND database_id=? AND request_id=?')
-      .bind(authorization.principal.id, databaseId, body.requestId).first<{ recordId: string | null; bodyHash: string }>()
-    if (!receipt) return null
-    if (receipt.bodyHash !== bodyHash) fail(409, 'request_conflict', 'This request ID was already used for different values')
-    const item = receipt.recordId ? await loadDatabaseItem(env, receipt.recordId) : null
-    if (!item) fail(409, 'record_removed', 'The record created by this request was removed; restore it from Trash')
-    await requireItem(env, authorization, item.id)
-    if (item.databaseId !== databaseId) fail(409, 'record_moved', 'The record created by this request now belongs to another database')
-    return item
-  }
-  const previous = await replay()
-  if (previous) return previous
   const fields = await databaseFieldsFor(env, databaseId)
-  const fieldMap = new Map(fields.map(field => [field.id, field]))
-  const space = await env.DB.prepare('SELECT space_id AS id FROM database_definitions WHERE id=?').bind(databaseId).first<{id:string}>()
-  const columns = ['id', 'space_id', 'database_id', 'title', 'position', 'version', 'created_by', 'created_at', 'updated_at']
-  const positionRow = await env.DB.prepare(
-    'SELECT COALESCE(MAX(position), 0) as position FROM data_items WHERE database_id = ?',
-  ).bind(databaseId).first<{ position: number }>()
-  const id = newId()
-  const now = nowIso()
-  const values: Array<string | number | null> = [id, space!.id, databaseId, body.title, (positionRow?.position ?? 0) + 1024, 1, authorization.principal.id, now, now]
-  const prepared = await prepareRecordValues(env, fieldMap, body.values, () => fail(400, 'bad_request', 'A supplied field does not belong to this database'), targetId => authorizeResource(authorization, 'databases', targetId), authorization)
-  for (const column of prepared.columns) { columns.push(column.slot); values.push(column.value) }
-  const placeholders = columns.map(() => '?').join(', ')
-  const guard = recordWriteGuard(databaseId, fields, body.values)
-  let saved: Parameters<typeof databaseItemDto>[0] | undefined
-  try {
-    const results = await env.DB.batch([
-      env.DB.prepare(`INSERT INTO data_items (${columns.join(', ')}) SELECT ${placeholders} WHERE ${guard.sql} RETURNING *,database_id AS databaseId,created_by AS createdBy,created_at AS createdAt,updated_at AS updatedAt`).bind(...values, ...guard.values),
-      ...linkStatements(env, id, prepared.links, now),
-      ...(body.requestId ? [env.DB.prepare('INSERT INTO data_record_requests(principal_id,database_id,request_id,record_id,body_hash) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM data_items WHERE id=?)')
-        .bind(authorization.principal.id, databaseId, body.requestId, id, bodyHash, id)] : []),
-    ])
-    saved = results[0]?.results?.[0] as typeof saved
+  const prepared = await prepareRecordValues(env, new Map(fields.map(f => [f.id, f])), body.values,
+    () => fail(400, 'bad_request', 'Unknown field'), target => authorizeResource(authorization, 'databases', target), authorization)
+  const digest = body.requestId ? await recordDigest(body) : undefined
+  const db = await openTable(env, databaseId, fields)
+  const receipt = await db.append(databaseId, {
+    actor: authorization.principal.id, now: nowIso(), key: body.requestId ? 'row:' + body.requestId : undefined, digest,
+    rows: [{ title: body.title, ...rowValues(prepared) }],
+  })
+  if ('conflict' in receipt) fail(409, 'request_conflict', 'This request ID was already used for different values')
+  const id = receipt.ids[0]!
+  if (receipt.replay && !await detachedTable(env, id)) {
+    const current = await requireItem(env, authorization, id)
+    if (current.databaseId !== databaseId) fail(409, 'record_moved', 'Record moved to another table')
   }
-  catch (error) { const committed = await replay(); if (committed) return committed; throw error }
-  if (!saved) fail(409, 'schema_changed', 'The Database or its fields changed. Reload before retrying.')
-  await writeAudit(env, { serverId: authorization.serverId, actorId: authorization.principal.id, action: 'database_item.create', targetType: 'database_item', targetId: id, meta: { databaseId, title: body.title }, authorization })
-  void signalDataChanged(env, 'item', id, databaseId)
-  return databaseItemDto(saved, fields, new Map(prepared.links.map(link => [link.field.id, link.targetIds])))
+  const item = await loadDatabaseItem(env, id)
+  if (!item) fail(409, 'record_removed', 'The record created by this request was removed')
+  if (!receipt.replay) void signalDataChanged(env, 'item', id, databaseId)
+  return item
 }
+
+export function recordDigest(body: z.output<typeof createRecordSchema>) {
+  return sha256Hex(JSON.stringify([body.title, Object.entries(body.values).sort()]))
+}
+
+export function rowValues(prepared: PreparedRecordValues) {
+  return {
+    values: Object.fromEntries(prepared.columns.map(c => [c.id, c.value])),
+    relations: Object.fromEntries(prepared.links.map(link => [link.field.id, link.targetIds])),
+  }
+}
+
 export async function updateRecord(env: ZugoidEnv, authorization: AuthorizationContext, id: string, input: z.input<typeof updateRecordSchema>) {
   authorize(authorization, ServerAction.writeRecords)
   const body = updateRecordSchema.parse(input)
+  const table = await detachedTable(env, id)
+  if (table) {
+    authorizeResource(authorization, 'databases', table)
+    await requireDatabase(env, table, true, authorization)
+    const fields = await databaseFieldsFor(env, table)
+    const prepared = await prepareRecordValues(env, new Map(fields.map(f => [f.id, f])), body.values ?? {},
+      () => fail(400, 'bad_request', 'Unknown field'), target => authorizeResource(authorization, 'databases', target), authorization)
+    const db = await openTable(env, table, fields)
+    const row = await db.edit(table, { id, version: body.version, title: body.title, position: body.position,
+      actor: authorization.principal.id, now: nowIso(), ...rowValues(prepared) })
+    if (!row) fail(409, 'stale_record', 'Record changed or removed. Reload before editing.')
+    void signalDataChanged(env, 'item', id, table)
+    return storedItemDto(row, fields)
+  }
   await requireItem(env, authorization, id, true)
   const item = await requireDatabaseItem(env, id, authorization)
   authorizeResource(authorization, 'databases', item.databaseId)
@@ -109,7 +112,15 @@ export async function updateRecord(env: ZugoidEnv, authorization: AuthorizationC
   if (body.title !== undefined) { assignments.push('title = ?'); values.push(body.title) }
   if (body.position !== undefined) { assignments.push('position = ?'); values.push(body.position) }
   const prepared = await prepareRecordValues(env, fieldMap, body.values ?? {}, () => fail(400, 'bad_request', 'A supplied field does not belong to this database'), targetId => authorizeResource(authorization, 'databases', targetId), authorization)
-  for (const column of prepared.columns) { assignments.push(`${column.slot} = ?`); values.push(column.value) }
+  const previous = await storedValues(env, item.databaseId, id)
+  const relations = new Map<string, string[]>(Object.entries(JSON.parse(String(previous?.relations ?? '{}'))))
+  const patch: Record<string, string[]> = {}
+  const linksForPages = prepared.links.map(link => {
+    if (!relations.has(link.field.id) && !link.targetIds.some(rowTable)) return link
+    relations.set(link.field.id, link.targetIds)
+    patch[link.field.id] = link.targetIds
+    return { ...link, targetIds: [] }
+  })
   const guard = recordWriteGuard(item.databaseId, fields, body.values ?? {})
   const results = await env.DB.batch([
     env.DB.prepare(
@@ -117,7 +128,8 @@ export async function updateRecord(env: ZugoidEnv, authorization: AuthorizationC
      RETURNING *, database_id as databaseId, created_by as createdBy,
      created_at as createdAt, updated_at as updatedAt`,
     ).bind(...values, id, body.version, ...guard.values),
-    ...linkStatements(env, id, prepared.links, now, mutationId),
+    ...propertyPatch(env, item.databaseId, id, prepared.columns, mutationId, Object.keys(patch).length ? patch : undefined),
+    ...linkStatements(env, id, linksForPages, now, mutationId),
     env.DB.prepare('SELECT field_id as fieldId, target_item_id as targetId FROM database_item_links WHERE item_id = ? ORDER BY position, created_at').bind(id),
   ])
   const updated = results[0]?.results?.[0] as Parameters<typeof databaseItemDto>[0] | undefined
@@ -129,6 +141,9 @@ export async function updateRecord(env: ZugoidEnv, authorization: AuthorizationC
     const link = row as { fieldId: string; targetId: string }
     links.set(link.fieldId, [...links.get(link.fieldId) ?? [], link.targetId])
   }
+  for (const [field, ids] of relations) links.set(field, ids)
+  await openTable(env, item.databaseId)
   void signalDataChanged(env, 'item', id, item.databaseId)
-  return databaseItemDto(updated, fields, links)
+  const properties = Object.fromEntries(prepared.columns.map(column => [fieldColumn(column.id), column.value]))
+  return databaseItemDto({ ...previous, ...updated, ...properties }, fields, links)
 }

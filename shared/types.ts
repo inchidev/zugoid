@@ -230,6 +230,7 @@ export type DatabaseItemDTO = {
 }
 
 export type DatabaseDTO = {
+  storeId?: string
   id: string
   name: string
   position: number
@@ -369,7 +370,7 @@ export type CanvasSummaryDTO = Omit<CanvasDTO, 'nodes' | 'edges'> & {
   nodeCount: number
 }
 
-export type DatabaseSummaryDTO = Pick<DatabaseDTO, 'id' | 'name' | 'archivedAt'> & {
+export type DatabaseSummaryDTO = Pick<DatabaseDTO, 'id' | 'storeId' | 'name' | 'archivedAt'> & {
   itemCount: number
   views: DatabaseViewSummaryDTO[]
 }

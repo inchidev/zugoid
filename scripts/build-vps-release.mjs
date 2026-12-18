@@ -12,6 +12,8 @@ export async function buildVpsRelease({ root = resolve(import.meta.dirname, '..'
   for (const [asset, source] of Object.entries({ 'zugoid-compose.yml': 'docker-compose.workerd.yml', 'compose.vps.yml': 'compose.vps.yml', Caddyfile: 'Caddyfile', 'Caddyfile.vps': 'Caddyfile.vps' })) files[asset] = await readFile(resolve(root, 'self-host', source))
   const pins = Object.entries(files).map(([name, bytes]) => `${digest(bytes)}  ${name}`).join('\n')
   let script = await readFile(resolve(root, 'self-host/install/install.sh'), 'utf8')
+  const capture = await readFile(resolve(root, 'self-host/install/online-backup.py'), 'utf8')
+  script = script.replace('@@ONLINE_BACKUP@@', () => capture.trimEnd())
   for (const [key, value] of Object.entries({ VERSION: version, COMMIT: commit, RUNTIME_SHA256: digest(await readFile(runtime)), ASSET_PINS: pins })) script = script.replaceAll(`@@${key}@@`, value)
   if (script.includes('@@')) throw new Error('Unresolved VPS installer template')
   await mkdir(directory, { recursive: true })

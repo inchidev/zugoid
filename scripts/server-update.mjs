@@ -29,7 +29,7 @@ async function tableHash(readPage) {
 const objectPath = (bucket, key) => `/r2/buckets/${encodeURIComponent(bucket)}/objects/${key.split('/').map(encodeURIComponent).join('/')}`
 
 /** Verify the persisted archive from disk, with bounded memory for file payloads. */
-export async function verifyUpdateArchive(path, receipt, serverId) {
+export async function verifyUpdateArchive(path, receipt, serverId, checkpoint) {
   const hash = createHash('sha256'); let bytes = 0
   for await (const chunk of createReadStream(path)) { hash.update(chunk); bytes += chunk.length }
   assert.equal(bytes, receipt.sizeBytes); assert.equal(hash.digest('hex'), receipt.sha256)
@@ -50,6 +50,22 @@ export async function verifyUpdateArchive(path, receipt, serverId) {
       return value.toString()
     }
     const summary = JSON.parse(await text('summary.json'))
+    if (checkpoint) {
+      const manifest = JSON.parse(await text('manifest.json'))
+      assert.equal(manifest.schemaVersion, 2)
+      assert.deepEqual(manifest.update, checkpoint)
+      assert.equal(checkpoint.serverId, serverId)
+      assert.equal(summary.scope, checkpoint.scope)
+      assert.equal(summary.r2Objects, 0)
+      assert.equal(summary.r2Bytes, 0)
+      assert.ok(![...entries.keys()].some(name => /^(data|r2)\//.test(name)))
+      if (checkpoint.scope === 'code') {
+        assert.equal(summary.tables, 0)
+        assert.equal(summary.databaseRows, 0)
+        assert.ok(![...entries.keys()].some(name => name.startsWith('database/')))
+        return { fingerprints: [], objects: [] }
+      }
+    } else assert.ok(!receipt.scope || receipt.scope === 'full')
     restored.exec('PRAGMA foreign_keys=ON; BEGIN;')
     for (const name of [...entries.keys()].filter(n => /^database\/.*\.sql$/.test(n)).sort()) restored.exec(await text(name))
     restored.exec('COMMIT;')
@@ -78,6 +94,36 @@ export async function verifyUpdateArchive(path, receipt, serverId) {
     }
     return { fingerprints, objects }
   } finally { restored.close(); await file.close(); await rm(databasePath, { force: true }) }
+}
+
+export async function verifyUpdateSnapshot(job, receipt, installed, read, installerCheckpoint) {
+  const serverId = job.serverId
+  assert.equal(receipt.format, 'incremental-v1')
+  const prefix = 'servers/' + serverId + '/incremental/v1/snapshots/'
+  assert.ok(receipt.key.startsWith(prefix))
+  assert.match(receipt.key.slice(prefix.length), /^\d{17}-[a-f0-9-]{36}(-code|-core)?\.json$/)
+  const saved = await read(receipt.key)
+  assert.ok(saved.ok)
+  const bytes = Buffer.from(await saved.arrayBuffer())
+  assert.equal(receipt.sizeBytes, bytes.length)
+  assert.equal(receipt.sha256, digest(bytes))
+  const signed = JSON.parse(bytes.toString())
+  assert.match(signed.mac, /^[A-Za-z0-9+/]{43}=$/)
+  const root = JSON.parse(signed.payload)
+  assert.equal(root.createdAt, receipt.createdAt)
+  assert.equal(root.core.pages.length + root.core.tail.length > 0, receipt.scope !== 'code')
+  if (receipt.scope !== 'full') assert.equal(root.files.length + root.databases.length, 0)
+  assert.equal(root.format, 1)
+  assert.equal(root.serverId, serverId)
+  assert.equal(root.version, installed)
+  assert.equal(prefix + root.id + '.json', receipt.key)
+  const checkpoint = receipt.scope === 'full' ? {
+    scope: 'full', requestId: job.id, serverId, sourceVersion: installed, targetVersion: job.targetVersion,
+  } : await installerCheckpoint(job, installed)
+  assert.ok(checkpoint)
+  assert.equal(receipt.scope, checkpoint.scope)
+  assert.deepEqual(root.update, { ...checkpoint, requestedAt: job.createdAt })
+  return { ...receipt, verified: true }
 }
 
 export async function runPendingServerUpdate({ token, accountId, workerName, origin }) {
@@ -124,8 +170,8 @@ export async function runPendingServerUpdate({ token, accountId, workerName, ori
   // Pre-feature Servers are unchanged until an operator first adopts the migration/runtime.
   if (!(await query("SELECT name FROM sqlite_master WHERE type='table' AND name='server_update_control'")).length) return false
   const bundlePath = resolve('.deployment/builds/update-state.mjs')
-  await build({ stdin: { contents: `export * from './shared/server-updates.ts';export * from './shared/server-update-runner.ts';export * from './shared/server-update-store.ts'`, resolveDir: process.cwd() }, outfile: bundlePath, bundle: true, platform: 'node', format: 'esm', target: 'node24' })
-  const { executeServerUpdate, createUpdateStore } = await import(pathToFileURL(bundlePath).href)
+  await build({ stdin: { contents: `export * from './server/utils/update-checkpoint.ts';export * from './shared/server-updates.ts';export * from './shared/server-update-runner.ts';export * from './shared/server-update-store.ts'`, resolveDir: process.cwd() }, outfile: bundlePath, bundle: true, platform: 'node', format: 'esm', target: 'node24' })
+  const { executeServerUpdate, createUpdateStore, installerCheckpoint } = await import(pathToFileURL(bundlePath).href)
   const store = createUpdateStore(query)
   const corePath = resolve('.deployment/builds/deployment-core.mjs')
   await build({ entryPoints: ['packages/deployment-core/src/index.ts'], outfile: corePath, bundle: true, platform: 'node', format: 'esm', target: 'node24' })
@@ -156,18 +202,34 @@ export async function runPendingServerUpdate({ token, accountId, workerName, ori
     },
     async backup(job) {
       const record = (await store.read()).value
-      const result = await fetch(`${origin}/api/servers/${serverId}/updates/backup`, { method: 'POST', headers: { Authorization: `Bearer ${record.backupToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ requestId: job.id, buildId: process.env.WORKERS_CI_BUILD_UUID }), redirect: 'error', signal: AbortSignal.timeout(30 * 60 * 1000) })
-      assert.ok(result.ok, 'Pre-update backup did not finish')
-      const receipt = (await result.json()).backup
-      assert.equal(receipt.bucket, backups); assert.ok(receipt.key.startsWith(`servers/${serverId}/pre-update/${job.id}/`))
+      let receipt
+      for (;;) {
+        const result = await fetch(origin + '/api/servers/' + serverId + '/updates/backup', {
+          method: 'POST', headers: { Authorization: 'Bearer ' + record.backupToken, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ requestId: job.id, checkpointVersion: job.backupProtocol === 3 ? 3 : 2, buildId: process.env.WORKERS_CI_BUILD_UUID }),
+          redirect: 'error', signal: AbortSignal.timeout(30 * 60 * 1000),
+        })
+        assert.ok(result.ok, 'Pre-update backup did not finish')
+        const body = await result.json()
+        if (job.backupProtocol !== 3 || !body.pending) { receipt = body.backup; break }
+        await new Promise(resolve => setTimeout(resolve, 5000))
+      }
+      assert.equal(receipt.bucket, backups)
+      if (job.backupProtocol === 3) {
+        return verifyUpdateSnapshot(job, receipt, before.version, key => raw(objectPath(backups, key)), installerCheckpoint)
+      }
+      // Only jobs created by previously published Servers use the old protocol.
+      assert.ok(receipt.key.startsWith('servers/' + serverId + '/pre-update/' + job.id + '/'))
       const directory = await mkdtemp(resolve(tmpdir(), 'zugoid-update-'))
       try {
         const saved = await raw(objectPath(backups, receipt.key)); assert.ok(saved.ok && saved.body)
         const file = resolve(directory, 'backup.tar')
         await pipeline(Readable.fromWeb(saved.body), createWriteStream(file, { mode: 0o600 }))
-        snapshot = await verifyUpdateArchive(file, receipt, serverId)
+        const checkpoint = receipt.scope && receipt.scope !== 'full' ? await installerCheckpoint(job, before.version) : undefined
+        if (checkpoint) assert.equal(receipt.scope, checkpoint.scope)
+        snapshot = await verifyUpdateArchive(file, receipt, serverId, checkpoint)
         for (const table of snapshot.fingerprints) assert.equal(await tableHash(offset => query(table.sql + offset)), table.sha256, 'Server data changed during backup; retry when activity is lower')
-        assert.equal(fingerprint(await fileInventory()), fingerprint(snapshot.objects), 'Files changed during backup; retry when activity is lower')
+        if (!checkpoint) assert.equal(fingerprint(await fileInventory()), fingerprint(snapshot.objects), 'Files changed during backup; retry when activity is lower')
         console.log(JSON.stringify({ step: 'backup-verified', serverId, key: receipt.key, sizeBytes: receipt.sizeBytes, sha256: receipt.sha256 }))
         return { ...receipt, verified: true }
       } finally { await rm(directory, { recursive: true, force: true }) }

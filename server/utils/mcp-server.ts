@@ -159,7 +159,7 @@ export function createZugoidMcpServer({ env, principal, schedule, origin = '' }:
   }, async () => dataResult(async () => ({ tables: await listAuthorizedTables(env, principal.authorization) })))
 
   if (!toolPaused('create_table')) tool('create_table', {
-    description: 'Create a table and typed fields. Requires the data:manage scope, role permission and unrestricted table creation.',
+    description: 'Create a table and typed fields. Pass storeId from list_tables for a sibling table or omit it for a new database. Requires the data:manage scope, role permission and unrestricted table creation.',
     inputSchema: createTableSchema.shape,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, async input => dataResult(async () => ({ database: await createTable(env, principal.authorization, input) })))
@@ -180,7 +180,7 @@ export function createZugoidMcpServer({ env, principal, schedule, origin = '' }:
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, async ({ recordId, ...input }) => dataResult(async () => ({ item: await updateRecord(env, principal.authorization, recordId, input) })))
 
-  tool('bulk_create_records', { description: 'Preview or create up to 50 authorized records with per-row results. Keep requestId stable on retries. Requires data:write.', inputSchema: bulkRecordsSchema.shape, annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false } }, async input => dataResult(() => bulkCreateRecords(env, principal.authorization, input)))
+  tool('bulk_create_records', { description: 'Preview or create up to 50 records with individual requestIds. For an atomic batch of up to 1000 use one stable batchId and omit row requestIds. Requires data:write.', inputSchema: bulkRecordsSchema.shape, annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false } }, async input => dataResult(() => bulkCreateRecords(env, principal.authorization, input)))
   tool('search_data', { description: 'Search Data names and document content within current scopes and resource grants.', inputSchema: { query: z.string().min(2).max(200) }, annotations: { readOnlyHint: true, openWorldHint: false } }, async ({ query }) => dataResult(async () => ({ hits: await searchData(env, principal.authorization, query) })))
   tool('list_data_trash', { description: 'List recoverable Data you may manage. Requires data:manage.', inputSchema: {}, annotations: { readOnlyHint: true, openWorldHint: false } }, async () => dataResult(async () => ({ entries: await listDataTrash(env, principal.authorization) })))
   for (const action of ['trash', 'restore'] as const) tool(`${action}_data`, { description: `${action === 'trash' ? 'Move to Trash' : 'Restore'} an authorized Data resource. Requires data:manage and Manage data. Permanent purge is human-only.`, inputSchema: { type: z.enum(DataTrashTypes), id: z.string().min(1) }, annotations: { readOnlyHint: false, destructiveHint: action === 'trash', idempotentHint: true, openWorldHint: false } }, async ({ type, id }) => dataResult(() => changeDataTrash(env, principal.authorization, type, id, action)))

@@ -93,8 +93,15 @@ export async function getItem(env: ZugoidEnv, auth: AuthorizationContext, id: st
     listItems(env, auth, id),
     listItemAttachments(env, id),
   ])
+  const links = item.databaseId ? await loadItemLinks(env, [id]) : new Map()
+  if (record) for (const field of fields) {
+    const ids = record.values[field.id]
+    if (field.type !== 'relation' || !Array.isArray(ids)) continue
+    if (!links.has(id)) links.set(id, new Map())
+    links.get(id)!.set(field.id, ids)
+  }
   const linked = item.databaseId
-    ? await loadLinkedRecords(env, await loadItemLinks(env, [id]), (db) => resourceAllowed(auth, 'databases', db), auth)
+    ? await loadLinkedRecords(env, links, (db) => resourceAllowed(auth, 'databases', db), auth)
     : {}
   return { ...item, linked, fields: fields.map(databaseFieldDto), values: record?.values ?? {}, children, attachments }
 }

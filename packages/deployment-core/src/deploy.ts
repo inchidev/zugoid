@@ -219,6 +219,15 @@ async function ensureKv(client: Cloudflare, accountId: string, title: string) {
   return (await client.kv.namespaces.create({ account_id: accountId, title })).id
 }
 
+// This namespace belongs to retained backups. Never reuse TICKETS, which
+// can be deleted with a Server. The same UUID survives a change of Worker.
+export async function recoveryKeyBinding(client: Cloudflare, accountId: string, serverId: string) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(serverId))
+    throw createError({ statusCode: 409, statusMessage: 'Missing Server UUID for backup recovery' })
+  const namespace_id = await ensureKv(client, accountId, 'zugoid-' + serverId + '-recovery')
+  return { type: 'kv_namespace', name: 'RECOVERY_KEYS', namespace_id }
+}
+
 export async function provisionServerStorage(client: Cloudflare, request: Pick<DeployRequest, 'accountId' | 'serverId' | 'workerName' | 'filesEnabled'>, existing: Pick<ExistingWorker, 'exists' | 'databaseId' | 'bucketName' | 'kvId'>) {
   const prefix = request.serverId ? `zugoid-${request.serverId}` : request.workerName
   const [databaseId, bucketName, kvId] = existing.exists
@@ -535,6 +544,8 @@ async function uploadWorker(
         ...manifest.durableObjects.map(item => ({ type: 'durable_object_namespace', name: item.binding, class_name: item.className })),
       ]
   if (backupBucketName) bindings.push({ type: 'r2_bucket', name: 'BACKUPS', bucket_name: backupBucketName })
+  if (backupBucketName && resources.bucketName && manifest.capabilities?.includes('account-recovery-kv-v1') && !bindings.some(binding => binding.name === 'RECOVERY_KEYS'))
+    bindings.push(await recoveryKeyBinding(await cloudflareClient(accessToken), accountId, request.serverId))
   if (resources.bucketName) bindings.push({ type: 'r2_bucket', name: 'FILES', bucket_name: resources.bucketName })
   if (access) {
     bindings.push(
@@ -592,7 +603,7 @@ export function serverBackupBucketName(
 export function updateWorkerBindings(
   current: ExistingWorkerBinding[],
   manifest: InstallerReleaseManifest,
-  options: { minimal?: boolean, accountId?: string, publicOrigin?: string, authMode?: 'access' | 'builtin' } = {},
+  options: { minimal?: boolean, accountId?: string, publicOrigin?: string, authMode?: 'access' | 'builtin', recovery?: Awaited<ReturnType<typeof recoveryKeyBinding>> } = {},
 ) {
   const replaced = new Set([
     'ASSETS',
@@ -606,6 +617,7 @@ export function updateWorkerBindings(
     .filter(binding => binding.name && !replaced.has(binding.name))
     .map(binding => ({ type: 'inherit', name: binding.name }))
   const currentNames = new Set(current.map(binding => binding.name))
+  if (options.recovery && !currentNames.has('RECOVERY_KEYS')) bindings.push(options.recovery)
   if (!currentNames.has('PUBLIC_ORIGIN') && options.publicOrigin) {
     bindings.push({ type: 'plain_text', name: 'PUBLIC_ORIGIN', text: options.publicOrigin })
   }
@@ -678,6 +690,14 @@ export async function deployZugoidUpdate(
     throw createError({ statusCode: 409, statusMessage: 'Existing Zugoid server is incomplete' })
   }
 
+  let recovery: Awaited<ReturnType<typeof recoveryKeyBinding>> | undefined
+  if (existing.backupBucketName && existing.bucketName && release.manifest.capabilities?.includes('account-recovery-kv-v1')
+      && !existing.bindings.some(binding => binding.name === 'RECOVERY_KEYS')) {
+    const [identity] = await cloudflareApi<Array<{ results: { id: string }[] }>>(accessToken,
+      '/accounts/' + accountId + '/d1/database/' + existing.databaseId + '/query',
+      { method: 'POST', body: JSON.stringify({ sql: 'SELECT id FROM server_identity WHERE singleton=1' }) })
+    recovery = await recoveryKeyBinding(client, accountId, identity?.results[0]?.id ?? '')
+  }
   const appliedMigrations = await applyD1Migrations(accessToken, accountId, existing.databaseId, release.assets)
   await migrateLegacyBindings(accessToken, accountId, existing.databaseId, workerName, existing.bindings)
   const assetsJwt = await uploadAssets(accessToken, accountId, workerName, release.assets)
@@ -690,6 +710,7 @@ export async function deployZugoidUpdate(
     compatibility_date: release.manifest.compatibilityDate,
     compatibility_flags: [...new Set([...release.manifest.compatibilityFlags, 'global_fetch_strictly_public'])],
     bindings: updateWorkerBindings(existing.bindings, release.manifest, {
+      recovery,
       accountId,
       publicOrigin: origin,
       authMode: existing.authMode,
@@ -708,6 +729,7 @@ export async function deployZugoidUpdate(
   let current = existing
   for (let attempt = 0; ; attempt++) {
     metadata.bindings = updateWorkerBindings(current.bindings!, release.manifest, {
+      recovery,
       accountId,
       publicOrigin: origin,
       authMode: existing.authMode,
@@ -752,6 +774,7 @@ export async function deployZugoidUpdate(
     const runtimeMigration = existing.bindings.some(binding => binding.name && runtimeMigratedBindings.has(binding.name))
     if (runtimeMigration) {
       metadata.bindings = updateWorkerBindings(current.bindings!, release.manifest, {
+        recovery,
         minimal: true,
         accountId,
         publicOrigin: origin,

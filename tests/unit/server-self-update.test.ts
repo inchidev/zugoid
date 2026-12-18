@@ -1,5 +1,6 @@
+import { archiveKey, signPart } from '../../shared/data-archive-signature'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { emptyUpdateRecord, type ServerUpdateRecord } from '../../shared/server-updates'
+import { emptyUpdateRecord, type ServerUpdateRecord, type SnapshotUpdate } from '../../shared/server-updates'
 
 const state = vi.hoisted(() => ({ record: null as unknown as ServerUpdateRecord, revision: 0, version: '0.3.1', upload: vi.fn(), verify: vi.fn() }))
 vi.mock('../../server/utils/server-updates', () => ({
@@ -15,23 +16,20 @@ vi.mock('../../server/utils/db', () => ({ ensureMigrated: async () => true }))
 vi.mock('../../server/utils/cloudflare-account-access', () => ({ cloudflareAccessToken: async () => ({ token: 'cf-token', accountId: 'a'.repeat(32) }) }))
 vi.mock('../../packages/deployment-core/src/installer', () => ({ updateZugoid: (...args: unknown[]) => state.upload(...args) }))
 vi.mock('../../packages/deployment-core/src/release', () => ({ verifyPublishedRelease: (...args: unknown[]) => state.verify(...args) }))
-vi.mock('../../server/utils/server-backup', () => ({ createServerBackup: () => new Blob(['archive']).stream() }))
-
 const { advanceSelfUpdate } = await import('../../server/utils/server-self-update')
-const backups = new Map<string, Uint8Array>()
+const backups = new Map<string, Uint8Array<ArrayBuffer>>()
+const start = vi.fn(async (update: SnapshotUpdate) => {
+  const id = 'snapshot-id'
+  const signed = await signPart(await archiveKey('secret'), 'snapshot:server-id:' + id, -2,
+    JSON.stringify({ format: 1, id, serverId: update.serverId, version: state.version, createdAt: update.requestedAt, update }))
+  backups.set('servers/server-id/incremental/v1/snapshots/' + id + '.json', new TextEncoder().encode(JSON.stringify(signed)))
+  return { id, phase: 'complete' } as { id: string; phase: string }
+})
 const env = {
   DB: { prepare: () => ({ bind: () => ({ first: async () => null }) }) },
-  BACKUPS: {
-    createMultipartUpload: async (key: string) => {
-      const parts: Uint8Array[] = []
-      return {
-        uploadPart: async (partNumber: number, bytes: Uint8Array) => { parts.push(bytes.slice()); return { partNumber, etag: String(partNumber) } },
-        complete: async () => { backups.set(key, new Uint8Array(await new Blob(parts).arrayBuffer())) },
-        abort: async () => {},
-      }
-    },
-    get: async (key: string) => { const bytes = backups.get(key); return bytes ? { size: bytes.byteLength, body: new Blob([bytes]).stream() } : null },
-  },
+  AUTH_SECRET: 'secret',
+  SERVER_DO: { getByName: () => ({ startUpdateSnapshot: start }) },
+  BACKUPS: { get: async (key: string) => backups.has(key) ? new Response(backups.get(key)) : null },
 } as never
 const counters = new Map<string, number>()
 const runner = { attempts: { get: async (key: string) => counters.get(key), put: async (key: string, value: number) => { counters.set(key, value) } }, watchdog: vi.fn(async () => {}) }
@@ -64,11 +62,48 @@ it('stops before deployment when the release cannot be verified', async () => {
 })
 
 it('asks for attention after a failed upload and never runs installer jobs', async () => {
-  state.record.job!.stage = 'updating'
+  expect(await advanceSelfUpdate(env, runner)).toBe(0)
   state.upload.mockRejectedValue(new Error('Cloudflare upload failed'))
   expect(await advanceSelfUpdate(env, runner)).toBeNull()
   expect(state.record.job).toMatchObject({ stage: 'attention', error: 'Cloudflare upload failed' })
   state.record.job = { ...state.record.job!, stage: 'updating', buildId: '22222222-2222-4222-8222-222222222222' }
   expect(await advanceSelfUpdate(env, runner)).toBeNull()
   expect(state.upload).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  ['code', 'a', 'b'],
+  ['core', 'c', 'b'],
+  ['full', 'a', 'c'],
+  ['full', 'bad', 'b'],
+])('selects %s using both verified release contracts (%s, %s)', async (scope, core, storage) => {
+  const release = (core: string, storage: string) => ({ checksum: 'f'.repeat(64), storage: { version: 1, core: core.repeat(64), storage: storage.repeat(64) } })
+  state.verify.mockResolvedValueOnce(release('a', 'b')).mockResolvedValueOnce(release(core, storage))
+  expect(await advanceSelfUpdate(env, runner)).toBe(0)
+  expect(state.verify).toHaveBeenCalledWith('0.3.1')
+  expect(state.record.job?.backup).toMatchObject({ scope, verified: true })
+})
+
+it('falls back to full when the old manifest cannot be verified', async () => {
+  state.verify.mockResolvedValueOnce({ storage: { version: 1, core: 'a'.repeat(64), storage: 'b'.repeat(64) } }).mockRejectedValueOnce(new Error('missing'))
+  expect(await advanceSelfUpdate(env, runner)).toBe(0)
+  expect(state.record.job?.backup?.scope).toBe('full')
+})
+
+it('waits through alarms and rejects a changed root before upload', async () => {
+  start.mockResolvedValueOnce({ id: 'pending', phase: 'files' })
+  expect(await advanceSelfUpdate(env, runner)).toBe(5000)
+  expect(state.record.job?.stage).toBe('backing_up')
+  expect(await advanceSelfUpdate(env, runner)).toBe(0)
+  expect(state.verify).toHaveBeenCalledTimes(1)
+  backups.set(state.record.job!.backup!.key, new Uint8Array([1]))
+  expect(await advanceSelfUpdate(env, runner)).toBeNull()
+  expect(state.upload).not.toHaveBeenCalled()
+})
+
+it('stops on a failed snapshot without attempting a TAR', async () => {
+  start.mockResolvedValueOnce({ id: 'broken', phase: 'failed' })
+  expect(await advanceSelfUpdate(env, runner)).toBeNull()
+  expect(state.record.job?.stage).toBe('failed')
+  expect(state.upload).not.toHaveBeenCalled()
 })

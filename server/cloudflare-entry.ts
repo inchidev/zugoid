@@ -1,9 +1,7 @@
-import { fileStorage } from '../shared/file-storage'
+import { installerRecovery, recoveryLocked } from '../workers/installer-recovery'
 import { getServerId } from '../shared/server-id'
+import { snapshotStub } from '../shared/snapshots'
 import { PORTAL_SOCKET_PATH } from '../shared/portal'
-import { createStorageBackup } from '../shared/storage-backup'
-import { uploadBackupToR2 } from '../shared/r2-backup'
-import { version } from '../package.json'
 import './shims/create-task-guard'
 import '#nitro-internal-pollyfills'
 import { useNitroApp } from 'nitropack/runtime'
@@ -24,6 +22,7 @@ export { NotificationDurableObject } from '../workers/notification-do'
 export { ZugoidAgent } from '../workers/zugoid-agent'
 export { AgentRunDurableObject } from '../workers/agent-run-do'
 export { AgentScheduleDurableObject } from '../workers/agent-schedule-do'
+export { DataDurableObject } from '../workers/data-do'
 export { PortalDurableObject } from '../workers/portal-do'
 export { AgentComputeDurableObject } from '../workers/agent-compute'
 export { AgentOutbound } from '../workers/agent-outbound'
@@ -34,6 +33,10 @@ const REQUEST_STALL_LOG_MS = 90_000
 
 export default {
   async fetch(incoming: Request, env: ZugoidEnv, context: ExecutionContext): Promise<Response> {
+    if (env.ZUGOID_RECOVERY) {
+      const gated = await installerRecovery(incoming, env)
+      if (gated) return gated
+    }
     const request = servedRequest(incoming, env)
     const url = new URL(request.url)
     const gateway = url.pathname.match(AGENT_GATEWAY_PATH)
@@ -95,9 +98,11 @@ export default {
     return timed
   },
   async email(message: ForwardableEmailMessage, env: ZugoidEnv): Promise<void> {
+    if (env.ZUGOID_RECOVERY && await recoveryLocked(env)) throw new Error('Recovery in progress')
     await routeServerEmail(message, env)
   },
   async scheduled(_controller: ScheduledController, env: ZugoidEnv, _context: ExecutionContext): Promise<void> {
+    if (env.ZUGOID_RECOVERY && await recoveryLocked(env)) return
     await runScheduled(env)
   },
 }
@@ -108,8 +113,7 @@ async function runScheduled(env: ZugoidEnv): Promise<void> {
   try { await renewCloudflareAccess(env) }
   catch (error) { console.warn('cloudflare.access.renew_failed', { code: (error as { data?: { error?: { code?: string } } })?.data?.error?.code ?? 'unknown' }) }
   if (env.BACKUPS && (env.FILES || env.TICKETS)) {
-    const createdAt = new Date().toISOString()
-    await uploadBackupToR2(env.BACKUPS, `servers/${await getServerId(env.DB)}/${createdAt.replaceAll(':', '-')}.tar`, createStorageBackup(env.DB, fileStorage(env), createdAt, version))
+    await snapshotStub(env).startSnapshot()
   }
 }
 

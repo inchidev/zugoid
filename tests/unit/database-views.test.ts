@@ -1,29 +1,9 @@
+import { dataEnv } from '../helpers/data-env'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
 import { defaultDatabaseViewConfig } from '../../shared/database'
 import { INIT_SQL } from '../../server/utils/db'
 import { loadDatabasePage, normalizeDatabaseViewConfig, validCalendarRange } from '../../server/utils/database-views'
-
-function d1(sqlite: DatabaseSync): D1Database {
-  function prepare(sql: string) {
-    let values: unknown[] = []
-    const statement = {
-      bind(...next: unknown[]) { values = next; return statement },
-      async first<T>() { return sqlite.prepare(sql).get(...values) as T | null },
-      async all<T>() { return { results: sqlite.prepare(sql).all(...values) as T[] } },
-      async run() { sqlite.prepare(sql).run(...values); return { success: true } },
-    }
-    return statement
-  }
-  return {
-    prepare,
-    async batch(statements: Array<ReturnType<typeof prepare>>) {
-      const results = []
-      for (const statement of statements) results.push(await statement.all())
-      return results
-    },
-  } as unknown as D1Database
-}
 
 function fixture() {
   const sqlite = new DatabaseSync(':memory:')
@@ -52,16 +32,16 @@ describe('database views', () => {
     sqlite.prepare(`INSERT INTO database_views (id, database_id, name, layout, config_json, position, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)`)
       .run('open', 'leads', 'Open leads', 'list', JSON.stringify(config), 2048, 'owner')
 
-    const page = await loadDatabasePage({ DB: d1(sqlite) } as never, 'leads', { viewId: 'open', page: 1, pageSize: 100 })
+    const page = await loadDatabasePage(dataEnv(sqlite) as never, 'leads', { viewId: 'open', page: 1, pageSize: 100 })
     expect(page.view).toMatchObject({ id: 'open', name: 'Open leads', layout: 'list' })
     expect(page.items.map(item => item.id)).toEqual(['three', 'one'])
     expect(page.total).toBe(2)
     expect(page.items[0]).not.toHaveProperty('select_1')
 
     sqlite.prepare(`INSERT INTO data_items (id, database_id, title, created_by) VALUES ('percent', 'leads', '100% ready', 'owner')`).run()
-    const searched = await loadDatabasePage({ DB: d1(sqlite) } as never, 'leads', { page: 1, pageSize: 100, search: '%' })
+    const searched = await loadDatabasePage(dataEnv(sqlite) as never, 'leads', { page: 1, pageSize: 100, search: '%' })
     expect(searched.items.map(item => item.id)).toEqual(['percent'])
-    await expect(loadDatabasePage({ DB: d1(sqlite) } as never, 'leads', { viewId: 'missing', page: 1, pageSize: 100 })).rejects.toThrow()
+    await expect(loadDatabasePage(dataEnv(sqlite) as never, 'leads', { viewId: 'missing', page: 1, pageSize: 100 })).rejects.toThrow()
     sqlite.close()
   })
 
@@ -114,7 +94,7 @@ describe('database views', () => {
     sqlite.prepare(`INSERT INTO database_views (id, database_id, name, layout, config_json, position, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)`)
       .run('board', 'leads', 'Board', 'board', JSON.stringify(board), 3072, 'owner')
 
-    const calendarPage = await loadDatabasePage({ DB: d1(sqlite) } as never, 'leads', {
+    const calendarPage = await loadDatabasePage(dataEnv(sqlite) as never, 'leads', {
       viewId: 'calendar',
       page: 1,
       pageSize: 100,
@@ -124,7 +104,7 @@ describe('database views', () => {
     expect(calendarPage.items.map(item => item.id)).toEqual(['three', 'two'])
     expect(calendarPage.total).toBe(2)
 
-    const boardPage = await loadDatabasePage({ DB: d1(sqlite) } as never, 'leads', { viewId: 'board', page: 1, pageSize: 1 })
+    const boardPage = await loadDatabasePage(dataEnv(sqlite) as never, 'leads', { viewId: 'board', page: 1, pageSize: 1 })
     expect(boardPage.items).toHaveLength(1)
     expect(boardPage.groupCounts).toEqual({ Open: 2, Won: 1 })
     sqlite.close()

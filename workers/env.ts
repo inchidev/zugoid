@@ -27,6 +27,7 @@ export type ZugoidEnv = {
   AGENT_SCHEDULE_DO?: DurableObjectNamespace
   /** One Durable Object per Portal. Absent on Servers installed before it. */
   PORTAL_DO?: DurableObjectNamespace
+  DATA_DO?: DurableObjectNamespace
   /** A Cloudflare Realtime TURN key for Portals; without it a Server in its own account makes one with its kept access. */
   REALTIME_TURN_KEY_ID?: string
   REALTIME_TURN_KEY_API_TOKEN?: string
@@ -50,6 +51,7 @@ export type ZugoidEnv = {
 
   DB: D1Database
   BACKUPS?: R2Bucket
+  RECOVERY_KEYS?: KVNamespace
   /** Legacy installer binding; the updater removes it after moving to D1. */
   BACKUP_BUCKET_NAME?: string
   FILES?: R2Bucket
@@ -114,6 +116,7 @@ export type ZugoidEnv = {
   LIVEKIT_API_KEY?: string
   LIVEKIT_API_SECRET?: string
   ZUGOID_MANAGED_LIVEKIT?: string
+  ZUGOID_RECOVERY?: string
   AUTH_SECRET?: string
   /** '1' lets a request ask for a Server-Timing header and a request.timing log line (Zugoid-Timing: 1 or a zugoid_timing=1 cookie). */
   SERVER_TIMING?: string

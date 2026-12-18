@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createError } from 'h3'
-import { d1 } from '../helpers/sqlite-d1'
+import { dataEnv } from '../helpers/data-env'
 import { INIT_SQL } from '../../server/utils/db'
 import { createItem } from '../../server/utils/item-service'
 import { readRecords } from '../../server/utils/record-service'
@@ -21,7 +21,7 @@ beforeEach(() => {
     INSERT INTO database_definitions(id,name,created_by) VALUES('table','Table','owner');
     INSERT INTO database_fields(id,database_id,name,type,slot,config_json,created_by) VALUES('done','table','Done','boolean','boolean_1','{}','owner');
     INSERT INTO data_items(id,database_id,title,boolean_1,created_by) VALUES('unset','table','A Unset',NULL,'owner'),('false','table','B False',0,'owner'),('true','table','C True',1,'owner');`)
-  env = { DB: d1(db) } as ZugoidEnv
+  env = dataEnv(db) as ZugoidEnv
 })
 afterEach(() => { db.close(); vi.unstubAllGlobals() })
 it('allows same-title pages with independent identity, including concurrent creates', async () => {

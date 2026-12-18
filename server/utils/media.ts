@@ -1,3 +1,4 @@
+import { trackedFiles } from '../../shared/snapshots'
 import { fileStorage } from '../../shared/file-storage'
 import { newId, nowIso } from '../../shared/ids'
 import {
@@ -190,7 +191,7 @@ export async function completeMultipart(env: ZugoidEnv, member: ServerMembership
   const pending = await pendingUpload(env, member, token)
   const bucket = await requireMultipart(env)
   const upload = bucket.resumeMultipartUpload(pending.key, pending.uploadId)
-  try { await upload.complete([...parts].sort((a, b) => a.partNumber - b.partNumber)) }
+  try { await trackedFiles(env, [pending.key], () => upload.complete([...parts].sort((a, b) => a.partNumber - b.partNumber))) }
   catch { fail(400, 'incomplete_upload', 'Some parts of the file did not arrive. Try it again.') }
   await env.TICKETS.delete(pendingKey(token))
   const stored = await verifyStored(env, pending.key, pending.input.sizeBytes)

@@ -1,3 +1,4 @@
+import { updateStorage } from './update-storage.mjs'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, join, relative, resolve, sep } from 'node:path'
@@ -103,13 +104,14 @@ await writeFile(join(outputDir, assetsName), assetsPayload)
 let factory
 try { const bytes = await readFile(join(root, '.installer/factory/zugoid-factory.json')); factory = { url: `${releaseBaseUrl}/zugoid-factory.json`, sha256: digest('sha256', bytes), size: bytes.length } } catch (error) { if (error.code !== 'ENOENT') throw error }
 const manifest = {
+  updateStorage: await updateStorage(),
   ...(factory ? { factory } : {}),
   schemaVersion: 1,
   version,
   releasedAt: new Date().toISOString(),
   compatibilityDate: '2026-09-28',
   compatibilityFlags: ['nodejs_compat', 'global_fetch_strictly_public'],
-  capabilities: ['cloudflare-access-auth', 'optional-r2', 'basic-kv-storage-v1', 'server-mail-v1', 'zugoid-server-schema-v1', 'factory-unused-repair-v1'],
+  capabilities: ['cloudflare-access-auth', 'optional-r2', 'basic-kv-storage-v1', 'server-mail-v1', 'zugoid-server-schema-v1', 'snapshot-recovery-v1', 'account-recovery-kv-v1', 'factory-unused-repair-v1'],
   worker: {
     url: `${releaseBaseUrl}/${workerName}`,
     sha256: digest('sha256', worker),
@@ -136,6 +138,7 @@ const manifest = {
     { tag: 'v6-lizard-compute', new_sqlite_classes: ['LizardComputeDurableObject'] },
     { tag: 'v7-retire-lizard-compute', deleted_classes: ['LizardComputeDurableObject'] },
     { tag: 'v8-portal', new_sqlite_classes: ['PortalDurableObject'] },
+    { tag: 'v9-data', new_sqlite_classes: ['DataDurableObject'] },
   ],
   durableObjects: [
     { binding: 'CHANNEL_DO', className: 'ChannelDurableObject', migration: 'v1' },
@@ -145,6 +148,7 @@ const manifest = {
     { binding: 'AGENT_DO', className: 'ZugoidAgent', migration: 'v1' },
     { binding: 'AGENT_RUN_DO', className: 'AgentRunDurableObject', migration: 'v2-agent-runs' },
     { binding: 'AGENT_SCHEDULE_DO', className: 'AgentScheduleDurableObject', migration: 'v3-agent-schedules' },
+    { binding: 'DATA_DO', className: 'DataDurableObject', migration: 'v9-data' },
     { binding: 'PORTAL_DO', className: 'PortalDurableObject', migration: 'v8-portal' },
   ],
 

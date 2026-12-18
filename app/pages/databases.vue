@@ -5,11 +5,11 @@ import type { DropdownMenuItem } from '@nuxt/ui'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { Permission } from '~~/shared/permissions'
 import { refDebounced } from '@vueuse/core'
-import { DatabaseColumnWidth, DatabaseOptionColors, DatabaseSlotCounts, databaseSlotPool, defaultDatabaseViewConfig, hasFieldOptions, type DatabaseColumnSummary, type DatabaseFieldType, type DatabaseOptionColor, type DatabaseValue, type DatabaseViewConfig, type DatabaseViewFilter, type DatabaseViewLayout, type DatabaseViewSort } from '~~/shared/database'
+import { DatabaseColumnWidth, DatabaseOptionColors, defaultDatabaseViewConfig, hasFieldOptions, type DatabaseColumnSummary, type DatabaseFieldType, type DatabaseOptionColor, type DatabaseValue, type DatabaseViewConfig, type DatabaseViewFilter, type DatabaseViewLayout, type DatabaseViewSort } from '~~/shared/database'
 import { itemPath, type ItemAttachmentDTO } from '~~/shared/data-items'
 import { databasePath } from '~~/shared/paths'
 import type { DataResourcesDTO, DatabaseDTO, DatabaseFieldDTO, DatabaseItemDTO, DatabasePageDTO, DatabaseViewDTO, LinkedRecordDTO, MemberDTO, PublicUser } from '~~/shared/types'
-import { cardCoverFor, fieldIcon, fieldTypeChoices, fieldTypeLabel, filterComplete, filterNeedsValue, filterValueFor, OPTION_COLOR_DOTS, optionBadgeClass, optionColorFor, viewIcon, viewLayoutChoices, type EditableViewFilter } from '~/utils/database-fields'
+import { cardCoverFor, fieldIcon, fieldTypeChoices, filterComplete, filterNeedsValue, filterValueFor, OPTION_COLOR_DOTS, optionBadgeClass, optionColorFor, viewIcon, viewLayoutChoices, type EditableViewFilter } from '~/utils/database-fields'
 
 definePageMeta({ layout: 'server', middleware: ['auth', 'manage-databases'] })
 
@@ -46,6 +46,15 @@ const resourcesQ = useQuery({
 const allDatabases = computed(() => resourcesQ.data.value?.databases ?? [])
 const databases = computed(() => allDatabases.value.filter(database => Boolean(database.archivedAt) === showArchived.value))
 const activeDatabaseSummary = computed(() => databases.value.find(database => database.id === selectedDatabaseId.value) ?? databases.value[0] ?? null)
+
+const tableTabs = computed(() => databases.value
+  .filter(table => (table.storeId ?? table.id) === (activeDatabaseSummary.value?.storeId ?? activeDatabaseSummary.value?.id))
+  .map(table => ({ value: table.id, label: table.name, icon: 'i-ph-table' })))
+const siblingStoreId = ref<string>()
+function createSibling() {
+  openCreateDatabase()
+  siblingStoreId.value = activeDatabaseSummary.value?.storeId ?? activeDatabaseSummary.value?.id
+}
 
 const search = ref('')
 const debouncedSearch = refDebounced(search, 250)
@@ -529,6 +538,7 @@ async function mutate(action: () => Promise<unknown>, success?: string) {
 }
 
 function openCreateDatabase() {
+  siblingStoreId.value = undefined
   editingDatabaseId.value = null
   databaseName.value = ''
   databaseTemplate.value = 'empty'
@@ -551,10 +561,10 @@ async function saveDatabase() {
   const ok = await mutate(async () => {
     if (editing) await api(`/api/databases/${editing}`, { method: 'PATCH', body: { name } })
     else {
-      const result = await api<{ database: DatabaseDTO }>(`/api/servers/${serverId.value}/databases`, { method: 'POST', body: { name, fields: dataTemplateFields(databaseTemplate.value) } })
+      const result = await api<{ database: DatabaseDTO }>(`/api/servers/${serverId.value}/databases`, { method: 'POST', body: { name, storeId: siblingStoreId.value, fields: dataTemplateFields(databaseTemplate.value) } })
       createdId = result.database.id
     }
-  }, editing ? 'Database renamed' : 'Database created')
+  }, editing ? 'Table renamed' : siblingStoreId.value ? 'Table created' : 'Database created')
   if (!ok) return
   showDatabaseForm.value = false
   // Open the new database once the list knows it; an unknown id falls back to the first database.
@@ -1370,6 +1380,12 @@ function retryLoad() {
         </template>
       </LayoutPageHeader>
 
+      <LayoutViewToolbar v-if="activeDatabaseSummary && !showArchived" :model-value="activeDatabaseSummary.id" :items="tableTabs" label="Tables" @update:model-value="selectedDatabaseId = $event">
+        <template #view-actions>
+          <UButton v-if="can(Permission.manageDatabases)" color="neutral" variant="ghost" size="sm" icon="i-ph-plus" label="Add table" class="shrink-0" @click="createSibling" />
+        </template>
+      </LayoutViewToolbar>
+
       <LayoutViewToolbar v-if="viewTabs.length" :model-value="activeViewTab" :items="viewTabs" label="Database views" @update:model-value="selectView">
         <template #view-actions>
           <UButton v-if="!showArchived" color="neutral" variant="ghost" size="sm" icon="i-ph-plus" class="shrink-0" :disabled="!activeDatabase || !can(Permission.manageDatabases)" aria-label="Create view" @click="openCreateView" />
@@ -1894,7 +1910,7 @@ function retryLoad() {
       </template>
     </main>
 
-    <UModal v-model:open="showDatabaseForm" :title="editingDatabaseId ? 'Rename database' : 'Create database'">
+    <UModal v-model:open="showDatabaseForm" :title="editingDatabaseId ? 'Rename table' : siblingStoreId ? 'Add table' : 'Create database'">
       <template #body>
         <UFormField label="Name"><UInput v-model="databaseName" autofocus class="w-full" @keyup.enter="saveDatabase" /></UFormField>
         <UFormField v-if="!editingDatabaseId" label="Template" class="mt-4" :description="dataTemplates.find(item => item.value === databaseTemplate)?.description"><USelect v-model="databaseTemplate" :items="dataTemplates" class="w-full" /></UFormField>
@@ -1954,7 +1970,7 @@ function retryLoad() {
       <template #body>
         <div class="space-y-4">
           <UFormField label="Name"><UInput v-model="fieldName" autofocus class="w-full" /></UFormField>
-          <UFormField label="Type" :hint="`${DatabaseSlotCounts[databaseSlotPool(fieldType)]} ${fieldTypeLabel(fieldType).toLowerCase()} fields share a pool per database`">
+          <UFormField label="Type">
             <USelect v-model="fieldType" :items="fieldTypeChoices" :disabled="Boolean(editingFieldId)" class="w-full" />
           </UFormField>
           <UFormField v-if="hasFieldOptions(fieldType)" label="Options" description="Separate options with commas.">

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { groupDataTables } from '~/utils/data-tables'
 import { useQuery } from '@tanstack/vue-query'
 import { refDebounced } from '@vueuse/core'
 import type { DataSearchHit } from '~~/shared/data-search'
@@ -65,12 +66,17 @@ const groups = computed<Group[]>(() => [
   {
     key: 'databases', name: 'Databases', icon: 'i-ph-table', createLabel: 'New database', canCreate: creators.value.databases.can, create: creators.value.databases.open,
     hint: 'Structured records with table, board, calendar and list views.',
-    rows: databases.value.filter(item => !item.archivedAt).map(item => ({
+    rows: groupDataTables(databases.value.filter(item => !item.archivedAt)).map(item => ({
       id: item.id,
       title: item.name,
-      detail: `${item.itemCount ? count('record', item.itemCount) : 'No records yet'} · ${count('view', item.views.length)}`,
+      detail: `${item.itemCount ? count('record', item.itemCount) : 'No records yet'} · ${item.tables.length > 1 ? count('table', item.tables.length) : count('view', item.views.length)}`,
       to: databasePath(item.id, false, item.views[0]?.id),
-      views: item.views.map(view => ({
+      views: item.tables.length > 1 ? item.tables.map(table => ({
+        id: table.id,
+        name: table.name,
+        layout: 'table',
+        to: databasePath(table.id, false, table.views[0]?.id),
+      })) : item.views.map(view => ({
         id: view.id,
         name: view.name,
         layout: view.layout,
@@ -104,7 +110,7 @@ const searching = computed(() => Boolean(search.value.trim()))
 const visibleBookmarks = computed(() => searching.value ? bookmarks.value.filter(bookmark => matches(bookmark.title)) : bookmarks.value)
 // While searching, a group without matches disappears instead of showing its "nothing yet" hint.
 const visibleGroups = computed(() => groups.value
-  .map(group => ({ ...group, rows: searching.value ? group.rows.filter(row => matches(row.title) || contentMatches.value.has(row.id)) : group.rows }))
+  .map(group => ({ ...group, rows: searching.value ? group.rows.filter(row => matches(row.title) || row.views?.some(view => matches(view.name)) || contentMatches.value.has(row.id)) : group.rows }))
   .filter(group => !searching.value || group.rows.length))
 const total = computed(() => groups.value.reduce((sum, group) => sum + group.rows.length, 0))
 const nothingYet = computed(() => !total.value && !bookmarks.value.length)

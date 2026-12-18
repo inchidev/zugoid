@@ -90,7 +90,7 @@ export function releaseManifestUrl(version?: string): string {
  * release's SHA256SUMS and that it stays on this schema line. Module and
  * asset hashes are checked again when the release is loaded for upload.
  */
-export async function verifyPublishedRelease(version: string, fetcher: typeof fetch = fetch): Promise<void> {
+export async function verifyPublishedRelease(version: string, fetcher: typeof fetch = fetch) {
   const target = version.replace(/^v/, '')
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(target)) installerError(400, 'The selected release version is invalid')
   const base = `https://github.com/inchidev/zugoid/releases/download/v${target}`
@@ -103,6 +103,7 @@ export async function verifyPublishedRelease(version: string, fetcher: typeof fe
   if (!response.ok) installerError(502, `The Zugoid v${target} manifest is unavailable (${response.status})`)
   const bytes = await response.arrayBuffer()
   if (bytes.byteLength > 1024 * 1024 || await sha256(bytes) !== expected) installerError(502, 'The release manifest checksum did not match')
-  const manifest = JSON.parse(new TextDecoder().decode(bytes)) as { version?: string; capabilities?: string[] }
+  const manifest = JSON.parse(new TextDecoder().decode(bytes)) as { version?: string; capabilities?: string[]; updateStorage?: unknown }
   if (manifest.version !== target || !manifest.capabilities?.includes('zugoid-server-schema-v1')) installerError(409, 'The release cannot update this Server')
+  return { checksum: expected, storage: manifest.updateStorage }
 }

@@ -1,3 +1,4 @@
+import { rowTable } from '../../shared/data-store'
 import { creationSpaceId, reachableSpaceIds, spaceSqlList, type SpaceBoundary, type SpaceDeniedKind, type SpaceRole } from '../../shared/spaces'
 import type { AuthorizationContext } from '../../shared/authorization'
 import type { ProjectPolicyGrant } from '../../shared/project-access'
@@ -115,7 +116,12 @@ const SPACE_OF = {
 } as const
 export type SpaceResourceKind = keyof typeof SPACE_OF
 
-export const spaceOfStatement = (env: ZugoidEnv, kind: SpaceResourceKind, id: string) => env.DB.prepare(SPACE_OF[kind]).bind(id)
+export function spaceOfStatement(env: ZugoidEnv, kind: SpaceResourceKind, id: string) {
+  const table = kind === 'item' ? rowTable(id) : null
+  if (table) return env.DB.prepare(`SELECT space_id AS spaceId FROM data_items WHERE id=?
+    UNION ALL SELECT space_id FROM database_definitions WHERE id=? AND NOT EXISTS(SELECT 1 FROM data_items WHERE id=?)`).bind(id, table, id)
+  return env.DB.prepare(SPACE_OF[kind]).bind(id)
+}
 
 /** The Space a resource lives in, or null when the resource does not exist. */
 export async function spaceOfResource(env: ZugoidEnv, kind: SpaceResourceKind, id: string): Promise<string | null> {

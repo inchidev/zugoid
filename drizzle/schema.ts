@@ -1033,7 +1033,31 @@ export const auditLog = sqliteTable('audit_log', {
   index('audit_log_actor_id_idx').on(table.actorId),
 ])
 
-/** User-created databases are logical collections inside the server D1. */
+/** Space directory only. Each key addresses an independent SQLite Durable Object. */
+export const dataStores = sqliteTable('data_stores', {
+  id: text('id').primaryKey(),
+  storageKey: text('storage_key').notNull(),
+  // Changes only for D1 pages, queued patches and catalog schema, never for standalone rows.
+  catalogRevision: text('catalog_revision').notNull().default('initial'),
+})
+
+/** The first table's id is also its store id. Sibling tables retain independent grants. */
+export const dataStoreTables = sqliteTable('data_store_tables', {
+  rootCount: integer('root_count').notNull().default(0),
+  tableId: text('table_id').primaryKey().references(() => databaseDefinitions.id, { onDelete: 'cascade' }),
+  storeId: text('store_id').notNull().references(() => dataStores.id, { onDelete: 'cascade' }),
+}, table => [index('data_store_tables_store').on(table.storeId)])
+
+/** In the same transaction as the page revision. Removed after SQLite acknowledges the batch. */
+export const dataStoreChanges = sqliteTable('data_store_changes', {
+  seq: integer('seq').primaryKey({ autoIncrement: true }),
+  tableId: text('table_id').notNull().references(() => databaseDefinitions.id, { onDelete: 'cascade' }),
+  itemId: text('item_id').notNull(),
+  patch: text('patch'),
+  removed: integer('removed').notNull().default(0),
+}, table => [index('data_store_changes_pending').on(table.tableId, table.seq)])
+
+/** Table catalog shared by Data, Apps, agents and MCP. */
 export const databaseDefinitions = sqliteTable('database_definitions', {
   spaceId: text('space_id').notNull().default(DEFAULT_SPACE_ID),
   id: text('id').primaryKey(),
@@ -1049,7 +1073,7 @@ export const databaseDefinitions = sqliteTable('database_definitions', {
   index('database_definitions_space_idx').on(table.spaceId),
 ])
 
-/** A field maps a human name and type onto one whitelisted database_items slot. */
+/** The slot column retains legacy import keys. New fields have stable, unique column names. */
 export const databaseFields = sqliteTable('database_fields', {
   id: text('id').primaryKey(),
   deletedAt: text('deleted_at'),
@@ -1134,6 +1158,8 @@ export const dataItems = sqliteTable('data_items', {
   select8: text('select_8'),
   ...isoTimestamps(),
 }, table => [
+  index('data_items_table_id_idx').on(table.databaseId, table.id),
+  index('data_items_nested_idx').on(table.databaseId, table.parentId).where(sql`${table.parentId} is not null`),
   index('data_items_parent_idx').on(table.spaceId, table.parentId, table.position),
   // parent_id's ON DELETE RESTRICT looks up children by this column on every deleted row.
   index('data_items_parent_id_idx').on(table.parentId),
@@ -2091,6 +2117,9 @@ export const schema = {
   emailThreads,
   emailMessages,
   auditLog,
+  dataStores,
+  dataStoreTables,
+  dataStoreChanges,
   databaseDefinitions,
   databaseFields,
   dataItems,

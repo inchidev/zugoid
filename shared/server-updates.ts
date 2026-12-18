@@ -1,13 +1,25 @@
 import type { EncryptedSecret } from './encrypted-secret'
 
 export type ServerUpdateStage = 'queued' | 'backing_up' | 'updating' | 'verifying' | 'complete' | 'failed' | 'attention' | 'cancelled'
-export type UpdateBackup = { destination?: 'bucket' | 'download'; key: string; bucket: string; sizeBytes: number; sha256: string; createdAt: string; verified: boolean }
+export type UpdateCheckpoint = {
+  scope: 'code' | 'core'
+  serverId: string
+  requestId: string
+  sourceVersion: string
+  targetVersion: string
+  sourceManifest: string
+  targetManifest: string
+}
+export type SnapshotUpdate = (UpdateCheckpoint | (Pick<UpdateCheckpoint, 'serverId' | 'requestId' | 'sourceVersion' | 'targetVersion'> & { scope: 'full' })) & { requestedAt: string }
+export type UpdateBackup = { format?: 'incremental-v1'; added?: number; scope?: 'code' | 'core' | 'full'; destination?: 'bucket' | 'download'; key: string; bucket: string; sizeBytes: number; sha256: string; createdAt: string; verified: boolean }
 export type ServerUpdateJob = {
   id: string
   serverId: string
   requestedBy: string
   sourceVersion: string
   targetVersion: string
+  backupProtocol?: 3
+  snapshotUpdate?: SnapshotUpdate
   stage: ServerUpdateStage
   buildId: string | null
   createdAt: string
