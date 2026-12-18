@@ -91,8 +91,8 @@ export function attachMailStatements(env: ZugoidEnv, rows: AttachmentRow[], mess
   if (!rows.length) return []
   const placeholders = rows.map(() => '?').join(',')
   return [
-    ...rows.map(row => env.DB.prepare('UPDATE attachments SET message_id = ?, channel_id = ? WHERE id = ? AND message_id IS NULL AND uploader_id = ?')
-      .bind(messageId, channelId, row.id, row.uploaderId)),
+    ...rows.map((row, position) => env.DB.prepare('UPDATE attachments SET message_id = ?, channel_id = ?, position = ? WHERE id = ? AND message_id IS NULL AND uploader_id = ?')
+      .bind(messageId, channelId, position, row.id, row.uploaderId)),
     env.DB.prepare(`UPDATE attachments SET size_bytes = 0 WHERE id IN (${placeholders}) AND message_id IS NOT ?`).bind(...rows.map(row => row.id), messageId),
   ]
 }

@@ -135,8 +135,9 @@ describe('mail uploads', () => {
 
 describe('sending attachments', () => {
   it('sends a new email with its files and keeps them on the conversation', async () => {
-    const first = await upload(pdf, 'invoice.pdf')
+    // Simulate a parallel upload where the second file finished first.
     const second = await upload(Buffer.from('plain notes'), 'notes.txt')
+    const first = await upload(pdf, 'invoice.pdf')
     state.body = { to: ['customer@example.net'], subject: 'Quote', content: 'Attached', attachmentIds: [first.id, second.id], clientId: 'client-request-1' }
     const result = await call('../../server/api/mail/mailboxes/[id]/send.post', 'support')
     expect(send.mock.calls[0]![0].attachments).toEqual([

@@ -75,7 +75,7 @@ watch([() => props.actions, moreOpen], ([actions, open]) => {
 })
 const profileOpen = ref(false)
 const nameProfileOpen = ref(false)
-const toolbarVisible = computed(() => actionable.value && !props.editing
+const toolbarVisible = computed(() => actionable.value && !props.message.email && !props.editing
   && (props.active || pickerOpen.value || moreOpen.value))
 
 // Phones cannot hover, so a long press opens the message's actions in a sheet.
@@ -151,7 +151,7 @@ function taskLinkState(link: TaskSourceLinkDTO) {
     class="message-row group relative pe-12 ps-4 focus-visible:outline-none"
     :class="[
       compact ? 'py-0.5' : 'mt-[1.0625rem] py-0.5',
-      mentionsMe ? 'bg-warning/8 hover:bg-warning/12 before:absolute before:inset-y-0 before:start-0 before:w-0.5 before:bg-warning' : 'hover:bg-elevated/40 focus-within:bg-elevated/40',
+      message.email ? '' : mentionsMe ? 'bg-warning/8 hover:bg-warning/12 before:absolute before:inset-y-0 before:start-0 before:w-0.5 before:bg-warning' : 'hover:bg-elevated/40 focus-within:bg-elevated/40',
       highlighted ? 'bg-primary/10' : '',
       editing ? 'bg-elevated/40' : '',
     ]"
@@ -204,8 +204,15 @@ function taskLinkState(link: TaskSourceLinkDTO) {
         <UBadge v-if="note" label="Internal note" color="warning" variant="subtle" size="sm" class="self-center" />
         <UBadge v-else-if="message.email?.direction === 'outbound' && message.customer?.status === 'sent'" label="Sent" color="neutral" variant="subtle" size="sm" class="self-center" />
       </div>
+      <UDropdownMenu v-if="message.email && actionable && menuActions?.length" v-model:open="moreOpen" :items="menuActions" :content="{ align: 'end' }">
+        <UButton class="absolute end-3 top-0" size="xs" color="neutral" variant="ghost" square icon="i-ph-dots-three" aria-label="Email actions" />
+      </UDropdownMenu>
       <p v-if="message.email" class="truncate text-xs text-muted">
         {{ message.email.direction === 'outbound' ? `To ${message.email.to.join(', ')}` : `From ${message.email.fromAddress}` }}<template v-if="message.email.cc.length"> · Cc {{ message.email.cc.join(', ') }}</template>
+      </p>
+      <p v-if="!message.deletedAt && message.email?.authWarning" role="status" class="mt-1 flex items-start gap-2 rounded-md bg-warning/10 px-3 py-2 text-sm text-warning">
+        <UIcon name="i-ph-warning" class="mt-0.5 size-4 shrink-0" />
+        <span>{{ message.email.authWarning === 'failed' ? `This email failed the sender's authentication check. It may not be from ${message.email.fromAddress}.` : `Zugoid could not confirm this email is from ${message.email.fromAddress}.` }} It was kept as its own conversation, and a reply goes only to that address.</span>
       </p>
       <p v-if="message.deletedAt" class="text-muted italic">Message deleted</p>
       <ChatMessageEditor
@@ -220,11 +227,20 @@ function taskLinkState(link: TaskSourceLinkDTO) {
         :class="[jumbo ? 'jumbo' : '', message.deliveryState === 'sending' || message.deliveryState === 'uploading' ? 'opacity-50' : '']"
         :aria-busy="message.deliveryState === 'sending' || undefined"
       >
-        <ChatMarkdownView :content="mailText.body" :names="names" :previews="message.author.kind === 'human' ? true : 'internal'" :email-text="Boolean(message.email)" />
-        <details v-if="mailText.quote" class="mt-1 text-sm text-muted">
-          <summary class="w-fit cursor-pointer rounded text-xs hover:text-default">Quoted text</summary>
-          <ChatMarkdownView class="mt-1" :content="mailText.quote" email-text />
-        </details>
+        <ChatInboundMailBody
+          v-if="message.email?.direction === 'inbound'"
+          :has-original="message.email.hasOriginal"
+          :thread-id="message.channelId"
+          :message-id="message.id"
+          :content="message.content"
+        >
+          <ChatMarkdownView :content="mailText.body" :names="names" previews="internal" email-text />
+          <details v-if="mailText.quote" class="mt-1 text-sm text-muted">
+            <summary class="w-fit cursor-pointer rounded text-xs hover:text-default">Quoted text</summary>
+            <ChatMarkdownView class="mt-1" :content="mailText.quote" email-text />
+          </details>
+        </ChatInboundMailBody>
+        <ChatMarkdownView v-else :content="message.content" :names="names" :previews="message.author.kind === 'human' ? true : 'internal'" :email-text="Boolean(message.email)" />
         <span v-if="streaming" class="inline-block h-4 w-0.5 animate-pulse bg-primary align-text-bottom" aria-label="Streaming" />
         <span v-if="message.editedAt" class="ms-1 select-none text-[11px] text-muted" :title="formatFullDateTime(message.editedAt)">(edited)</span>
       </div>
@@ -240,10 +256,6 @@ function taskLinkState(link: TaskSourceLinkDTO) {
         <span class="min-w-0 flex-1">{{ message.email.deliveryUncertain ? 'Delivery could not be confirmed. The recipient may already have this email.' : message.email.deliveryError || 'This email was not delivered.' }}</span>
         <UButton label="Retry" size="xs" color="error" variant="soft" :disabled="readOnly" @click="emit('mailRetry')" />
       </div>
-      <p v-if="message.email?.authWarning" role="status" class="mt-1 flex items-start gap-2 rounded-md bg-warning/10 px-3 py-2 text-sm text-warning">
-        <UIcon name="i-ph-warning" class="mt-0.5 size-4 shrink-0" />
-        <span>{{ message.email.authWarning === 'failed' ? `This email failed the sender's authentication check. It may not be from ${message.email.fromAddress}.` : `Zugoid could not confirm this email is from ${message.email.fromAddress}.` }} It was kept as its own conversation, and a reply goes only to that address.</span>
-      </p>
       <!-- A message on its way is only dimmed, as in Discord; uploads say so because they can take a while. -->
       <div v-if="message.deliveryState && message.deliveryState !== 'sending'" class="mt-0.5 flex h-5 items-center gap-1.5 text-xs" aria-live="polite">
         <template v-if="message.deliveryState === 'uploading'">

@@ -38,9 +38,10 @@ describe('mail cache', () => {
 
   it('refreshes the affected mailbox when mail changes elsewhere', () => {
     const cache = new QueryClient()
-    for (const key of [['mailboxes'], ['mail-threads', 'support', 'inbox'], ['mail-threads', 'sales', 'inbox'], ['mail-thread', 'a']]) cache.setQueryData(key, {})
+    for (const key of [['mailboxes'], ['mail-threads', 'support', 'inbox'], ['mail-threads', 'sales', 'inbox'], ['mail-thread', 'a'], ['mail-history', 'support', 'b']]) cache.setQueryData(key, {})
     applyServerRealtimeEvent(cache, { t: 'mail.changed', mailboxId: 'support', threadId: 'a' })
     const stale = (key: unknown[]) => cache.getQueryState(key)?.isInvalidated
+    expect(stale(['mail-history', 'support', 'b'])).toBe(true)
     expect([stale(['mailboxes']), stale(['mail-threads', 'support', 'inbox']), stale(['mail-thread', 'a']), stale(['mail-threads', 'sales', 'inbox'])])
       .toEqual([true, true, true, false])
   })

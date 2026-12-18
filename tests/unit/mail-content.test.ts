@@ -27,6 +27,13 @@ describe('mail text bodies', () => {
     expect(mailThreadDto(row).preview).toBe('Welcome to the Apple Developer Program.')
   })
 
+  it('cleans mail-client comments and tracking links out of inbound previews', () => {
+    const preview = 'Your account <!--[if !mso]><!--> <!--[if false]><!--> Review <https://example.com/tracking> today'
+    const row = { channelId: 'thread', mailboxChannelId: 'mailbox', subject: 'Hi', status: 'inbox' as const, participantsJson: '[]', lastMessageAt: '', preview }
+    expect(mailThreadDto({ ...row, previewInbound: true }).preview).toBe('Your account Review today')
+    expect(mailThreadDto(row).preview).toBe(preview)
+  })
+
   it('keeps the body limit and truncation notice for text and HTML', () => {
     for (const text of ['x'.repeat(200_001), `<table><tr><td>${'x'.repeat(200_001)}</td></tr></table>`]) {
       const body = plainMailBody(text, undefined)

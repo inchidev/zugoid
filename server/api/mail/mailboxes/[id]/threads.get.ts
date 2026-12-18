@@ -11,5 +11,5 @@ export default defineEventHandler(async (event): Promise<MailThreadPageDTO> => {
   // `status` selects a mail view. Drafts are listed separately.
   const folder = isMailFolder(query.status) && query.status !== 'drafts' ? query.status : 'inbox'
   // `q` searches this folder of this mailbox only; access was checked above.
-  return listMailThreads(cf(event).env, { mailboxId: access.mailboxId, userId: access.user.id, folder, before: query.before, search: typeof query.q === 'string' ? query.q : null })
+  return listMailThreads(cf(event).env, { mailboxId: access.mailboxId, userId: access.user.id, folder, byContact: query.group === 'contacts', before: query.before, search: typeof query.q === 'string' ? query.q : null })
 })

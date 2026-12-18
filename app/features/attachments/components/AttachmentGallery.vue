@@ -12,9 +12,19 @@ const { serverUrl } = useApi()
 const isMobile = useIsMobile()
 
 const images = computed(() => props.attachments.filter(attachment => attachment.contentType.startsWith('image/')))
-const audio = computed(() => props.attachments.filter(attachment => attachment.contentType.startsWith('audio/')))
-const video = computed(() => props.attachments.filter(attachment => attachment.contentType.startsWith('video/')))
-const files = computed(() => props.attachments.filter(attachment => !['image/', 'audio/', 'video/'].some(kind => attachment.contentType.startsWith(kind))))
+// Consecutive images share a grid. Never move them past a document or media file.
+const groups = computed(() => {
+  const rows: { first: AttachmentDTO; images: AttachmentDTO[]; offset: number }[] = []
+  let offset = 0
+  for (const item of props.attachments) {
+    const image = item.contentType.startsWith('image/')
+    const previous = rows.at(-1)
+    if (image && previous?.images.length) previous.images.push(item)
+    else rows.push({ first: item, images: image ? [item] : [], offset })
+    if (image) offset++
+  }
+  return rows
+})
 /** Telegram's round video message: square, and shown as a circle as Telegram shows it. */
 const round = (attachment: AttachmentDTO) => Boolean(attachment.width && attachment.width === attachment.height)
 const galleryOpen = ref(false)
@@ -50,62 +60,61 @@ onKeyStroke('ArrowRight', (event) => {
 
 <template>
   <div class="mt-2 flex max-w-2xl flex-col items-start gap-2">
-    <div
-      v-if="images.length"
-      class="grid max-w-full gap-1 overflow-hidden rounded-lg"
-      :class="images.length === 1 ? 'grid-cols-1' : 'grid-cols-2'"
-    >
-      <button
-        v-for="(image, index) in images"
-        :key="image.id"
-        type="button"
-        class="group/image min-w-0 overflow-hidden rounded-md bg-muted text-start focus-visible:outline-2 focus-visible:outline-primary"
-        :class="images.length === 1 ? 'self-start' : 'aspect-square'"
-        :aria-label="`Preview ${image.filename}`"
-        @click="openImage(index)"
+    <template v-for="group in groups" :key="group.first.id">
+      <div
+        v-if="group.images.length"
+        class="grid max-w-full gap-1 overflow-hidden rounded-lg"
+        :class="group.images.length === 1 ? 'grid-cols-1' : 'grid-cols-2'"
       >
-        <img
-          :src="serverUrl(image.url)"
-          :alt="image.filename"
-          class="block max-w-full transition-opacity group-hover/image:opacity-90"
-          :class="images.length === 1
-            ? 'h-auto w-auto max-h-80 object-contain'
-            : 'size-full object-cover'"
+        <button
+          v-for="(image, index) in group.images"
+          :key="image.id"
+          type="button"
+          class="group/image min-w-0 overflow-hidden rounded-md bg-muted text-start focus-visible:outline-2 focus-visible:outline-primary"
+          :class="group.images.length === 1 ? 'self-start' : 'aspect-square'"
+          :aria-label="`Preview ${image.filename}`"
+          @click="openImage(group.offset + index)"
         >
-      </button>
-    </div>
+          <img
+            :src="serverUrl(image.url)"
+            :alt="image.filename"
+            class="block max-w-full transition-opacity group-hover/image:opacity-90"
+            :class="group.images.length === 1
+              ? 'h-auto w-auto max-h-80 object-contain'
+              : 'size-full object-cover'"
+          >
+        </button>
+      </div>
 
-    <video
-      v-for="clip in video"
-      :key="clip.id"
-      :src="serverUrl(clip.url)"
-      :aria-label="clip.filename"
-      controls
-      playsinline
-      preload="metadata"
-      class="block bg-muted"
-      :class="round(clip) ? 'size-56 rounded-full object-cover' : 'max-h-80 max-w-full rounded-md'"
-    />
+      <video
+        v-else-if="group.first.contentType.startsWith('video/')"
+        :src="serverUrl(group.first.url)"
+        :aria-label="group.first.filename"
+        controls
+        playsinline
+        preload="metadata"
+        class="block bg-muted"
+        :class="round(group.first) ? 'size-56 rounded-full object-cover' : 'max-h-80 max-w-full rounded-md'"
+      />
 
-    <div
-      v-for="clip in audio"
-      :key="clip.id"
-      class="w-full max-w-sm"
-    >
-      <AudioPlayer :src="serverUrl(clip.url)" :label="clip.filename" />
-    </div>
+      <div
+        v-else-if="group.first.contentType.startsWith('audio/')"
+        class="w-full max-w-sm"
+      >
+        <AudioPlayer :src="serverUrl(group.first.url)" :label="group.first.filename" />
+      </div>
 
-    <ULink
-      v-for="file in files"
-      :key="file.id"
-      :to="serverUrl(file.url)"
-      target="_blank"
-      class="inline-flex max-w-full items-center gap-2 rounded-md bg-muted px-3 py-2 text-sm"
-    >
-      <UIcon name="i-ph-file" class="size-5 shrink-0" />
-      <span class="truncate">{{ file.filename }}</span>
-      <span class="shrink-0 text-muted">{{ formatBytes(file.sizeBytes) }}</span>
-    </ULink>
+      <ULink
+        v-else
+        :to="serverUrl(group.first.url)"
+        target="_blank"
+        class="inline-flex max-w-full items-center gap-2 rounded-md bg-muted px-3 py-2 text-sm"
+      >
+        <UIcon name="i-ph-file" class="size-5 shrink-0" />
+        <span class="truncate">{{ group.first.filename }}</span>
+        <span class="shrink-0 text-muted">{{ formatBytes(group.first.sizeBytes) }}</span>
+      </ULink>
+    </template>
 
     <UModal
       v-model:open="galleryOpen"

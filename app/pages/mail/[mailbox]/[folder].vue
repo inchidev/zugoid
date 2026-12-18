@@ -25,6 +25,10 @@ const folder = computed<MailFolder>(() => {
 })
 const activeThreadId = computed(() => String(route.query.thread || '') || null)
 
+const selectedContact = ref<string | null>(null)
+watch(activeThreadId, () => { selectedContact.value = null })
+const byContact = computed(() => route.query.view === 'contacts' && folder.value !== 'drafts')
+const mailViews = [{ label: 'Mail', icon: 'i-ph-envelope', contacts: false }, { label: 'Contacts', icon: 'i-ph-users', contacts: true }]
 const composeTo = ref('')
 const composeSubject = ref('')
 const composeBody = ref('')
@@ -45,8 +49,8 @@ const search = refDebounced(computed(() => searchInput.value.trim()), 300)
 const newRequestKey = () => crypto.randomUUID()
 const composeKey = ref(newRequestKey())
 
-function openThread(threadId: string | null) {
-  void navigateTo({ query: threadId ? { thread: threadId } : {} })
+function openThread(threadId: string | null, contacts = byContact.value) {
+  void navigateTo({ query: { thread: threadId || undefined, view: contacts ? 'contacts' : undefined } })
 }
 
 // New mail arrives over the server connection; polling is only a fallback.
@@ -59,11 +63,11 @@ const mailboxes = computed(() => mailboxesQ.data.value?.mailboxes ?? [])
 const activeMailbox = computed(() => mailboxes.value.find(mailbox => mailbox.channelId === activeMailboxId.value) ?? null)
 const canSend = computed(() => activeMailbox.value?.permission === 'send' || activeMailbox.value?.permission === 'manage')
 const filesAvailable = computed(() => activeMailbox.value?.attachments !== false)
-const threadsKey = computed(() => ['mail-threads', activeMailboxId.value, folder.value, search.value] as const)
+const threadsKey = computed(() => ['mail-threads', activeMailboxId.value, folder.value, search.value, byContact.value] as const)
 const threadsQ = useInfiniteQuery({
   queryKey: threadsKey,
   queryFn: ({ pageParam }) => api<MailThreadPageDTO>(`/api/mail/mailboxes/${activeMailboxId.value}/threads`, {
-    query: { status: folder.value, before: pageParam || undefined, q: search.value || undefined },
+    query: { status: folder.value, group: byContact.value ? 'contacts' : undefined, before: pageParam || undefined, q: search.value || undefined },
   }),
   initialPageParam: '',
   getNextPageParam: last => last.nextCursor ?? undefined,
@@ -84,7 +88,8 @@ async function refreshMail() {
   if (refreshing.value) return
   const threadId = activeThreadId.value
   const folderKey = folder.value === 'drafts' ? draftsKey.value : threadsKey.value
-  const keys = [folderKey, ['mailboxes'], ...(threadId ? [['customer-conversation', threadId], ['messages', threadId]] : [])]
+  const keys: Array<readonly unknown[]> = [folderKey, ['mailboxes'], ...(threadId ? [['customer-conversation', threadId], ['messages', threadId]] : [])]
+  if (threadId && byContact.value) keys.push(['mail-history', activeMailboxId.value, threadId])
   refreshing.value = true
   try {
     const results = await Promise.allSettled(keys.map(queryKey => qc.refetchQueries(
@@ -263,6 +268,21 @@ const folderLabel = computed(() => folder.value === 'all' ? 'All mail' : folder.
           <UButton v-if="canSend" label="Compose" trailing-icon="i-ph-pencil-simple" size="sm" @click="nav.composeOpen.value = true" />
         </div>
         <div v-if="activeMailbox && folder !== 'drafts'" class="border-b border-default px-3 py-2">
+          <div class="mb-2 flex gap-1 rounded-lg bg-elevated p-1" role="group" aria-label="Mail view">
+            <UButton
+              v-for="view in mailViews"
+              :key="view.label"
+              :label="view.label"
+              :icon="view.icon"
+              :aria-pressed="byContact === view.contacts"
+              class="flex-1 justify-center"
+              :class="byContact === view.contacts ? 'bg-default shadow-xs hover:bg-default' : ''"
+              color="neutral"
+              variant="ghost"
+              size="sm"
+              @click="openThread(activeThreadId, view.contacts)"
+            />
+          </div>
           <UInput v-model="searchInput" icon="i-ph-magnifying-glass" :placeholder="`Search ${folderLabel}`" :aria-label="`Search ${folderLabel}`" size="sm" class="w-full" />
         </div>
         <LayoutSkeleton v-if="listPending" variant="rows" :rows="6" />
@@ -299,18 +319,25 @@ const folderLabel = computed(() => folder.value === 'all' ? 'All mail' : folder.
           v-for="item in threads"
           :key="item.channelId"
           type="button"
-          class="block w-full border-b border-default px-4 py-3 text-start hover:bg-elevated/60"
-          :class="item.channelId === activeThreadId ? 'bg-accented' : ''"
+          class="flex w-full items-start gap-2.5 border-b border-default px-3 py-3 text-start"
+          :class="item.channelId === activeThreadId || (byContact && selectedContact && selectedContact === item.contactId) ? 'bg-accented' : 'hover:bg-elevated/60'"
           @mouseenter="prefetchThread(item.channelId)"
           @focus="prefetchThread(item.channelId)"
           @click="openThread(item.channelId)"
         >
-          <div class="flex items-baseline gap-2">
-            <span class="min-w-0 flex-1 truncate text-sm" :class="item.unread ? 'font-semibold text-highlighted' : 'text-default'">{{ item.participants.join(', ') || 'Unknown sender' }}</span>
-            <span class="shrink-0 text-[11px] text-muted">{{ formatDateTime(item.lastMessageAt) }}</span>
+          <UAvatar v-if="byContact" :alt="item.contactName || item.participants[0] || '?'" size="md" class="mt-0.5" />
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2">
+              <span v-if="item.unread && !byContact" class="size-2 shrink-0 rounded-full bg-primary" aria-label="Unread" />
+              <span class="min-w-0 flex-1 truncate text-sm" :class="item.unread ? 'font-semibold text-highlighted' : 'text-default'">{{ (byContact && item.contactName) || item.participants.join(', ') || 'Unknown sender' }}</span>
+              <span class="shrink-0 text-[11px] text-muted">{{ formatDateTime(item.lastMessageAt) }}</span>
+            </div>
+            <div class="mt-0.5 flex items-center gap-2">
+              <p class="min-w-0 flex-1 truncate text-sm" :class="item.unread ? 'font-medium text-highlighted' : 'text-default'">{{ item.subject }}</p>
+              <UBadge v-if="item.unreadCount" size="xs" :label="String(item.unreadCount)" :aria-label="`${item.unreadCount} unread conversations`" />
+            </div>
+            <p class="mt-0.5 text-xs text-muted" :class="byContact ? 'truncate' : 'line-clamp-2'">{{ item.preview }}</p>
           </div>
-          <p class="mt-0.5 truncate text-sm" :class="item.unread ? 'font-medium text-highlighted' : 'text-default'">{{ item.subject }}</p>
-          <p class="mt-0.5 line-clamp-2 text-xs text-muted">{{ item.preview }}</p>
         </button>
         <div v-if="folder !== 'drafts' && threadsQ.hasNextPage.value" class="p-3">
           <UButton
@@ -331,6 +358,9 @@ const folderLabel = computed(() => folder.value === 'all' ? 'All mail' : folder.
           :key="activeThreadId"
           :conversation-id="activeThreadId"
           :server-id="serverId"
+          :by-contact="byContact"
+          @contact="selectedContact = $event"
+          @open-topic="openThread($event, false)"
           @back="openThread(null)"
           @changed="conversationChanged"
           @forward="forward"

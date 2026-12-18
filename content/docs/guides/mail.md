@@ -32,6 +32,12 @@ Open **Customers** in the rail. Under **Contacts**, your Mailboxes are listed wi
 - Move a conversation with **Archive**, **Spam** or **Trash** in its header. Moving it changes it for everyone with the Mailbox, and needs a Read and send or Manage grant plus **Send email**.
 - New mail can reopen an archived conversation. Mail filed as Spam or Trash stays there.
 
+Choose **Mail** above the search box for a list of topics or **Contacts** for one row per person. Each row shows the latest matching topic, a preview and the number of unread conversations in this folder. Select a person to see their messages across topics in this Mailbox. Spam and Trash stay separate.
+
+Opening a topic marks it read for you. In Contacts, only messages you scroll into view advance the read position for their topic. The composer names the topic your reply will go to. To reply to another topic, select its subject above the message.
+
+When the Server has the original email, Mail displays its formatted version, including links and buttons. This also works for earlier messages. External images stay blocked to protect your privacy. Select **Show plain text** to switch to the text version. If the original or its HTML is unavailable, Mail shows the saved text.
+
 Your Inbox rail section lists Mailboxes with unread mail. Individual conversations stay in Mail.
 
 ## Send email

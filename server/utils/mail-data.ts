@@ -24,7 +24,7 @@ export async function hydrateMailMessages(env: ZugoidEnv, rows: Array<typeof mes
     const email = byId.get(message.id)
     return {
       ...message,
-      // Mail is shown as text: inbound HTML and formatted outbound mail alike, then escaped by the view.
+      // Message content stays text. The Client requests formatted inbound mail separately.
       content: email?.direction === 'inbound' ? readableMailContent(message.content) : email?.bodyFormat === 'markdown' ? mailMarkdownText(message.content) : message.content,
       author: email?.direction === 'inbound'
         ? { ...message.author, displayName: email.fromName || email.fromAddress }
@@ -55,7 +55,16 @@ type ThreadRow = {
   preview?: string
   previewInbound?: number | boolean
   previewMarkdown?: number | boolean
+  contactId?: string | null
+  contactName?: string | null
+  unreadCount?: number
   unread?: number
+}
+
+function inboundPreview(content: string) {
+  const { body } = splitMailQuote(readableMailContent(content))
+  const summary = body.replace(/<+https?:\/\/[^<>\s]+>+|\(\s*https?:\/\/[^()\s]+\s*\)/giu, ' ').replace(/\s+/gu, ' ').trim()
+  return summary || body
 }
 
 export function mailThreadDto(row: ThreadRow): MailThreadDTO {
@@ -66,9 +75,10 @@ export function mailThreadDto(row: ThreadRow): MailThreadDTO {
     subject: row.subject,
     status: row.status,
     participants: mailAddressList(row.participantsJson),
-    preview: (row.previewInbound ? splitMailQuote(readableMailContent(preview)).body : row.previewMarkdown ? mailMarkdownText(preview.slice(0, 2_000)) : preview).slice(0, 240),
+    preview: (row.previewInbound ? inboundPreview(preview) : row.previewMarkdown ? mailMarkdownText(preview.slice(0, 2_000)) : preview).slice(0, 240),
     lastMessageAt: row.lastMessageAt,
-    unread: Boolean(row.unread),
+    unread: Boolean(row.unreadCount ?? row.unread),
+    ...(row.unreadCount === undefined ? {} : { contactId: row.contactId, contactName: row.contactName, unreadCount: row.unreadCount }),
   }
 }
 

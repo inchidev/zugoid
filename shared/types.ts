@@ -572,7 +572,15 @@ export type WidgetVisitorFileDTO = {
   height: number | null
 }
 
+export type MailHistoryPageDTO = {
+  messages: Array<MessageDTO & { subject: string; readGeneration: number; unread: boolean }>
+  nextCursor: string | null
+}
+
 export type MailThreadDTO = {
+  contactId?: string | null
+  contactName?: string | null
+  unreadCount?: number
   channelId: string
   mailboxChannelId: string
   subject: string
@@ -596,6 +604,8 @@ export type MessageEmailDTO = {
   /** Why the last delivery attempt failed, when it did. */
   deliveryError: string | null
   deliveryUncertain?: boolean
+  /** The Server can look for a formatted body in the stored original. */
+  hasOriginal?: boolean
   /** Inbound mail whose sender could not be confirmed. Absent otherwise. */
   authWarning?: 'failed' | 'unverified'
   /** `markdown` was sent as HTML; `content` is its text alternative. */

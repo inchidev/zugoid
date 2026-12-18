@@ -19,7 +19,7 @@ export function toPublicUser(row: typeof users.$inferSelect): PublicUser {
   }
 }
 
-export function attachmentDto(row: typeof attachments.$inferSelect): AttachmentDTO {
+export function attachmentDto(row: Omit<typeof attachments.$inferSelect, 'position'>): AttachmentDTO {
   return {
     id: row.id,
     filename: row.filename,
@@ -47,7 +47,7 @@ export async function hydrateMessages(env: ZugoidEnv, rows: Array<typeof message
     // A role mention has a row per Member it reached; the message needs only its Roles.
     db.selectDistinct({ messageId: messageMentions.messageId, roleId: messageMentions.roleId }).from(messageMentions)
       .where(and(inArray(messageMentions.messageId, ids), isNotNull(messageMentions.roleId))),
-    db.select().from(attachments).where(inArray(attachments.messageId, [...new Set([...ids, ...replyIds])])),
+    db.select().from(attachments).where(inArray(attachments.messageId, [...new Set([...ids, ...replyIds])])).orderBy(attachments.messageId, attachments.position, attachments.createdAt, attachments.id),
     db.select().from(messages).where(inArray(messages.id, replyIds)),
     db.select().from(messageReactions).where(inArray(messageReactions.messageId, ids)),
     // Written out, not bound: the partial index on a Thread's root message needs to see the value.
@@ -167,11 +167,12 @@ export function emailDto(email: typeof emailMessages.$inferSelect): MessageEmail
     deliveryError: email.deliveryError,
     deliveryUncertain: mailDeliveryUncertain(email),
     ...(email.authVerdict === 'failed' || email.authVerdict === 'unverified' ? { authWarning: email.authVerdict } : {}),
+    ...(email.direction === 'inbound' && email.rawR2Key ? { hasOriginal: true } : {}),
     format: email.bodyFormat,
   }
 }
 
-/** Mail is shown as text: inbound HTML and formatted outbound mail alike, then escaped by the view. */
+/** Message content stays text. The Client requests formatted inbound mail separately. */
 function emailContent(content: string, email: typeof emailMessages.$inferSelect | undefined): string {
   if (!email) return content
   if (email.direction === 'inbound') return readableMailContent(content)
