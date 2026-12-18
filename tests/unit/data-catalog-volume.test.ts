@@ -1,3 +1,5 @@
+import { once } from 'node:events'
+import { Worker } from 'node:worker_threads'
 import { DatabaseSync } from 'node:sqlite'
 import { mkdtempSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -17,7 +19,9 @@ const size = Number(process.env.ZUGOID_CATALOG_ROWS ?? 2000)
 it('imports model cards on disk without increasing the Server database', async () => {
   const folder = mkdtempSync(join(tmpdir(), 'zugoid-volume-'))
   const file = join(folder, 'models.sqlite')
-  const core = new DatabaseSync(join(folder, 'core.sqlite'))
+  const corePath = join(folder, 'core.sqlite')
+  let chat: Worker | undefined
+  const core = new DatabaseSync(corePath)
   const storage = new DatabaseSync(file)
   try {
     storage.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-65536')
@@ -34,6 +38,11 @@ it('imports model cards on disk without increasing the Server database', async (
       { name: 'Triangles', type: 'number' }, { name: 'Format', type: 'text' }, { name: 'Object key', type: 'text' },
     ] })
     const [triangles, format, key] = table.fields.map(f => f.id) as [string, string, string]
+    if (process.env.ZUGOID_CHAT_LOAD === '1') {
+      core.exec("PRAGMA journal_mode=WAL; INSERT INTO channels(id,name,type) VALUES('general','General','text')")
+      chat = new Worker(new URL('../helpers/chat-volume.mjs', import.meta.url), { workerData: { core: corePath, actor } })
+      await once(chat, 'message')
+    }
     const baseline = core.prepare('SELECT total_changes() AS writes, page_count FROM pragma_page_count').get()
     let queries = 0
     let maxCoreQueries = 0
@@ -66,13 +75,21 @@ it('imports model cards on disk without increasing the Server database', async (
     const sqlTable = storage.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE 't_%'").get()!.name
     expect(storage.prepare(`SELECT count(*) AS n FROM "${sqlTable}"`).get()?.n).toBe(size)
     const after = core.prepare('SELECT total_changes() AS writes, page_count FROM pragma_page_count').get()
-    expect(after).toEqual(baseline)
+    if (chat) {
+      const result = once(chat, 'message')
+      chat.postMessage('stop')
+      const [stats] = await result
+      console.log({ chat: stats })
+      expect(core.prepare('SELECT COUNT(*) AS n FROM messages').get()?.n).toBe(stats.messages)
+      expect(after?.writes).toBe(baseline?.writes)
+    } else expect(after).toEqual(baseline)
     expect(core.prepare('SELECT count(*) AS n FROM data_items').get()?.n).toBe(0)
     // One table/schema lookup per batch is fine. A lookup per card is a regression.
     expect(maxCoreQueries).toBeLessThanOrEqual(12)
     console.log({ ...elapsed, maxCoreQueries, firstPageMs, baseline, after })
   } finally {
     storage.close()
+    await chat?.terminate()
     core.close()
     rmSync(folder, { recursive: true, force: true })
   }
