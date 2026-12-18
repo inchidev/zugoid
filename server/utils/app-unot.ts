@@ -13,7 +13,8 @@ const remote = matchVersionSchema.extend({
 const draft = remote.extend({ files: matchSchema.shape.files })
 
 export function unotSession<T>(token: string, action: (call: Call) => Promise<T>) {
-  return withMcpClient(UNOT_DRAFT_PROVIDER, token, undefined, client => action(async (name, args) => {
+  const headers = { Authorization: 'Bearer ' + token, 'X-Zugoid-Apps': '2' }
+  return withMcpClient(UNOT_DRAFT_PROVIDER, headers, undefined, client => action(async (name, args) => {
     const response = await client.callTool({ name, arguments: args }, { timeout: 35000 })
     if (response.isError || !response.structuredContent)
       fail(409, 'unot_failed', 'Unot could not complete ' + name + '. Check the account, files and current version.')

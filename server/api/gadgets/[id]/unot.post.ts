@@ -22,7 +22,7 @@ export default defineEventHandler(async event => {
   const app = await managedApp(env, actor, id)
   const auth = gameAuth(event, actor, id, app.spaceId)
   const body = parseBody(request, await readBody(event))
-  if (body.action === 'connect') return auth.start(getRequestURL(event).origin)
+  if (body.action === 'connect') return auth.start(getRequestURL(event))
   if (body.action === 'disconnect') { auth.disconnect(); return { connected: false } }
   const token = await auth.token()
   if (body.action !== 'load') return { connected: Boolean(token), studio: auth.studio }

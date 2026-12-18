@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useClipboard } from '@vueuse/core'
 import { navigateTo, errorMessage } from '#imports'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import type { FormSubmitEvent } from '@nuxt/ui'
@@ -248,7 +249,7 @@ async function saveDraft(): Promise<GadgetDetailDTO | null> {
     draftRevision.value = result.gadget.draftRevision
     qc.setQueryData(['gadget-detail', selectedId.value], result)
     await qc.invalidateQueries({ queryKey: ['gadgets', serverId.value] })
-    toast.add({ title: 'Draft saved', color: 'success' })
+    if (!publishing.value) toast.add({ title: 'Draft saved', color: 'success' })
     return result.gadget
   }
   catch (error) {
@@ -265,6 +266,7 @@ async function openPreview() {
   if (draft) await navigateTo(appPath(draft.id) + '&preview=1')
 }
 
+const { copy, copied } = useClipboard()
 const packageBlocked = ref(false)
 const publishing = ref(false)
 async function publish() {
@@ -494,9 +496,12 @@ function roleAccessLabel(role: RoleDTO) {
       <div class="max-w-md space-y-4 text-center">
         <UIcon name="i-ph-game-controller" class="size-12 text-primary" />
         <h2 class="text-2xl font-semibold">{{ runtimeQ.data.value.gadget.name }}</h2>
-        <p class="text-sm text-muted">Unot multiplayer · {{ runtimeQ.data.value.spec.release.version }}</p>
+        <p class="text-sm text-muted">Unot multiplayer<span v-if="runtimeQ.data.value.spec.release.match"> · Build {{ runtimeQ.data.value.spec.release.match.version }}</span></p>
         <template v-if="runtimeQ.data.value.spec.release.playUrl && Date.parse(runtimeQ.data.value.spec.release.expiresAt || '') > Date.now()">
-          <UButton :to="runtimeQ.data.value.spec.release.playUrl" target="_blank" rel="noopener noreferrer" label="Join private room" />
+          <div class="flex flex-wrap justify-center gap-2">
+            <UButton :to="runtimeQ.data.value.spec.release.playUrl" target="_blank" rel="noopener noreferrer" icon="i-ph-play" label="Join private room" />
+            <UButton variant="outline" color="neutral" :icon="copied ? 'i-ph-check' : 'i-ph-link'" :label="copied ? 'Copied' : 'Copy invite'" @click="copy(runtimeQ.data.value.spec.release.playUrl)" />
+          </div>
           <p class="text-sm text-muted">Anyone with the link can join until {{ new Date(runtimeQ.data.value.spec.release.expiresAt!).toLocaleString() }}.</p>
         </template>
         <p v-else class="text-muted">Open the App editor and publish to Unot to get a current invitation.</p>
@@ -505,7 +510,7 @@ function roleAccessLabel(role: RoleDTO) {
     <main v-else-if="webAppEndpoint && runtimeQ.data.value" class="flex min-h-0 flex-1 flex-col overflow-auto">
       <div v-if="runtimeQ.data.value.spec.release && (preview || runtimeQ.data.value.spec.release.playUrl)" class="flex items-center gap-3 px-4 py-2">
         <span v-if="preview" class="text-sm text-muted">Preview uses sample records. Changes are disabled.</span>
-        <UButton v-if="runtimeQ.data.value.spec.release.playUrl" :to="runtimeQ.data.value.spec.release.playUrl" target="_blank" rel="noopener noreferrer" label="Join private Unot room" />
+        <UButton v-if="runtimeQ.data.value.spec.release.playUrl && Date.parse(runtimeQ.data.value.spec.release.expiresAt || '') > Date.now()" :to="runtimeQ.data.value.spec.release.playUrl" target="_blank" rel="noopener noreferrer" label="Join private Unot room" />
       </div>
       <AppsWebFrame :key="webAppEndpoint" :endpoint="webAppEndpoint" :title="runtimeQ.data.value.gadget.name" />
     </main>

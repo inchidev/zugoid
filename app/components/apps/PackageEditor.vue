@@ -19,7 +19,7 @@ const emit = defineEmits<{ blocked: [value: boolean] }>()
 const unot = computed(() => '/api/gadgets/' + props.draft.id + '/unot')
 const remoteId = ref('')
 const file = ref<keyof NonNullable<AppPackage['unot']>['files']>('client/main.ts')
-const gameFiles = ['client/main.ts', 'client/style.css', 'server.ts', 'shared.ts']
+const gameFiles = ['client/main.ts', 'client/style.css', 'server.ts', 'shared.ts'] as const
 const connection = useQuery({
   queryKey: computed(() => ['app-unot', props.draft.id]),
   queryFn: () => api<{ connected: boolean; studio: boolean }>(unot.value, { method: 'POST', body: { action: 'status' } }),
@@ -113,7 +113,7 @@ async function stage(fromVersion?: number) {
 
 <template>
   <section class="space-y-3 rounded-lg border border-default p-4">
-    <div class="flex flex-wrap items-center gap-2">
+    <div v-if="!incoming" class="flex flex-wrap items-center gap-2">
       <h2 class="mr-auto text-sm font-semibold">App package</h2>
       <UButton v-if="release" :label="release.game ? 'Edit game' : 'Edit package'" color="neutral" variant="outline" @click="download('review')" />
       <UButton v-if="release" label="Export" color="neutral" variant="outline" @click="download('export')" />
@@ -123,8 +123,8 @@ async function stage(fromVersion?: number) {
         <input class="sr-only" type="file" accept=".json" @change="readFile">
       </label>
     </div>
-    <p v-if="release" class="text-sm text-muted">{{ release.id }} · {{ release.version }} · {{ release.digest.slice(0, 12) }}</p>
-    <p v-else class="text-sm text-muted">Import a trusted .zugoid.json file or build a view below.</p>
+    <p v-if="release && !incoming && !release.gameOnly" class="break-all text-sm text-muted">{{ release.id }} · {{ release.version }} · {{ release.digest.slice(0, 12) }}</p>
+    <p v-if="!release && !incoming" class="text-sm text-muted">Import a trusted .zugoid.json file or build a view below.</p>
     <section v-if="(!release || release.game) && !incoming" class="space-y-2 border-t border-default pt-3">
       <div class="flex flex-wrap items-center gap-2 text-sm">
         <UIcon name="i-ph-game-controller" class="size-5" />
@@ -142,8 +142,11 @@ async function stage(fromVersion?: number) {
       </div>
     </section>
     <template v-if="incoming">
-      <h3 class="font-medium">{{ incoming.id }} · {{ incoming.version }}</h3>
-      <p class="text-sm text-muted">Staging replaces draft sources and creates any new tables now. Check the requested access before publishing.</p>
+      <h3 class="flex items-center gap-2 font-medium">
+        <UIcon :name="incoming.unot ? 'i-ph-game-controller' : 'i-ph-package'" class="size-5" />
+        {{ incoming.unot ? 'Unot multiplayer' : incoming.id }}
+      </h3>
+      <p v-if="incoming.resources.length" class="text-sm text-muted">Staging replaces draft sources and creates any new tables now. Check the requested access before publishing.</p>
       <div v-for="r in incoming.resources" :key="r.key" class="grid gap-2 sm:grid-cols-2">
         <div class="text-sm">
           {{ r.label }} · {{ ['read', ...r.actions].join(', ') }}
@@ -151,10 +154,16 @@ async function stage(fromVersion?: number) {
         </div>
         <USelectMenu v-model="sources[r.key]" :items="[{ label: 'New table', value: 'new' }, ...views]" value-key="value" />
       </div>
-      <UFormField label="Package version"><UInput v-model="incoming.version" /></UFormField>
+      <div class="flex flex-wrap gap-3">
+        <UFormField v-if="incoming.unot" label="Game title" class="min-w-48 flex-1">
+          <UInput v-model="incoming.unot.title" class="w-full" :maxlength="48" />
+        </UFormField>
+        <UFormField label="Package version"><UInput v-model="incoming.version" /></UFormField>
+      </div>
       <template v-if="incoming.unot">
-        <UFormField label="Game title"><UInput v-model="incoming.unot.title" :maxlength="48" /></UFormField>
-        <USelect v-model="file" :items="gameFiles" aria-label="Source file" />
+        <div class="flex flex-wrap gap-1">
+          <UButton v-for="path in gameFiles" :key="path" :label="path" :aria-pressed="file === path" color="neutral" :variant="file === path ? 'subtle' : 'ghost'" size="sm" @click="file = path" />
+        </div>
         <UTextarea v-model="incoming.unot.files[file]" class="w-full" :rows="16" :spellcheck="false" :ui="{ base: 'font-mono text-xs' }" :aria-label="file" />
       </template>
       <details v-if="incoming.html">

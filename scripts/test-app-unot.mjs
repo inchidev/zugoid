@@ -7,6 +7,7 @@ const id = 'm' + 'a'.repeat(14)
 let head
 export async function workshop(request) {
   if (request.url !== 'https://dev.unot.app/mcp/games' || request.headers.get('Authorization') !== 'Bearer ' + token) return
+  assert.equal(request.headers.get('X-Zugoid-Apps'), '2')
   const rpc = await request.json()
   if (!('id' in rpc)) return new Response(null, { status: 202 })
   const reply = result => Response.json({ jsonrpc: '2.0', result, id: rpc.id })
