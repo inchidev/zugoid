@@ -15,7 +15,7 @@ const props = defineProps<{
   serverId: string
   byContact?: boolean
 }>()
-const emit = defineEmits<{ back: []; openTopic: [threadId: string]; changed: []; forward: [message: MailMessageDTO, subject: string] }>()
+const emit = defineEmits<{ back: []; contact: [id: string | null]; openTopic: [threadId: string]; changed: []; forward: [message: MailMessageDTO, subject: string] }>()
 
 const { api } = useApi()
 const qc = useQueryClient()
@@ -27,6 +27,8 @@ const detailQ = useQuery({
   queryFn: () => api<CustomerConversationDetailDTO>(`/api/customers/conversations/${props.conversationId}`),
 })
 const detail = computed(() => detailQ.data.value ?? null)
+
+watch(() => detail.value?.conversation.contactId, id => emit('contact', id ?? null), { immediate: true })
 
 const membersQ = useQuery({
   queryKey: computed(() => ['members', props.serverId]),

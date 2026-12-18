@@ -22,6 +22,9 @@ const timeline = useTemplateRef('timeline')
 const rows = useTemplateRef('rows')
 const seen = new Map<string, string>()
 let pinned = true
+function unpin() {
+  pinned = false
+}
 
 // A short preview may grow into a tall HTML email. Keep its start in view
 // until the reader scrolls back, and never mark offscreen topics as read.
@@ -38,7 +41,8 @@ function readVisible() {
   const viewport = el.getBoundingClientRect()
   const visible = new Set((rows.value ?? []).filter(row => {
     const box = row.getBoundingClientRect()
-    return Math.min(viewport.bottom, box.bottom) - Math.max(viewport.top, box.top) >= 44
+    const height = Math.min(viewport.bottom, box.bottom) - Math.max(viewport.top, box.top)
+    return height >= Math.min(box.height, viewport.height) / 2 && height > 0
   }).map(row => row.dataset.id))
   for (const message of [...messages.value].reverse()) {
     if (!message.unread || !visible.has(message.id)) continue
@@ -54,6 +58,9 @@ function scheduleRead() {
 }
 onBeforeUnmount(() => clearTimeout(timer))
 useResizeObserver(timeline, alignLatest)
+watch(() => messages.value.at(-1)?.id, (id, previous) => {
+  if (id && previous && messages.value.at(-1)?.author.id === session.user?.id) pinned = true
+})
 watch(messages, alignLatest, { flush: 'post' })
 if (import.meta.client) {
   useEventListener(window, 'focus', scheduleRead)
@@ -75,10 +82,10 @@ async function loadOlder() {
   <div
     ref="scroller"
     class="min-h-0 flex-1 overflow-y-auto"
-    @wheel="pinned = false"
-    @touchstart.passive="pinned = false"
-    @pointerdown="pinned = false"
-    @keydown="pinned = false"
+    @wheel="unpin"
+    @touchstart.passive="unpin"
+    @pointerdown="unpin"
+    @keydown="unpin"
     @scroll="scheduleRead"
   >
     <LayoutSkeleton v-if="history.isPending.value" variant="messages" :rows="3" class="p-4" />

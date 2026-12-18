@@ -19,7 +19,7 @@ export function toPublicUser(row: typeof users.$inferSelect): PublicUser {
   }
 }
 
-export function attachmentDto(row: typeof attachments.$inferSelect): AttachmentDTO {
+export function attachmentDto(row: Omit<typeof attachments.$inferSelect, 'position'>): AttachmentDTO {
   return {
     id: row.id,
     filename: row.filename,
