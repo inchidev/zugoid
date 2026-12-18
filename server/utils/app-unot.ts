@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { matchSchema, matchVersionSchema, releaseSchema, type AppPackage, type AppRelease } from '../../shared/app-package'
-import { UNOT_DRAFT_PROVIDER } from '../../shared/outbound-mcp'
+import { studioGameOrigin, UNOT_DRAFT_PROVIDER } from '../../shared/outbound-mcp'
 import { fail } from './cf'
 import { withMcpClient } from './outbound-mcp-transport'
 
@@ -12,12 +12,15 @@ const remote = matchVersionSchema.extend({
 })
 const draft = remote.extend({ files: matchSchema.shape.files })
 
-export function unotSession<T>(token: string, action: (call: Call) => Promise<T>) {
+export function unotSession<T>(studioOrigin: string | undefined, token: string, action: (call: Call) => Promise<T>) {
   const headers = { Authorization: 'Bearer ' + token, 'X-Zugoid-Apps': '2' }
-  return withMcpClient(UNOT_DRAFT_PROVIDER, headers, undefined, client => action(async (name, args) => {
+  return withMcpClient({ providerId: UNOT_DRAFT_PROVIDER, studioOrigin }, headers, undefined, client => action(async (name, args) => {
     const response = await client.callTool({ name, arguments: args }, { timeout: 35000 })
     if (response.isError || !response.structuredContent)
       fail(409, 'unot_failed', 'Unot could not complete ' + name + '. Check the account, files and current version.')
+    const link = z.object({ playUrl: z.unknown().optional() }).parse(response.structuredContent).playUrl
+    if (link !== undefined && (typeof link !== 'string' || !link.startsWith(studioGameOrigin(studioOrigin) + '/join#')))
+      fail(409, 'unot_verify', 'Unexpected Unot invitation origin')
     return response.structuredContent
   }))
 }

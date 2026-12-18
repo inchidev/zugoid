@@ -7,6 +7,7 @@ import * as z from 'zod'
 import { emptyGadgetSpec, GadgetPresentationKinds, type GadgetBinding, type GadgetDetailDTO, type GadgetListDTO, type GadgetRuntimeDatasetDTO, type GadgetRuntimeDTO, type GadgetSpec } from '~~/shared/gadgets'
 import type { DatabaseValue } from '~~/shared/database'
 import { hasPermission, Permission } from '~~/shared/permissions'
+import { studioGameOrigin } from '~~/shared/outbound-mcp'
 import { appPath } from '~~/shared/paths'
 import type { DataResourcesDTO, DatabaseFieldDTO, DatabaseItemDTO, DatabasePageDTO, RoleDTO } from '~~/shared/types'
 
@@ -81,6 +82,16 @@ const rolesQ = useQuery({
   queryFn: () => api<{ roles: RoleDTO[] }>(`/api/servers/${serverId.value}/roles`),
   enabled: computed(() => Boolean(serverId.value && editing.value)),
 })
+
+const mobile = useIsMobile()
+const unotOrigin = computed(() => import.meta.client ? studioGameOrigin(location.origin) : null)
+function shareMatch(url: string) {
+  const origin = unotOrigin.value
+  if (!origin || !url.startsWith(origin + '/join#')) return
+  if (window.parent !== window) window.parent.postMessage({ type: 'zugoid:share-game', url }, origin)
+  else if (navigator.share) void navigator.share({ url }).catch(() => {})
+  else void copy(url)
+}
 
 const createSchema = z.object({
   name: z.string().trim().min(1, 'Name is required').max(80),
@@ -392,10 +403,10 @@ function roleAccessLabel(role: RoleDTO) {
           @click="navigateTo(appPath(activeSummary.id, true))"
         />
         <template v-if="editing && activeSummary">
-          <UButton v-if="activeSummary.publishedVersion" color="neutral" variant="ghost" label="Close" @click="navigateTo(appPath(activeSummary.id))" />
-          <UButton color="neutral" variant="outline" label="Save draft" :loading="saving && !publishing" @click="saveDraft" />
-          <UButton color="neutral" variant="soft" label="Preview" :disabled="saving || publishing || (!draftSpec.release && !draftSpec.sections.length)" @click="openPreview" />
-          <UButton :label="draftSpec.release?.game ? 'Publish to Unot' : 'Publish'" icon="i-ph-paper-plane-tilt" :loading="publishing" :disabled="packageBlocked || (!draftSpec.release && !draftSpec.sections.length)" @click="publish" />
+          <UButton v-if="activeSummary.publishedVersion && !mobile" color="neutral" variant="ghost" label="Close" @click="navigateTo(appPath(activeSummary.id))" />
+          <UButton color="neutral" variant="outline" :label="mobile ? undefined : 'Save draft'" :icon="mobile ? 'i-ph-floppy-disk' : undefined" aria-label="Save draft" :loading="saving && !publishing" @click="saveDraft" />
+          <UButton v-if="!draftSpec.release?.gameOnly" color="neutral" variant="soft" :label="mobile ? undefined : 'Preview'" :icon="mobile ? 'i-ph-eye' : undefined" aria-label="Preview" :disabled="saving || publishing || (!draftSpec.release && !draftSpec.sections.length)" @click="openPreview" />
+          <UButton :label="draftSpec.release?.game && !mobile ? 'Publish to Unot' : 'Publish'" icon="i-ph-paper-plane-tilt" :loading="publishing" :disabled="packageBlocked || (!draftSpec.release && !draftSpec.sections.length)" @click="publish" />
         </template>
       </template>
     </LayoutPageHeader>
@@ -500,6 +511,7 @@ function roleAccessLabel(role: RoleDTO) {
         <template v-if="runtimeQ.data.value.spec.release.playUrl && Date.parse(runtimeQ.data.value.spec.release.expiresAt || '') > Date.now()">
           <div class="flex flex-wrap justify-center gap-2">
             <UButton :to="runtimeQ.data.value.spec.release.playUrl" target="_blank" rel="noopener noreferrer" icon="i-ph-play" label="Join private room" />
+            <UButton v-if="unotOrigin" variant="outline" icon="i-ph-share-network" label="Share" @click="shareMatch(runtimeQ.data.value.spec.release.playUrl)" />
             <UButton variant="outline" color="neutral" :icon="copied ? 'i-ph-check' : 'i-ph-link'" :label="copied ? 'Copied' : 'Copy invite'" @click="copy(runtimeQ.data.value.spec.release.playUrl)" />
           </div>
           <p class="text-sm text-muted">Anyone with the link can join until {{ new Date(runtimeQ.data.value.spec.release.expiresAt!).toLocaleString() }}.</p>

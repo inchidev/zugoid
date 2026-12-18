@@ -64,6 +64,6 @@ export const releaseSchema = z.object({
   game: z.boolean(),
   gameOnly: z.boolean(),
   expiresAt: z.iso.datetime().optional(),
-  playUrl: z.string().regex(/^https:\/\/dev\.unot\.app\/join#m[a-f0-9]{14}\.[1-9]\d{0,8}\.[A-Za-z0-9_-]{24}$/).optional(),
+  playUrl: z.string().regex(/^https:\/\/(?:dev\.)?unot\.app\/join#m[a-f0-9]{14}\.[1-9]\d{0,8}\.[A-Za-z0-9_-]{24}$/).optional(),
 }).strict()
 export type AppRelease = z.infer<typeof releaseSchema>

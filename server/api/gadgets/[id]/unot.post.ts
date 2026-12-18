@@ -28,7 +28,7 @@ export default defineEventHandler(async event => {
   if (spec.release && (!spec.release.game || !body.id || (spec.release.match && spec.release.match.id !== body.id)))
     fail(409, 'unot_conflict', 'Use a separate App for a different game')
   const current = spec.release && await readAppPackage(env, id, spec)
-  const { game, match } = await unotSession(token, call => loadMatch(call, app.name, body.id))
+  const { game, match } = await unotSession(env.PUBLIC_ORIGIN, token, call => loadMatch(call, app.name, body.id))
   const pkg = parseBody(packageSchema, { ...current, format: 'zugoid-app-v2', id: current?.id ?? 'game.' + id,
     version: 'draft-' + body.revision, resources: current?.resources ?? [], unot: game })
   return { gadget: await stagePackage(env, actor, id, { revision: body.revision, package: pkg }, match) }

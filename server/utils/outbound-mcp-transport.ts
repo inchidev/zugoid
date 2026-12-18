@@ -1,6 +1,6 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/client/validators/cf-worker'
-import { CUSTOM_MCP_PROVIDER, mcpCredentialHeaders, mcpEndpointProblem, outboundMcpProviders, reviewedMcpTools, UNOT_DRAFT_PROVIDER, unotDraftWrites, type McpToolSnapshot } from '../../shared/outbound-mcp'
+import { CUSTOM_MCP_PROVIDER, mcpCredentialHeaders, mcpEndpointProblem, outboundMcpProviders, reviewedMcpTools, studioGameOrigin, UNOT_DRAFT_PROVIDER, unotDraftWrites, type McpToolSnapshot } from '../../shared/outbound-mcp'
 import { fail } from './cf'
 
 const baseValidator = new CfWorkerJsonSchemaValidator()
@@ -70,7 +70,7 @@ export function mcpBoundedFetch(endpoint: string, auth: McpAuth, signal: AbortSi
           if (item.done) { controller.close(); return }
           bytes += item.value.byteLength
           // Multiplayer sources can appear twice, as structuredContent and escaped text.
-          if (bytes > (!custom && endpoint === 'https://dev.unot.app/mcp/games' ? 640000 : 256000)) { await reader.cancel(); controller.error(new Error('MCP response limit')); return }
+          if (bytes > (!custom && ['https://dev.unot.app/mcp/games', 'https://unot.app/mcp/games'].includes(endpoint) ? 640000 : 256000)) { await reader.cancel(); controller.error(new Error('MCP response limit')); return }
           controller.enqueue(item.value)
         } catch { controller.error(new Error('MCP response unavailable')) }
       },
@@ -80,11 +80,13 @@ export function mcpBoundedFetch(endpoint: string, auth: McpAuth, signal: AbortSi
   }
 }
 
-export type McpTarget = { providerId: string; endpoint?: string | null }
+export type McpTarget = { studioOrigin?: string; providerId: string; endpoint?: string | null }
 export async function withMcpClient<T>(target: string | McpTarget, auth: McpAuth, signal: AbortSignal | undefined, action: (client: Client) => Promise<T>): Promise<T> {
   const { providerId, endpoint: saved } = typeof target === 'string' ? { providerId: target, endpoint: null } : target
   const custom = providerId === CUSTOM_MCP_PROVIDER
-  const endpoint = custom ? saved : outboundMcpProviders.find(provider => provider.id === providerId)?.endpoint
+  const studio = providerId === UNOT_DRAFT_PROVIDER && typeof target !== 'string' ? studioGameOrigin(target.studioOrigin) : null
+  if (providerId === UNOT_DRAFT_PROVIDER && !studio) fail(403, 'mcp_denied', 'A linked studio is required')
+  const endpoint = studio ? studio + '/mcp/games' : custom ? saved : outboundMcpProviders.find(provider => provider.id === providerId)?.endpoint
   if (!endpoint) fail(409, 'mcp_unavailable', 'MCP provider is no longer available')
   const bounded = AbortSignal.any([AbortSignal.timeout(providerId === UNOT_DRAFT_PROVIDER ? 50000 : 15000), ...(signal ? [signal] : [])])
   // Each operation owns its client/session/request IDs. No shared transport across users or connections.

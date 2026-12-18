@@ -9,8 +9,13 @@ export function unotDraftOrigin(origin: string | undefined) {
   try {
     const url = new URL(origin)
     return url.origin === origin && url.protocol === 'https:' && !url.port
-      && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-studio-dev\.unot\.app$/u.test(url.hostname)
+      && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-studio(?:-dev)?\.unot\.app$/u.test(url.hostname)
   } catch { return false }
+}
+
+export function studioGameOrigin(origin: string | undefined) {
+  if (!unotDraftOrigin(origin)) return null
+  return origin?.endsWith('-studio-dev.unot.app') ? 'https://dev.unot.app' : 'https://unot.app'
 }
 
 /** Reviewed origins and operations, not instructions or hints supplied by an MCP server. */
@@ -21,7 +26,7 @@ export const outboundMcpProviders = [{
   id: 'deepwiki', name: 'DeepWiki public documentation', endpoint: 'https://mcp.deepwiki.com/mcp',
   readTools: ['read_wiki_structure', 'read_wiki_contents'],
 }, {
-  id: UNOT_DRAFT_PROVIDER, name: 'Unot dev game drafts', endpoint: 'https://dev.unot.app/mcp/games',
+  id: UNOT_DRAFT_PROVIDER, name: 'Unot studio games', endpoint: 'https://dev.unot.app/mcp/games',
   readTools: ['read_draft', 'game_sdk'],
 }] as const
 
