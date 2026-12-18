@@ -82,8 +82,12 @@ export async function stagePackage(env: ZugoidEnv, actor: GadgetActor, app: stri
     let source: GadgetBinding['source'], fields, viewVersion
     if (selected === 'new') {
       if (creationSpaceId(actor.authorization) !== row.spaceId) fail(403, 'forbidden', 'Choose the App Space')
+      const initialFields = resource.fields.map(({ name, type }) => {
+        if (type === 'select') fail(409, 'incompatible_field', 'Choose an existing table View for ' + name)
+        return { name, type }
+      })
       const plan = await planTable(env, actor.authorization, {
-        name: row.name.slice(0, 77 - resource.label.length) + ' · ' + resource.label, fields: resource.fields,
+        name: row.name.slice(0, 77 - resource.label.length) + ' · ' + resource.label, fields: initialFields,
       }, plans[0]?.database.id)
       plans.push(plan)
       fields = plan.database.fields
@@ -102,11 +106,11 @@ export async function stagePackage(env: ZugoidEnv, actor: GadgetActor, app: stri
     if (managed) (release.managed ??= []).push(resource.key)
     const fieldIds = resource.fields.map(f => {
       const field = fields.find(candidate => candidate.name === f.name && candidate.type === f.type)
-      if (!field && managed && !fromVersion && source.viewId === 'default:' + source.databaseId &&
+      if (!field && f.type !== 'select' && managed && !fromVersion && source.viewId === 'default:' + source.databaseId &&
         !fields.some(candidate => candidate.name.toLowerCase() === f.name.toLowerCase())) {
         const id = newId()
         const additions = release.additions ??= []
-        additions.push({ source: resource.key, id, ...f })
+        additions.push({ source: resource.key, id, name: f.name, type: f.type })
         return id
       }
       if (!field || (fromVersion && !old?.fieldIds.includes(field.id))) fail(409, 'incompatible_field', resource.key + ' needs ' + f.name + ' (' + f.type + ')')
