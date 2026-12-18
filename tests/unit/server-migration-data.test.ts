@@ -36,6 +36,9 @@ describe(`migration ${files.at(-1)}`, () => {
         before.canvas_nodes = before.canvas_nodes.map(row => ({ ...row, meta_json: '{}' }))
         before.canvas_edges = before.canvas_edges.map(row => ({ ...row, label: null, source_handle: null, target_handle: null }))
       }
+      if (files.at(-1) === '0009_attachment_order.sql') {
+        before.attachments = before.attachments.map(row => ({ ...row, position: 0 }))
+      }
       expect(Object.values(before).filter(rows => rows.length).length).toBeGreaterThan(100)
 
       db.exec('BEGIN')

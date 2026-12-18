@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "f0f1a508-4299-43dc-9fda-cf9a321eb677",
+  "id": "a5067308-eae3-45f1-a453-ad5c1ce52ac8",
   "prevId": "3d60dd1a-9030-4f2b-b78b-dd03b43c2529",
   "tables": {
     "account_recovery": {
@@ -2076,7 +2076,10 @@
         "attachments_message_id_idx": {
           "name": "attachments_message_id_idx",
           "columns": [
-            "message_id"
+            "message_id",
+            "position",
+            "created_at",
+            "id"
           ],
           "isUnique": false
         },

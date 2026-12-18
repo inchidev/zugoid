@@ -118,7 +118,7 @@ DROP TABLE `zugoid_keep_attachments`;
 --> statement-breakpoint
 CREATE UNIQUE INDEX `attachments_r2_key_unique` ON `attachments` (`r2_key`);
 --> statement-breakpoint
-CREATE INDEX `attachments_message_id_idx` ON `attachments` (`message_id`);
+CREATE INDEX `attachments_message_id_idx` ON `attachments` (`message_id`,`position`,`created_at`,`id`);
 --> statement-breakpoint
 CREATE INDEX `attachments_channel_id_idx` ON `attachments` (`channel_id`);
 --> statement-breakpoint

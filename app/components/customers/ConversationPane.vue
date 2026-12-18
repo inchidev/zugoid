@@ -136,7 +136,7 @@ function onReply(id: string) {
     <template v-if="detail">
       <header class="df-top-row-min flex flex-wrap items-center gap-2 border-b border-default px-3 py-1">
         <UButton icon="i-ph-arrow-left" color="neutral" variant="ghost" square class="md:hidden" aria-label="Back to conversations" @click="emit('back')" />
-        <div class="min-w-0 flex-1">
+        <div class="min-w-0 flex-[1_1_12rem]">
           <NuxtLink v-if="detail.conversation.contactId" :to="`/customers/contacts/${detail.conversation.contactId}`" class="block truncate text-sm font-semibold text-highlighted hover:underline">
             {{ detail.conversation.contactName }}
           </NuxtLink>
@@ -149,8 +149,10 @@ function onReply(id: string) {
           </p>
           <p v-else-if="detail.telegram" class="truncate text-xs text-muted">Telegram · {{ detail.telegram.name }}</p>
         </div>
-        <USelect v-model="assignee" :items="assigneeItems" :disabled="!detail.canReply" size="sm" class="w-40" aria-label="Assignee" />
-        <USelect v-model="status" :items="statusItems" :disabled="!detail.canReply" size="sm" class="w-32" aria-label="Status" />
+        <div class="flex w-full max-w-full gap-2 sm:w-auto">
+          <USelect v-model="assignee" :items="assigneeItems" :disabled="!detail.canReply" size="sm" class="min-w-0 flex-1 sm:w-40 sm:flex-none" aria-label="Assignee" />
+          <USelect v-model="status" :items="statusItems" :disabled="!detail.canReply" size="sm" class="w-32" aria-label="Status" />
+        </div>
       </header>
       <MailContactHistory
         v-if="byContact && detail.email"
