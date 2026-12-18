@@ -52,5 +52,7 @@ describe('reading saved inbound email', () => {
   it('keeps the text view for plain messages and empty HTML alternatives', async () => {
     expect(await inboundMailHtml(new TextEncoder().encode('Content-Type: text/plain\r\n\r\nHello'))).toBeNull()
     expect(await inboundMailHtml(original('<script>console.log(1)</script>'))).toBeNull()
+    expect(await inboundMailHtml(original('<table><tr><td> </td></tr></table>'))).toBeNull()
+    expect(await inboundMailHtml(original('<p>&lt;button&gt;</p>'))).toBe('<p>&lt;button&gt;</p>')
   })
 })

@@ -38,7 +38,12 @@ export async function inboundMailHtml(raw: ArrayBuffer | Uint8Array): Promise<st
   if (!html?.trim() || html.length > 500_000) return null
   const images = inlineImages(attachments)
   let imageBudget = 1_500_000
+  let hasText = false
   const body = sanitizeHtml(html, {
+    textFilter(text) {
+      if (text.trim()) hasText = true
+      return text
+    },
     nestingLimit: 80,
     allowedTags: [
       'div', 'span', 'p', 'br', 'hr', 'center', 'font', 'strong', 'em', 'b', 'i', 'u', 's', 'del', 'sup', 'sub',
@@ -74,6 +79,5 @@ export async function inboundMailHtml(raw: ArrayBuffer | Uint8Array): Promise<st
       },
     },
   }).trim()
-  const hasContent = body.replace(/<[^>]*>/gu, '').trim() || /<(?:img|a) /u.test(body)
-  return hasContent ? body : null
+  return hasText || body.includes('<img ') || body.includes('<a ') ? body : null
 }
