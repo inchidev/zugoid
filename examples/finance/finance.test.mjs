@@ -98,3 +98,54 @@ test('Playwright exercises the iframe and Finance backend at phone and desktop w
     await new Promise(resolve => host.close(resolve))
   }
 })
+
+test('portable Finance separates currencies, sorts signed transactions and recomputes after trash', async () => {
+  const { financePackage } = await import('./package.mjs')
+  const { html } = await financePackage()
+  const browser = await chromium.launch({ executablePath: process.env.FINANCE_TEST_CHROMIUM || undefined })
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 850 }, timezoneId: 'Asia/Ho_Chi_Minh' })
+    page.setDefaultTimeout(5000)
+    await page.route('https://finance.test/', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }))
+    await page.goto('https://finance.test/')
+    await page.clock.setFixedTime(new Date('2026-12-03T03:00:00Z'))
+    await page.evaluate(() => {
+      const store = {
+        accounts: [
+          { title: 'Card', values: { Balance: 100, 'Balance date': '2026-12-01', Currency: 'USD' } },
+          { title: 'Wallet', values: { Balance: 500, Currency: 'VND' } },
+        ],
+        transactions: [{ id: 'old', title: 'Book', version: 1, values: { Account: 'Card', Amount: -10, Date: '2026-12-02', Currency: 'USD' } }],
+      }
+      window.zugoid = {
+        read(source) {
+          const records = store[source] ?? []
+          return { total: records.length, records, nextPage: null }
+        },
+        call(input) {
+          if (input.action === 'create') store[input.source].push({ ...input, id: input.requestId, version: 1 })
+          else if (input.action === 'trash') store[input.source] = store[input.source].filter(row => row.id !== input.recordId)
+        },
+      }
+    })
+    await page.setContent(html)
+    await page.locator('#balance').getByText(/90,00/).waitFor()
+    await page.locator('#book summary').click()
+    await page.locator('#kind').selectOption('5')
+    await page.locator('#title').fill('Coffee')
+    await page.locator('[name="Amount"]').fill('-2.50')
+    await page.locator('[name="Account"]').selectOption('Card')
+    await page.locator('#save').click()
+    await page.locator('#balance').getByText(/87,50/).waitFor()
+    assert.deepEqual(await page.locator('#history b').allTextContents(), ['Coffee', 'Book'])
+    await page.locator('#currency').selectOption('VND')
+    await page.locator('#balance').getByText(/500/).waitFor()
+    assert.equal(await page.locator('#history li').count(), 0)
+    await page.locator('#currency').selectOption('USD')
+    await page.locator('#book summary').click()
+    await page.locator('#row').selectOption({ label: 'Coffee' })
+    await page.locator('#remove').click()
+    await page.locator('#balance').getByText(/90,00/).waitFor()
+    assert.deepEqual(await page.locator('#history b').allTextContents(), ['Book'])
+  } finally { await browser.close() }
+})

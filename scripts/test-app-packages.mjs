@@ -21,7 +21,7 @@ export async function testAppPackages({ api, runtimes, ids, memberId, origin }) 
     assert.deepEqual((await api('alpha', base + '/package')).payload, pkg)
     return { base, draft }
   }
-  const { base, draft } = await install('Finance')
+  const { base, draft } = await install('Portable Finance')
   const table = draft.draftSpec.bindings[0].source.databaseId
   const action = { source: 'accounts', action: 'create', requestId: 'deposit', title: 'Cash', values: { Balance: 200, Currency: 'USD', 'Balance date': '2026-01-01' } }
   const preview = base + '/run?preview=1&version=2'

@@ -1,3 +1,4 @@
+import { createLedger } from './ledger.js'
 import { readFile, writeFile } from 'node:fs/promises'
 const file = name => readFile(new URL(name, import.meta.url), 'utf8')
 const text = 'text', number = 'number', date = 'date', boolean = 'boolean'
@@ -16,10 +17,10 @@ export async function financePackage() {
     actions: ['create', 'update', 'trash'],
     examples: label === 'Accounts' ? [{ title: 'Демо', values: { Balance: 1200, Currency: 'USD', Reserve: 200 } }] : [],
   }))
-  const [page, worker, ledger] = await Promise.all(['index.html', 'worker.mjs', 'ledger.js'].map(file))
+  const [page, worker] = await Promise.all(['index.html', 'worker.mjs'].map(file))
   const forecast = worker.split('export default')[0].replace('export function forecast', 'function forecast')
   const html = page.replace('window.addEventListener(\'message\', event => {', 'if (!window.zugoid) window.addEventListener(\'message\', event => {')
-    .replace('</body>', () => '<script>\n{\n' + forecast + '\nconst resources=' + JSON.stringify(resources) + '\n' + ledger + '\n}\n</script></body>')
+    .replace('</body>', () => '<script>\n{\n' + forecast + '\nconst resources=' + JSON.stringify(resources) + '\n' + 'port = (' + createLedger.toString() + ')()\ncalculate()\n}\n</script></body>')
   return { format: 'zugoid-app-v2', id: 'finance', version: '2.0.0', resources, html: html.trim() }
 }
 if (import.meta.main) await writeFile(process.argv[2] ?? 'finance.zugoid.json', JSON.stringify(await financePackage()))
