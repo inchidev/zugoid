@@ -90,7 +90,6 @@ export async function testAppPackages({ api, runtimes, ids, memberId, origin }) 
     const created = (await post(upgraded, deposit)).result
     const added = (await post(upgraded, { source: 'accounts' })).result.records.find(r => r.id === created.id)
     assert.equal(added.values.Bank, 'Demo')
-    await post(upgraded, { action: 'trash', source: 'accounts', recordId: added.id, version: added.version })
     await post(run, action, 409)
     await api('alpha', base, { method: 'PATCH', body: { revision: 4, roleIds: [] } })
     await post(base + '/run?version=2', { source: 'accounts' }, 404, 'alpha-member')
@@ -98,7 +97,13 @@ export async function testAppPackages({ api, runtimes, ids, memberId, origin }) 
     await post(base + '/publish', { revision: 6 })
     assert.ok(await column())
     await post(base + '/run?version=3', { source: 'accounts' }, 404, 'alpha-member')
-    const record = (await post(base + '/run?version=3', { source: 'accounts' })).result.records[0]
+    // The new record must survive a rollback even when the older UI does not know Bank.
+    const rolledBack = (await post(base + '/run?version=3', { source: 'accounts' })).result.records
+    const record = rolledBack.find(row => row.id === id)
+    const retained = rolledBack.find(row => row.id === added.id)
+    assert.equal(retained.title, added.title)
+    assert.equal(retained.values.Bank, undefined)
+    await post(base + '/run?version=3', { action: 'trash', source: 'accounts', recordId: retained.id, version: retained.version })
     assert.equal(record.values.Balance, 500)
     assert.equal(await db.prepare('SELECT 1 FROM data_items WHERE database_id=?').bind(table).first(), null)
     await post(base + '/run?version=3', { ...edit, version: record.version, action: 'trash' })

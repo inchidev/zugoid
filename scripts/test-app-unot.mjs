@@ -21,7 +21,8 @@ export async function workshop(request) {
     return result(head)
   }
   if (name === 'create_draft') {
-    assert.deepEqual(Object.keys(args).sort(), ['files', 'format', 'title'])
+    assert.deepEqual(Object.keys(args).sort(), ['appId', 'files', 'format', 'title'])
+    assert.match(args.appId, /^[a-f0-9-]{36}$/)
     head = { ...args, id, version: 1 }
   } else {
     assert.equal(name, 'save_draft')
