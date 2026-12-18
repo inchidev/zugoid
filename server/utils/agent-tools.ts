@@ -1,3 +1,5 @@
+import { packageSchema, matchSchema } from '../../shared/app-package'
+import { readAppPackage, stagePackage } from './app-releases'
 import { appReadSchema, appWriteSchema, callApp, listInstalledApps } from './app-operations'
 import { agentProviderCatalog } from './agent-providers'
 import { canAssistSetup, prepareDefaultModel } from './server-setup'
@@ -207,14 +209,33 @@ export function agentTools(env: ZugoidEnv, authorization: AuthorizationContext, 
     note: 'Draft only. A person with Manage Apps chooses who may open it and publishes it in Apps.' })
   add('list_app_drafts', ServerAction.manageGadgets, z.object({}).strict(), 'List Apps whose drafts you may edit: ID, name, draft revision and published version. An App shows authorized Database Views as tables, lists or metrics.',
     async () => ({ apps: (await listGadgets(env, appActor)).gadgets.map(app => ({ appId: app.id, name: app.name, description: app.description, revision: app.draftRevision, publishedVersion: app.publishedVersion })) }))
-  add('get_app_draft', ServerAction.manageGadgets, z.object({ appId: z.string().min(1) }).strict(), 'Read an App draft: its Bindings (Database View, visible fields, operations) and Sections. Use list_tables for Database, View and Field IDs.',
-    async ({ appId }) => appDraft(await getGadgetDetail(env, appActor, appId)))
+  const gameFile = matchSchema.shape.files.keyof()
+  add('get_app_draft', ServerAction.manageGadgets, z.object({ appId: z.string().min(1), gameFile: gameFile.optional() }).strict(),
+    'Read an App draft. For Unot multiplayer request a gameFile to inspect the SDK sources before editing.',
+    async ({ appId, gameFile }) => {
+      const app = await getGadgetDetail(env, appActor, appId)
+      if (!gameFile) return appDraft(app)
+      const pkg = await readAppPackage(env, appId, app.draftSpec)
+      if (!pkg.unot) fail(409, 'not_game', 'Choose an Unot draft')
+      return { revision: app.draftRevision, gameFile, content: pkg.unot.files[gameFile] }
+    })
   add('create_app_draft', ServerAction.manageGadgets, z.object({ name: z.string().trim().min(1).max(80), description: z.string().trim().max(500).default(''), spec: gadgetSpecSchema }).strict(),
     'Create an App draft over authorized Database Views. Nobody else can open it until a person gives access and publishes it.',
     async input => appDraft(await createGadget(env, appActor, { ...input, roleIds: [] })))
-  add('update_app_draft', ServerAction.manageGadgets, z.object({ appId: z.string().min(1), revision: z.number().int().positive(), name: z.string().trim().min(1).max(80).optional(), description: z.string().trim().max(500).optional(), spec: gadgetSpecSchema.optional() }).strict(),
-    'Change an App draft using its current revision. The published version is unchanged until a person publishes the draft.',
-    async ({ appId, ...input }) => appDraft(await updateGadget(env, appActor, appId, input)))
+  add('update_app_draft', ServerAction.manageGadgets, z.object({ appId: z.string().min(1), revision: z.number().int().positive(), name: z.string().trim().min(1).max(80).optional(), description: z.string().trim().max(500).optional(), spec: gadgetSpecSchema.optional(),
+    gameFiles: matchSchema.shape.files.partial().optional() }).strict(),
+    'Change an App draft using its current revision. For a standalone Unot game send only changed gameFiles, then ask a person to review and publish in Apps.',
+    async ({ appId, gameFiles, ...input }) => {
+      if (!gameFiles) return appDraft(await updateGadget(env, appActor, appId, input))
+      if (input.spec || input.name || input.description !== undefined || !Object.keys(gameFiles).length)
+        fail(400, 'bad_request', 'Send only the game files to change')
+      const app = await getGadgetDetail(env, appActor, appId)
+      const pkg = await readAppPackage(env, appId, app.draftSpec)
+      if (!pkg.unot || pkg.resources.length || pkg.html) fail(409, 'not_game', 'Choose a standalone Unot game')
+      const next = packageSchema.parse({ ...pkg, version: 'draft-' + input.revision,
+        unot: { ...pkg.unot, files: { ...pkg.unot.files, ...gameFiles } } })
+      return appDraft(await stagePackage(env, appActor, appId, { revision: input.revision, package: next }))
+    })
   const browserProfileId = run && (JSON.parse(run.mandateJson) as RunMandate).browserProfileId
   if (run && browserProfileId && env.FACTORY_LIZARD_KEY && env.FACTORY_LIZARD_PROJECT) {
     function requireBrowserRun() {

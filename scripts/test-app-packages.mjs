@@ -124,7 +124,7 @@ export async function testGamePackage(api, server) {
   const status = await post(base + '/unot', { action: 'status' })
   assert.equal(status.connected, false)
   console.log('PASS: game package round trip, reject untrusted receipts and unauthenticated publishing')
-
+  return { gadget, pkg }
 }
 
 export async function testPortableApps(api, server) {

@@ -8,12 +8,29 @@ const { api } = useApi()
 const { serverId } = useServer()
 const qc = useQueryClient()
 const toast = useToast()
+const route = useRoute()
+onMounted(() => {
+  if (route.query.unot === 'failed') toast.add({ title: 'Unot sign-in failed or was cancelled', color: 'error' })
+})
 const base = computed(() => '/api/gadgets/' + props.draft.id + '/package')
 const release = computed(() => props.draft.draftSpec.release)
-const incoming = shallowRef<AppPackage>()
+const incoming = ref<AppPackage>()
+const emit = defineEmits<{ blocked: [value: boolean] }>()
+const unot = computed(() => '/api/gadgets/' + props.draft.id + '/unot')
+const remoteId = ref('')
+const file = ref<keyof NonNullable<AppPackage['unot']>['files']>('client/main.ts')
+const gameFiles = ['client/main.ts', 'client/style.css', 'server.ts', 'shared.ts']
+const connection = useQuery({
+  queryKey: computed(() => ['app-unot', props.draft.id]),
+  queryFn: () => api<{ connected: boolean; studio: boolean }>(unot.value, { method: 'POST', body: { action: 'status' } }),
+  enabled: computed(() => !release.value || release.value.game),
+  refetchOnWindowFocus: true,
+})
+const connected = computed(() => connection.data.value?.connected)
+const studio = computed(() => connection.data.value?.studio)
 const sources = ref<Record<string, string>>({})
-const receipt = ref('')
 const busy = ref(false)
+watchEffect(() => emit('blocked', Boolean(incoming.value || busy.value || (release.value?.game && !connected.value))))
 const history = useQuery({
   queryKey: computed(() => ['app-history', props.draft.id, props.draft.publishedVersion]),
   queryFn: () => api<{ releases: { version: number; label: string; digest: string }[] }>(base.value + '?history=1'),
@@ -21,7 +38,6 @@ const history = useQuery({
 })
 function select(pkg: AppPackage) {
   incoming.value = pkg
-  receipt.value = ''
   sources.value = Object.fromEntries(pkg.resources.map(r => {
     const source = props.draft.draftSpec.bindings.find(b => b.id === r.key)?.source
     return [r.key, source ? JSON.stringify([source.databaseId, source.viewId]) : 'new']
@@ -54,6 +70,27 @@ async function download(action: 'export' | 'review' | 'game') {
   } catch (error) { toast.add({ title: errorMessage(error), color: 'error' }) }
 }
 
+async function syncDraft(gadget: GadgetDetailDTO) {
+  incoming.value = undefined
+  qc.setQueryData(['gadget-detail', gadget.id], { gadget })
+  await Promise.all(['gadgets', 'data-resources'].map(key => qc.invalidateQueries({ queryKey: [key, serverId.value] })))
+  toast.add({ title: 'Draft ready for preview', color: 'success' })
+}
+
+async function game(action: 'connect' | 'disconnect' | 'load', id?: string) {
+  if (busy.value || props.dirty) return
+  busy.value = true
+  try {
+    const result = await api<{ authorizationUrl?: string; gadget?: GadgetDetailDTO }>(unot.value, {
+      method: 'POST', body: action === 'load' ? { action, id, revision: props.draft.draftRevision } : { action },
+    })
+    if (result.authorizationUrl) window.location.assign(result.authorizationUrl)
+    else if (result.gadget) await syncDraft(result.gadget)
+    else await connection.refetch()
+  } catch (error) { toast.add({ title: errorMessage(error), color: 'error' }) }
+  finally { busy.value = false }
+}
+
 async function stage(fromVersion?: number) {
   if (props.dirty || busy.value) return
   busy.value = true
@@ -65,13 +102,10 @@ async function stage(fromVersion?: number) {
     }))
     const result = await api<{ gadget: GadgetDetailDTO }>(base.value, { method: 'POST', body: {
       revision: props.draft.draftRevision, ...(fromVersion ? { fromVersion } : {
-        package: incoming.value, sources: bindings, match: receipt.value ? JSON.parse(receipt.value) : undefined,
+        package: incoming.value, sources: bindings,
       }),
     } })
-    incoming.value = undefined
-    qc.setQueryData(['gadget-detail', result.gadget.id], result)
-    await Promise.all(['gadgets', 'data-resources'].map(key => qc.invalidateQueries({ queryKey: [key, serverId.value] })))
-    toast.add({ title: 'Draft ready for preview', color: 'success' })
+    await syncDraft(result.gadget)
   } catch (error) { toast.add({ title: errorMessage(error), color: 'error' }) }
   finally { busy.value = false }
 }
@@ -81,9 +115,9 @@ async function stage(fromVersion?: number) {
   <section class="space-y-3 rounded-lg border border-default p-4">
     <div class="flex flex-wrap items-center gap-2">
       <h2 class="mr-auto text-sm font-semibold">App package</h2>
-      <UButton v-if="release" label="Review sources" color="neutral" variant="outline" @click="download('review')" />
+      <UButton v-if="release" :label="release.game ? 'Edit game' : 'Edit package'" color="neutral" variant="outline" @click="download('review')" />
       <UButton v-if="release" label="Export" color="neutral" variant="outline" @click="download('export')" />
-      <UButton v-if="release?.game" label="Unot draft" color="neutral" variant="outline" @click="download('game')" />
+      <UButton v-if="release?.game" label="Export game files" color="neutral" variant="outline" @click="download('game')" />
       <label class="cursor-pointer rounded-md bg-elevated px-3 py-2 text-sm font-medium">
         {{ release ? 'Import update' : 'Import package' }}
         <input class="sr-only" type="file" accept=".json" @change="readFile">
@@ -91,6 +125,22 @@ async function stage(fromVersion?: number) {
     </div>
     <p v-if="release" class="text-sm text-muted">{{ release.id }} · {{ release.version }} · {{ release.digest.slice(0, 12) }}</p>
     <p v-else class="text-sm text-muted">Import a trusted .zugoid.json file or build a view below.</p>
+    <section v-if="(!release || release.game) && !incoming" class="space-y-2 border-t border-default pt-3">
+      <div class="flex flex-wrap items-center gap-2 text-sm">
+        <UIcon name="i-ph-game-controller" class="size-5" />
+        <strong>Unot multiplayer</strong>
+        <UBadge v-if="connected" color="success" variant="subtle">{{ studio ? 'Studio' : 'Personal' }} · dev</UBadge>
+        <span v-if="release?.match" class="text-muted">{{ release.match.id }} · v{{ release.match.version }}</span>
+        <UButton v-if="!studio && !connection.isPending.value" class="ml-auto" :label="connected ? 'Disconnect' : 'Connect Unot'" variant="outline" :disabled="dirty || busy" @click="game(connected ? 'disconnect' : 'connect')" />
+      </div>
+      <p v-if="studio && !connected" class="text-sm text-muted">The studio connection owner can publish from this Space.</p>
+      <p v-else class="text-sm text-muted">Publish sends the title and four game files to Unot dev. Anyone with the invite can play for seven days.</p>
+      <div v-if="connected" class="flex flex-wrap items-center gap-2">
+        <UButton v-if="!release" label="Start from SDK" :disabled="dirty || busy" @click="game('load')" />
+        <UInput v-if="!release?.match" v-model.trim="remoteId" aria-label="Unot draft ID" placeholder="Unot draft ID" />
+        <UButton :label="release?.match ? 'Replace draft with latest Unot version' : 'Import draft'" variant="soft" :disabled="dirty || busy || !(release?.match || remoteId)" @click="game('load', release?.match?.id ?? remoteId)" />
+      </div>
+    </section>
     <template v-if="incoming">
       <h3 class="font-medium">{{ incoming.id }} · {{ incoming.version }}</h3>
       <p class="text-sm text-muted">Staging replaces draft sources and creates any new tables now. Check the requested access before publishing.</p>
@@ -101,9 +151,20 @@ async function stage(fromVersion?: number) {
         </div>
         <USelectMenu v-model="sources[r.key]" :items="[{ label: 'New table', value: 'new' }, ...views]" value-key="value" />
       </div>
-      <UFormField v-if="incoming.unot" label="Unot build receipt (JSON)" hint="Anyone with this link can join">
-        <UTextarea v-model="receipt" class="w-full" placeholder="Paste output from scripts/unot-app.mjs" />
-      </UFormField>
+      <UFormField label="Package version"><UInput v-model="incoming.version" /></UFormField>
+      <template v-if="incoming.unot">
+        <UFormField label="Game title"><UInput v-model="incoming.unot.title" :maxlength="48" /></UFormField>
+        <USelect v-model="file" :items="gameFiles" aria-label="Source file" />
+        <UTextarea v-model="incoming.unot.files[file]" class="w-full" :rows="16" :spellcheck="false" :ui="{ base: 'font-mono text-xs' }" :aria-label="file" />
+      </template>
+      <details v-if="incoming.html">
+        <summary class="cursor-pointer text-sm">HTML interface</summary>
+        <UTextarea v-model="incoming.html" class="w-full" :rows="12" :spellcheck="false" :ui="{ base: 'font-mono text-xs' }" aria-label="HTML interface" />
+      </details>
+      <details v-for="h in incoming.handlers" :key="h.name">
+        <summary class="cursor-pointer text-sm">{{ h.name }} · reads {{ h.reads.join(', ') || 'nothing' }} {{ h.write ? '· ' + h.write.action + ' ' + h.write.source : '' }}</summary>
+        <UTextarea v-model="h.code" class="w-full" :rows="8" :spellcheck="false" :ui="{ base: 'font-mono text-xs' }" :aria-label="h.name" />
+      </details>
       <div class="flex gap-2">
         <UButton label="Stage package" :disabled="dirty" :loading="busy" @click="stage()" />
         <UButton label="Cancel" color="neutral" variant="ghost" @click="incoming = undefined" />
@@ -113,6 +174,9 @@ async function stage(fromVersion?: number) {
       <p v-for="b in draft.draftSpec.bindings" :key="b.id" class="text-sm">
         {{ b.label }} · {{ views.find(v => v.value === JSON.stringify([b.source.databaseId, b.source.viewId]))?.label || 'Unavailable' }}
         · {{ [...b.operations, ...(b.trash ? ['trash'] : [])].join(', ') }}
+      </p>
+      <p v-for="field in release.additions" :key="field.id" class="text-sm text-warning">
+        On publish · Add {{ field.source }}.{{ field.name }} ({{ field.type }})
       </p>
       <details v-if="history.data.value?.releases.length" class="text-sm">
         <summary class="cursor-pointer">Deployment history</summary>

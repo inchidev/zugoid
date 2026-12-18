@@ -1,3 +1,4 @@
+import { workshop, publishGame } from './test-app-unot.mjs'
 import { testAppPackages, testGamePackage, testPortableApps } from './test-app-packages.mjs'
 import { testDirectRecovery, testSnapshots } from './test-snapshots.mjs'
 import { testDataStores } from './test-data-stores.mjs'
@@ -153,6 +154,8 @@ try {
             ),
             serviceBindings: { ASSETS: assets },
             outboundService: async request => {
+              const game = await workshop(request)
+              if (game) return game
               const git = await githubSetupFixture(request)
               if (git) return git
               const mcp = await outboundMcpFixture(request)
@@ -468,7 +471,8 @@ try {
   })
   await testRoleManagement({ api, runtimes, ids, memberId })
   await testAgentRoles({ api, runtimes, ids, memberId })
-  await testGamePackage(api, ids.alpha)
+  const { gadget, pkg } = await testGamePackage(api, ids.alpha)
+  await publishGame(api, ids.alpha, gadget, pkg, { cookies, runtimes })
   await testAppPackages({ api, runtimes, ids, memberId, origin: origins.alpha })
   await testGadgetAuthorization({ api, runtimes, ids, memberId })
   if (!basicStorage) {

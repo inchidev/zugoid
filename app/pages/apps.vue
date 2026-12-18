@@ -265,6 +265,7 @@ async function openPreview() {
   if (draft) await navigateTo(appPath(draft.id) + '&preview=1')
 }
 
+const packageBlocked = ref(false)
 const publishing = ref(false)
 async function publish() {
   publishing.value = true
@@ -272,7 +273,7 @@ async function publish() {
     const saved = await saveDraft()
     if (!saved) return
     const result = await api<{ gadget: GadgetDetailDTO }>(`/api/gadgets/${saved.id}/publish`, {
-      method: 'POST', body: { revision: saved.draftRevision },
+      method: 'POST', body: { revision: saved.draftRevision, unot: saved.draftSpec.release?.game || undefined },
     })
     qc.setQueryData(['gadget-detail', saved.id], result)
     await qc.invalidateQueries({ queryKey: ['gadgets', serverId.value] })
@@ -392,7 +393,7 @@ function roleAccessLabel(role: RoleDTO) {
           <UButton v-if="activeSummary.publishedVersion" color="neutral" variant="ghost" label="Close" @click="navigateTo(appPath(activeSummary.id))" />
           <UButton color="neutral" variant="outline" label="Save draft" :loading="saving && !publishing" @click="saveDraft" />
           <UButton color="neutral" variant="soft" label="Preview" :disabled="saving || publishing || (!draftSpec.release && !draftSpec.sections.length)" @click="openPreview" />
-          <UButton label="Publish" icon="i-ph-paper-plane-tilt" :loading="publishing" :disabled="(!draftSpec.release && !draftSpec.sections.length)" @click="publish" />
+          <UButton :label="draftSpec.release?.game ? 'Publish to Unot' : 'Publish'" icon="i-ph-paper-plane-tilt" :loading="publishing" :disabled="packageBlocked || (!draftSpec.release && !draftSpec.sections.length)" @click="publish" />
         </template>
       </template>
     </LayoutPageHeader>
@@ -421,6 +422,7 @@ function roleAccessLabel(role: RoleDTO) {
         <AppsPackageEditor
           v-if="detailQ.data.value" :key="detailQ.data.value.gadget.id" :draft="detailQ.data.value.gadget" :views="viewOptions"
           :dirty="draftName !== detailQ.data.value.gadget.name || draftDescription !== detailQ.data.value.gadget.description || JSON.stringify(draftRoleIds) !== JSON.stringify(detailQ.data.value.gadget.roleIds) || JSON.stringify(draftSpec) !== JSON.stringify(detailQ.data.value.gadget.draftSpec)"
+          @blocked="packageBlocked = $event"
         />
         <section v-if="!draftSpec.release">
           <div class="mb-3 flex items-center justify-between gap-3">
@@ -497,7 +499,7 @@ function roleAccessLabel(role: RoleDTO) {
           <UButton :to="runtimeQ.data.value.spec.release.playUrl" target="_blank" rel="noopener noreferrer" label="Join private room" />
           <p class="text-sm text-muted">Anyone with the link can join until {{ new Date(runtimeQ.data.value.spec.release.expiresAt!).toLocaleString() }}.</p>
         </template>
-        <p v-else class="text-muted">This version needs a current Unot invitation. Export the package, run scripts/unot-app.mjs and attach its receipt in Review sources.</p>
+        <p v-else class="text-muted">Open the App editor and publish to Unot to get a current invitation.</p>
       </div>
     </main>
     <main v-else-if="webAppEndpoint && runtimeQ.data.value" class="flex min-h-0 flex-1 flex-col overflow-auto">
