@@ -8,10 +8,6 @@ const { api } = useApi()
 const { serverId } = useServer()
 const qc = useQueryClient()
 const toast = useToast()
-const route = useRoute()
-onMounted(() => {
-  if (route.query.unot === 'failed') toast.add({ title: 'Unot sign-in failed or was cancelled', color: 'error' })
-})
 const base = computed(() => '/api/gadgets/' + props.draft.id + '/package')
 const release = computed(() => props.draft.draftSpec.release)
 const incoming = ref<AppPackage>()
@@ -22,12 +18,11 @@ const file = ref<keyof NonNullable<AppPackage['unot']>['files']>('client/main.ts
 const gameFiles = ['client/main.ts', 'client/style.css', 'server.ts', 'shared.ts'] as const
 const connection = useQuery({
   queryKey: computed(() => ['app-unot', props.draft.id]),
-  queryFn: () => api<{ connected: boolean; studio: boolean }>(unot.value, { method: 'POST', body: { action: 'status' } }),
+  queryFn: () => api<{ connected: boolean }>(unot.value, { method: 'POST', body: { action: 'status' } }),
   enabled: computed(() => !release.value || release.value.game),
   refetchOnWindowFocus: true,
 })
 const connected = computed(() => connection.data.value?.connected)
-const studio = computed(() => connection.data.value?.studio)
 const sources = ref<Record<string, string>>({})
 const busy = ref(false)
 watchEffect(() => emit('blocked', Boolean(incoming.value || busy.value || (release.value?.game && !connected.value))))
@@ -77,16 +72,14 @@ async function syncDraft(gadget: GadgetDetailDTO) {
   toast.add({ title: 'Draft ready for preview', color: 'success' })
 }
 
-async function game(action: 'connect' | 'disconnect' | 'load', id?: string) {
+async function loadGame(id?: string) {
   if (busy.value || props.dirty) return
   busy.value = true
   try {
-    const result = await api<{ authorizationUrl?: string; gadget?: GadgetDetailDTO }>(unot.value, {
-      method: 'POST', body: action === 'load' ? { action, id, revision: props.draft.draftRevision } : { action },
+    const result = await api<{ gadget: GadgetDetailDTO }>(unot.value, {
+      method: 'POST', body: { action: 'load', id, revision: props.draft.draftRevision },
     })
-    if (result.authorizationUrl) window.location.assign(result.authorizationUrl)
-    else if (result.gadget) await syncDraft(result.gadget)
-    else await connection.refetch()
+    await syncDraft(result.gadget)
   } catch (error) { toast.add({ title: errorMessage(error), color: 'error' }) }
   finally { busy.value = false }
 }
@@ -125,20 +118,19 @@ async function stage(fromVersion?: number) {
     </div>
     <p v-if="release && !incoming && !release.gameOnly" class="break-all text-sm text-muted">{{ release.id }} · {{ release.version }} · {{ release.digest.slice(0, 12) }}</p>
     <p v-if="!release && !incoming" class="text-sm text-muted">Import a trusted .zugoid.json file or build a view below.</p>
-    <section v-if="(!release || release.game) && !incoming" class="space-y-2 border-t border-default pt-3">
+    <section v-if="(connected || release?.game) && !incoming" class="space-y-2 border-t border-default pt-3">
       <div class="flex flex-wrap items-center gap-2 text-sm">
         <UIcon name="i-ph-game-controller" class="size-5" />
         <strong>Unot multiplayer</strong>
-        <UBadge v-if="connected" color="success" variant="subtle">{{ studio ? 'Studio' : 'Personal' }} · dev</UBadge>
+        <UBadge v-if="connected" color="success" variant="subtle">Studio · dev</UBadge>
         <span v-if="release?.match" class="text-muted">{{ release.match.id }} · v{{ release.match.version }}</span>
-        <UButton v-if="!studio && !connection.isPending.value" class="ml-auto" :label="connected ? 'Disconnect' : 'Connect Unot'" variant="outline" :disabled="dirty || busy" @click="game(connected ? 'disconnect' : 'connect')" />
       </div>
-      <p v-if="studio && !connected" class="text-sm text-muted">The studio connection owner can publish from this Space.</p>
+      <p v-if="!connected" class="text-sm text-muted">Publish from Apps as the owner of the connected Unot studio.</p>
       <p v-else class="text-sm text-muted">Publish sends the title and four game files to Unot dev. Anyone with the invite can play for seven days.</p>
       <div v-if="connected" class="flex flex-wrap items-center gap-2">
-        <UButton v-if="!release" label="Start from SDK" :disabled="dirty || busy" @click="game('load')" />
+        <UButton v-if="!release" label="Start from SDK" :disabled="dirty || busy" @click="loadGame()" />
         <UInput v-if="!release?.match" v-model.trim="remoteId" aria-label="Unot draft ID" placeholder="Unot draft ID" />
-        <UButton :label="release?.match ? 'Replace draft with latest Unot version' : 'Import draft'" variant="soft" :disabled="dirty || busy || !(release?.match || remoteId)" @click="game('load', release?.match?.id ?? remoteId)" />
+        <UButton :label="release?.match ? 'Replace draft with latest Unot version' : 'Import draft'" variant="soft" :disabled="dirty || busy || !(release?.match || remoteId)" @click="loadGame(release?.match?.id ?? remoteId)" />
       </div>
     </section>
     <template v-if="incoming">

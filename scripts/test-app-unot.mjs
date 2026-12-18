@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { encryptSecret } from '../shared/encrypted-secret.ts'
 
-const token = 'app-integration-session'
+const token = 'us1.' + crypto.randomUUID() + '.9999999999.' + 'd'.repeat(64)
 const id = 'm' + 'a'.repeat(14)
 let head
 export async function workshop(request) {
@@ -35,15 +35,17 @@ export async function workshop(request) {
   return result(head)
 }
 
-export async function publishGame(api, server, gadget, pkg, { cookies, runtimes }) {
+export async function publishGame(api, server, gadget, pkg, db) {
   const base = '/api/gadgets/' + gadget.id
-  const db = await runtimes.alpha.getD1Database('DB')
   const owner = (await db.prepare('SELECT owner_id FROM server').first()).owner_id
-  const scope = ['apps', server, gadget.id, owner, ''].join(':')
-  const grant = await encryptSecret(('alpha-server-secret-').repeat(4), scope, JSON.stringify({ token, expires: Date.now() + 60000 }))
-  const headers = { Cookie: cookies['alpha-owner'] + '; zugoid-app-unot=' + encodeURIComponent(JSON.stringify(grant)) }
-  const post = async (path, body, expected = 200) => (await api('alpha', base + path, { method: 'POST', headers, body, expected })).payload
+  const connection = crypto.randomUUID()
+  const grant = await encryptSecret(('studio-server-secret-').repeat(4), 'outbound-mcp:' + server + ':' + connection, token)
+  await db.prepare(`INSERT INTO mcp_outbound_connections(id,server_id,owner_id,created_by,name,provider_id,auth_kind,enabled,tool_names_json,credential_json,credential_expires_at,created_at,updated_at)
+    VALUES(?,?,?,?,'Unot Studio Games','unot-dev-games','bearer',1,?,?,?,datetime('now'),datetime('now'))`)
+    .bind(connection, server, owner, owner, JSON.stringify(['game_sdk', 'read_draft', 'save_draft']), JSON.stringify(grant), new Date(Date.now() + 60000).toISOString()).run()
+  const post = async (path, body, expected = 200) => (await api('alpha', base + path, { method: 'POST', body, expected })).payload
   assert.equal((await post('/unot', { action: 'status' })).connected, true)
+  await post('/unot', { action: 'connect' }, 400)
   const publish = (revision, expected) => post('/publish', { revision, unot: true }, expected)
   const first = (await publish(2)).gadget
   assert.equal(first.draftSpec.release.playUrl, head.playUrl)

@@ -237,7 +237,6 @@ export const ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
   'gadgets/[id]/run.post': inSpace('gadget', 'id', 'app.update'),
   'gadgets/[id]/publish.post': inSpace('gadget', 'id', 'app.create'),
   'gadgets/[id]/runtime.get': inSpace('gadget', 'id', 'app.read'),
-  'gadgets/[id]/unot.get': inSpace('gadget', 'id', 'app.read'),
   'gadgets/[id]/unot.post': inSpace('gadget', 'id', 'app.update'),
   'gadgets/[id]/web.get': inSpace('gadget', 'id', 'app.read'),
   'gadgets/[id]/web.post': inSpace('gadget', 'id', 'app.read'),

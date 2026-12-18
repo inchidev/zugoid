@@ -1,7 +1,7 @@
 import { getServerId } from '../../../../shared/server-id'
 import { z } from 'zod'
 import type { GadgetDetailDTO } from '../../../../shared/gadgets'
-import { gameAuth } from '../../../utils/app-unot-auth'
+import { studioAppToken } from '../../../utils/outbound-mcp'
 import { managedApp } from '../../../utils/app-releases'
 import { cf, fail } from '../../../utils/cf'
 import { publishGadget } from '../../../utils/gadget-catalog'
@@ -17,8 +17,8 @@ export default defineEventHandler(async (event): Promise<{ gadget: GadgetDetailD
   const actor = await (body.unot ? requireHumanMember : requireMember)(event, await getServerId(env.DB))
   if (!body.unot) return { gadget: await publishGadget(env, actor, id, body.revision) }
   const app = await managedApp(env, actor, id)
-  const token = await gameAuth(event, actor, id, app.spaceId).token()
-  if (!token) fail(409, 'unot_auth', 'Connect Unot before publishing')
+  const token = await studioAppToken(env, actor.authorization, app.spaceId)
+  if (!token) fail(409, 'unot_auth', 'Publish from the connected Unot studio')
   const key = 'app.unot.publish.' + id
   const lease = crypto.randomUUID()
   const lock = await env.DB.prepare(`INSERT INTO server_settings(key,value,updated_at) VALUES(?,?,?)

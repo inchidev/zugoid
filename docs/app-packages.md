@@ -48,7 +48,7 @@ For a write, add `"write": { "source": "accounts", "action": "create" }` and dec
 
 ## Unot dev
 
-1. Create an App. In **Unot multiplayer**, use **Connect Unot** on an HTTPS Server. The browser gets an encrypted, HttpOnly grant for this user and App for up to one hour. On a connected Unot dev studio Server, the owner of its enabled studio connection uses that connection in its own Space.
+1. Open the studio Server from Unot dev as the studio owner. Create an App in the Space with the managed Unot Studio Games connection. The platform supplies the studio credential. Guests need only an invitation.
 2. Choose **Start from SDK**, enter an existing multiplayer draft ID and choose **Import draft**, or import a package like [Flux Basin](../examples/flux-basin). Loading the latest Unot version replaces local game edits in the draft.
 3. Choose **Edit game** to change the title and the four SDK files. An Agent can read one file with get_app_draft and gameFile and update a standalone game with update_app_draft, revision and gameFiles. Stage changes and review them before publication.
 4. **Publish to Unot** sends the title and game files to the dev workshop. The Server checks the base version, sends only changed files on updates, and reads back the exact sources and invitation before activating the local deployment. A different remote edit stops publication. Import the latest version and reconcile changes. Republishing unchanged sources reuses a valid invitation or renews an expired one.
