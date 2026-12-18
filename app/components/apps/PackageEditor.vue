@@ -35,7 +35,7 @@ function select(pkg: AppPackage) {
   incoming.value = pkg
   sources.value = Object.fromEntries(pkg.resources.map(r => {
     const source = props.draft.draftSpec.bindings.find(b => b.id === r.key)?.source
-    return [r.key, source ? JSON.stringify([source.databaseId, source.viewId]) : 'new']
+    return [r.key, source ? JSON.stringify([source.databaseId, source.viewId]) : r.fields.some(f => f.type === 'select') ? '' : 'new']
   }))
 }
 
@@ -144,7 +144,7 @@ async function stage(fromVersion?: number) {
           {{ r.label }} · {{ ['read', ...r.actions].join(', ') }}
           <p class="text-xs text-muted">{{ r.fields.map(f => f.name).join(', ') }}</p>
         </div>
-        <USelectMenu v-model="sources[r.key]" :items="[{ label: 'New table', value: 'new' }, ...views]" value-key="value" />
+        <USelectMenu v-model="sources[r.key]" placeholder="Select a table View" :items="r.fields.some(f => f.type === 'select') ? views : [{ label: 'New table', value: 'new' }, ...views]" value-key="value" />
       </div>
       <div class="flex flex-wrap gap-3">
         <UFormField v-if="incoming.unot" label="Game title" class="min-w-48 flex-1">
@@ -167,7 +167,7 @@ async function stage(fromVersion?: number) {
         <UTextarea v-model="h.code" class="w-full" :rows="8" :spellcheck="false" :ui="{ base: 'font-mono text-xs' }" :aria-label="h.name" />
       </details>
       <div class="flex gap-2">
-        <UButton label="Stage package" :disabled="dirty" :loading="busy" @click="stage()" />
+        <UButton label="Stage package" :disabled="dirty || incoming.resources.some(r => !sources[r.key])" :loading="busy" @click="stage()" />
         <UButton label="Cancel" color="neutral" variant="ghost" @click="incoming = undefined" />
       </div>
     </template>

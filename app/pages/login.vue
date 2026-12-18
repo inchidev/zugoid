@@ -7,6 +7,7 @@ import { partnerDestination } from '~~/shared/partner-destination'
 
 definePageMeta({ layout: 'auth', middleware: ['guest'] })
 
+const showServers = import.meta.client ? window.__ZUGOID_NATIVE_SHOW_SERVERS__ : undefined
 const session = useSessionStore()
 const appName = computed(() => session.health?.appName || DEFAULT_APP_NAME)
 const route = useRoute()
@@ -140,6 +141,7 @@ const canCreateAccount = computed(() => Boolean(
 
 <template>
   <div>
+    <UButton v-if="showServers" class="mb-5" color="neutral" variant="ghost" icon="i-ph-arrow-left" label="All Servers" @click="showServers()" />
     <h2 class="text-2xl font-semibold tracking-tight text-highlighted">Sign in</h2>
     <p class="mt-1.5 text-sm text-muted">
       Use your account on {{ appName }}.
