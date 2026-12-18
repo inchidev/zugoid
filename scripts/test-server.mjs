@@ -1,3 +1,5 @@
+import { workshop, publishGame } from './test-app-unot.mjs'
+import { testAppPackages, testGamePackage, testPortableApps } from './test-app-packages.mjs'
 import { testDirectRecovery, testSnapshots } from './test-snapshots.mjs'
 import { testDataStores } from './test-data-stores.mjs'
 import { testData } from './test-data.mjs'
@@ -40,7 +42,9 @@ const classes = {
   DATA_DO: 'DataDurableObject',
   PORTAL_DO: 'PortalDurableObject',
 }
+const studioOrigin = 'https://00000000-0000-4000-8000-000000000001-studio-dev.unot.app'
 const origins = {
+  studio: studioOrigin,
   alpha: `http://127.0.0.1:${port}`,
   beta: `http://127.0.0.1:${port + 1}`,
 }
@@ -98,6 +102,7 @@ async function api(
       headers: {
         Host: new URL(origins[server]).host,
         Origin: origins[server],
+        ...(server === 'studio' && { 'X-Forwarded-Proto': 'https' }),
         Cookie: cookies[actor] || '',
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
         ...headers,
@@ -124,7 +129,7 @@ async function api(
   return { response, payload }
 }
 try {
-  for (const [index, name] of ['alpha', 'beta'].entries()) {
+  for (const [index, name] of (basicStorage ? ['alpha', 'beta'] : ['alpha', 'beta', 'studio']).entries()) {
     runtimes[name] = new Miniflare(
       convertV4MiniflareOptions({
         host: '127.0.0.1',
@@ -152,6 +157,8 @@ try {
             ),
             serviceBindings: { ASSETS: assets },
             outboundService: async request => {
+              const game = await workshop(request)
+              if (game) return game
               const git = await githubSetupFixture(request)
               if (git) return git
               const mcp = await outboundMcpFixture(request)
@@ -178,6 +185,7 @@ try {
             },
             bindings: {
               PUBLIC_ORIGIN: origins[name],
+              ...(name === 'studio' && { UNOT_STUDIO_MCP_KEY: 'm'.repeat(48), PARTNER_SIGNIN_KEY: 'p'.repeat(48) }),
               ZUGOID_ACCOUNT_ID: 'a'.repeat(32),
               ZUGOID_WORKER_NAME: 'server-' + name,
               ZUGOID_SERVER_MARKER: 'zugoid.com/server-v1',
@@ -206,6 +214,11 @@ try {
     }
     // The first request bootstrapped this empty database, as it does for a new Server.
     assert.ok(await db.prepare('SELECT version FROM server_schema').first())
+    if (name === 'studio') {
+      // Miniflare dispatch reaches the test Worker by its loopback socket.
+      await db.prepare("INSERT OR IGNORE INTO server_domains(origin,hostname,is_primary,created_at) VALUES(?,?,0,datetime('now'))").bind(studioOrigin, new URL(studioOrigin).hostname).run()
+      await db.prepare("INSERT INTO server_domains(origin,hostname,is_primary,created_at) VALUES(?,'127.0.0.1',0,datetime('now'))").bind('https://127.0.0.1:' + (port + index)).run()
+    }
     const discovery = await api(name, '/.well-known/zugoid', {
       actor: 'anonymous',
     })
@@ -230,6 +243,14 @@ try {
       cookies[name + '-owner'],
       'Owner setup must establish a local session',
     )
+    if (name === 'studio') {
+      const studioApi = (_, path, options) => api(name, path, options)
+      const { gadget, pkg } = await testGamePackage(studioApi, ids.studio)
+      await publishGame(studioApi, ids.studio, gadget, pkg, db)
+      await runtimes.studio.dispose()
+      delete runtimes.studio
+      continue
+    }
     const initialPush = await api(name, '/api/push/config')
     assert.deepEqual(initialPush.payload, { configured: true, publicKey: null })
     await api(name, '/api/push/config', { method: 'POST', actor: 'anonymous', expected: 401 })
@@ -349,6 +370,7 @@ try {
     throw new Error('Timed out waiting for incremental backup')
   }
   if (basicStorage) {
+    await testPortableApps(api, ids.alpha)
     const storage = (await api('alpha', `/api/servers/${ids.alpha}/storage`)).payload
     assert.equal(storage.backend, 'kv'); assert.equal(storage.r2Available, false)
     const general = (await api('alpha', `/api/servers/${ids.alpha}/channels`)).payload.channels.find(channel => channel.type === 'text')
@@ -466,6 +488,8 @@ try {
   })
   await testRoleManagement({ api, runtimes, ids, memberId })
   await testAgentRoles({ api, runtimes, ids, memberId })
+  await testGamePackage(api, ids.alpha)
+  await testAppPackages({ api, runtimes, ids, memberId, origin: origins.alpha })
   await testGadgetAuthorization({ api, runtimes, ids, memberId })
   if (!basicStorage) {
     await testWebApp({ api, runtimes, ids })

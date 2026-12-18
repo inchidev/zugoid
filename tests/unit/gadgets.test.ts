@@ -1,3 +1,4 @@
+import { stagePackage } from '../../server/utils/app-releases'
 import { dataEnv } from '../helpers/data-env'
 import { DatabaseSync } from 'node:sqlite'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -441,6 +442,45 @@ describe('Agent App drafts', () => {
     }
     return { sqlite, env: dataEnv(sqlite) as never, tools: agentTools(dataEnv(sqlite) as never, authorization as never, () => {}) }
   }
+
+  it('runs the same installed operation as an Agent and refuses tampered packages', async () => {
+    const { sqlite } = agentFixture()
+    const files = new Map<string, string>()
+    const env = { ...dataEnv(sqlite), FILES: {
+      put: (key: string, text: string) => files.set(key, text),
+      get: (key: string) => files.has(key) ? { text: () => files.get(key) } : null,
+    } } as unknown as ZugoidEnv
+    try {
+      const member = actor()
+      const app = await createGadget(env, member, { name: 'Desk' })
+      const pkg = {
+        format: 'zugoid-app-v2' as const, id: 'studio', version: '1', html: '<p>Desk</p>',
+        resources: [{ key: 'tickets', label: 'Tickets', fields: [], actions: ['create' as const] }],
+      }
+      const draft = await stagePackage(env, member, app.id, { revision: 1, package: pkg })
+      await publishGadget(env, member, app.id, draft.draftRevision)
+      const auth = { ...member.authorization, credential: { kind: 'agent_runtime' as const, id: 'run-1' },
+        principal: { ...member.authorization.principal, kind: 'agent' as const, id: 'app-agent', isOwner: false,
+          roleId: 'agent-role', permissions: appPermissions } }
+      const tools = agentTools(env, auth, () => {})
+      const target = { appId: app.id, deployment: 1, source: 'tickets' }
+      const op = { ...target, action: 'create', requestId: 'one', title: 'Order' }
+      const result = await tools.call('invoke_app', op)
+      expect(await tools.call('invoke_app', op)).toEqual(result)
+      expect(await tools.call('read_app', target)).toMatchObject({ total: 1, records: [{ title: 'Order' }] })
+      const game = await createGadget(env, member, { name: 'Game' })
+      const source = { 'server.ts': 'server', 'shared.ts': 'shared', 'client/main.ts': 'main', 'client/style.css': '' }
+      await stagePackage(env, member, game.id, { revision: 1, package: {
+        format: 'zugoid-app-v2', id: 'arena', version: '1', resources: [], unot: { format: 'multiplayer', title: 'Arena', files: source },
+      } })
+      const change = { appId: game.id, revision: 2, gameFiles: { 'server.ts': 'next' } }
+      expect(await tools.call('update_app_draft', change)).toMatchObject({ revision: 3, publishedVersion: null })
+      await expect(tools.call('update_app_draft', change)).rejects.toThrow()
+      expect(await tools.call('get_app_draft', { appId: game.id, gameFile: 'server.ts' })).toMatchObject({ content: 'next' })
+      files.set([...files.keys()][0]!, '{}')
+      await expect(tools.call('read_app', target)).rejects.toThrow(/verification/)
+    } finally { sqlite.close() }
+  })
 
   it('shares typed records with the published App while preserving each grant', async () => {
     const { sqlite, env, tools } = agentFixture()

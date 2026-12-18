@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useClipboard } from '@vueuse/core'
 import { navigateTo, errorMessage } from '#imports'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import type { FormSubmitEvent } from '@nuxt/ui'
@@ -60,6 +61,10 @@ const webAppEndpoint = computed(() => {
   const runtime = runtimeQ.data.value
   if (!runtime?.web) return ''
   const params = new URLSearchParams({ version: String(runtime.gadget.version) })
+  if (runtime.spec.release) {
+    if (preview.value) params.set('preview', '1')
+    return `/api/gadgets/${encodeURIComponent(runtime.gadget.id)}/run?${params}`
+  }
   if (factoryPreview.value && typeof route.query.factory === 'string' && typeof route.query.build === 'string') {
     params.set('factory', route.query.factory)
     params.set('build', route.query.build)
@@ -244,7 +249,7 @@ async function saveDraft(): Promise<GadgetDetailDTO | null> {
     draftRevision.value = result.gadget.draftRevision
     qc.setQueryData(['gadget-detail', selectedId.value], result)
     await qc.invalidateQueries({ queryKey: ['gadgets', serverId.value] })
-    toast.add({ title: 'Draft saved', color: 'success' })
+    if (!publishing.value) toast.add({ title: 'Draft saved', color: 'success' })
     return result.gadget
   }
   catch (error) {
@@ -261,6 +266,8 @@ async function openPreview() {
   if (draft) await navigateTo(appPath(draft.id) + '&preview=1')
 }
 
+const { copy, copied } = useClipboard()
+const packageBlocked = ref(false)
 const publishing = ref(false)
 async function publish() {
   publishing.value = true
@@ -268,7 +275,7 @@ async function publish() {
     const saved = await saveDraft()
     if (!saved) return
     const result = await api<{ gadget: GadgetDetailDTO }>(`/api/gadgets/${saved.id}/publish`, {
-      method: 'POST', body: { revision: saved.draftRevision },
+      method: 'POST', body: { revision: saved.draftRevision, unot: saved.draftSpec.release?.game || undefined },
     })
     qc.setQueryData(['gadget-detail', saved.id], result)
     await qc.invalidateQueries({ queryKey: ['gadgets', serverId.value] })
@@ -387,8 +394,8 @@ function roleAccessLabel(role: RoleDTO) {
         <template v-if="editing && activeSummary">
           <UButton v-if="activeSummary.publishedVersion" color="neutral" variant="ghost" label="Close" @click="navigateTo(appPath(activeSummary.id))" />
           <UButton color="neutral" variant="outline" label="Save draft" :loading="saving && !publishing" @click="saveDraft" />
-          <UButton color="neutral" variant="soft" label="Preview" :disabled="saving || publishing || !draftSpec.sections.length" @click="openPreview" />
-          <UButton label="Publish" icon="i-ph-paper-plane-tilt" :loading="publishing" :disabled="!draftSpec.sections.length" @click="publish" />
+          <UButton color="neutral" variant="soft" label="Preview" :disabled="saving || publishing || (!draftSpec.release && !draftSpec.sections.length)" @click="openPreview" />
+          <UButton :label="draftSpec.release?.game ? 'Publish to Unot' : 'Publish'" icon="i-ph-paper-plane-tilt" :loading="publishing" :disabled="packageBlocked || (!draftSpec.release && !draftSpec.sections.length)" @click="publish" />
         </template>
       </template>
     </LayoutPageHeader>
@@ -414,7 +421,12 @@ function roleAccessLabel(role: RoleDTO) {
           <UFormField label="Description"><UInput v-model="draftDescription" class="w-full" /></UFormField>
         </section>
 
-        <section>
+        <AppsPackageEditor
+          v-if="detailQ.data.value" :key="detailQ.data.value.gadget.id" :draft="detailQ.data.value.gadget" :views="viewOptions"
+          :dirty="draftName !== detailQ.data.value.gadget.name || draftDescription !== detailQ.data.value.gadget.description || JSON.stringify(draftRoleIds) !== JSON.stringify(detailQ.data.value.gadget.roleIds) || JSON.stringify(draftSpec) !== JSON.stringify(detailQ.data.value.gadget.draftSpec)"
+          @blocked="packageBlocked = $event"
+        />
+        <section v-if="!draftSpec.release">
           <div class="mb-3 flex items-center justify-between gap-3">
             <h2 class="text-sm font-semibold text-highlighted">Sources</h2>
             <div class="flex min-w-0 items-center gap-2">
@@ -480,7 +492,26 @@ function roleAccessLabel(role: RoleDTO) {
       </div>
     </main>
 
-    <main v-else-if="webAppEndpoint && runtimeQ.data.value" class="min-h-0 flex-1">
+    <main v-else-if="webAppEndpoint && runtimeQ.data.value?.spec.release?.gameOnly" class="grid flex-1 place-items-center p-6">
+      <div class="max-w-md space-y-4 text-center">
+        <UIcon name="i-ph-game-controller" class="size-12 text-primary" />
+        <h2 class="text-2xl font-semibold">{{ runtimeQ.data.value.gadget.name }}</h2>
+        <p class="text-sm text-muted">Unot multiplayer<span v-if="runtimeQ.data.value.spec.release.match"> · Build {{ runtimeQ.data.value.spec.release.match.version }}</span></p>
+        <template v-if="runtimeQ.data.value.spec.release.playUrl && Date.parse(runtimeQ.data.value.spec.release.expiresAt || '') > Date.now()">
+          <div class="flex flex-wrap justify-center gap-2">
+            <UButton :to="runtimeQ.data.value.spec.release.playUrl" target="_blank" rel="noopener noreferrer" icon="i-ph-play" label="Join private room" />
+            <UButton variant="outline" color="neutral" :icon="copied ? 'i-ph-check' : 'i-ph-link'" :label="copied ? 'Copied' : 'Copy invite'" @click="copy(runtimeQ.data.value.spec.release.playUrl)" />
+          </div>
+          <p class="text-sm text-muted">Anyone with the link can join until {{ new Date(runtimeQ.data.value.spec.release.expiresAt!).toLocaleString() }}.</p>
+        </template>
+        <p v-else class="text-muted">Open the App editor and publish to Unot to get a current invitation.</p>
+      </div>
+    </main>
+    <main v-else-if="webAppEndpoint && runtimeQ.data.value" class="flex min-h-0 flex-1 flex-col overflow-auto">
+      <div v-if="runtimeQ.data.value.spec.release && (preview || runtimeQ.data.value.spec.release.playUrl)" class="flex items-center gap-3 px-4 py-2">
+        <span v-if="preview" class="text-sm text-muted">Preview uses sample records. Changes are disabled.</span>
+        <UButton v-if="runtimeQ.data.value.spec.release.playUrl && Date.parse(runtimeQ.data.value.spec.release.expiresAt || '') > Date.now()" :to="runtimeQ.data.value.spec.release.playUrl" target="_blank" rel="noopener noreferrer" label="Join private Unot room" />
+      </div>
       <AppsWebFrame :key="webAppEndpoint" :endpoint="webAppEndpoint" :title="runtimeQ.data.value.gadget.name" />
     </main>
     <main v-else class="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">

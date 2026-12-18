@@ -1,6 +1,6 @@
 {
   "name": "zugoid",
-  "version": "0.3.26",
+  "version": "0.3.27",
   "license": "BUSL-1.1",
   "type": "module",
   "private": true,
@@ -192,6 +192,7 @@
     "@earendil-works/pi-ai": "1.4.0",
     "@earendil-works/pi-durable": "1.4.0",
     "@iconify-json/ph": "^1.2.2",
+    "@jitl/quickjs-asmjs-mjs-release-sync": "0.32.0",
     "@js-temporal/polyfill": "0.5.1",
     "@modelcontextprotocol/client": "2.4.0",
     "@modelcontextprotocol/server": "2.4.0",
@@ -239,6 +240,7 @@
     "perfect-freehand": "^1.2.3",
     "pinia": "^4.1.0",
     "postal-mime": "^4.2.1",
+    "quickjs-emscripten-core": "0.32.0",
     "sanitize-html": "2.18.2",
     "turndown": "7.2.5",
     "uqr": "0.1.3",

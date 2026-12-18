@@ -52,6 +52,9 @@ export const TOOL_RULES: Readonly<Record<string, ToolRule>> = {
   search_data: { anyOf: [A.readRecords, A.readDocuments, A.readTasks] },
   list_data_trash: { actions: [A.manageData] }, trash_data: { actions: [A.manageData] }, restore_data: { actions: [A.manageData] },
   // Apps.
+  list_apps: { actions: [A.readRecords], anyOf: [A.useGadgets, A.manageGadgets] },
+  read_app: { actions: [A.readRecords], anyOf: [A.useGadgets, A.manageGadgets] },
+  invoke_app: { actions: [A.readRecords, A.writeRecords], anyOf: [A.useGadgets, A.manageGadgets] },
   list_app_drafts: { actions: [A.manageGadgets] }, get_app_draft: { actions: [A.manageGadgets] },
   create_app_draft: { actions: [A.manageGadgets] }, update_app_draft: { actions: [A.manageGadgets] },
   // The web.

@@ -1,3 +1,6 @@
+import { packageSchema, matchSchema } from '../../shared/app-package'
+import { readAppPackage, stagePackage } from './app-releases'
+import { appReadSchema, appWriteSchema, callApp, listInstalledApps } from './app-operations'
 import { agentProviderCatalog } from './agent-providers'
 import { canAssistSetup, prepareDefaultModel } from './server-setup'
 import { factoryChecklist } from './factory-checklist'
@@ -197,20 +200,42 @@ export function agentTools(env: ZugoidEnv, authorization: AuthorizationContext, 
   for (const action of ['trash', 'restore'] as const) add(`${action}_data`, ServerAction.manageData, z.object({ type: z.enum(DataTrashTypes), id: z.string().min(1) }), `${action === 'trash' ? 'Move to Trash' : 'Restore'} an authorized Data resource. Requires Manage data. Permanent purge is human-only.`, ({ type, id }) => changeDataTrash(env, authorization, type, id, action))
   add('list_item_revisions', undefined, z.object({ itemId: z.string().min(1) }), 'List the last 50 changed document versions.', async ({ itemId }) => ({ revisions: await listDocumentRevisions(env, authorization, itemId) }))
   add('restore_item_revision', undefined, z.object({ itemId: z.string().min(1), revision: z.number().int().positive(), version: z.number().int().positive() }), 'Restore an earlier document revision as a new version. Supply the current version to protect concurrent edits.', async ({ itemId, revision, version }) => ({ item: await restoreDocumentRevision(env, authorization, itemId, revision, version) }))
+  add('list_apps', ServerAction.readRecords, z.object({}), 'List installed package Apps and their deployments.', () => listInstalledApps(env, authorization))
+  add('read_app', ServerAction.readRecords, appReadSchema, 'Use handler and input for read-only server functions. Omit source for App resources, fields and actions. Supply source for a page of records.', input => callApp(env, authorization, input))
+  add('invoke_app', ServerAction.writeRecords, appWriteSchema, 'Use read_app first. For write handlers supply handler, input and the declared source and action. Create with title and stable requestId. Update or trash with recordId and version.', input => callApp(env, authorization, input))
   // Agents draft Apps; giving access and publishing stay with a person in Apps.
   const appActor: GadgetActor = { user: { id: authorization.principal.id }, serverId: authorization.serverId, roleId: authorization.principal.roleId, authorization }
   const appDraft = (app: Awaited<ReturnType<typeof getGadgetDetail>>) => ({ appId: app.id, name: app.name, description: app.description, revision: app.draftRevision, publishedVersion: app.publishedVersion, spec: app.draftSpec,
     note: 'Draft only. A person with Manage Apps chooses who may open it and publishes it in Apps.' })
   add('list_app_drafts', ServerAction.manageGadgets, z.object({}).strict(), 'List Apps whose drafts you may edit: ID, name, draft revision and published version. An App shows authorized Database Views as tables, lists or metrics.',
     async () => ({ apps: (await listGadgets(env, appActor)).gadgets.map(app => ({ appId: app.id, name: app.name, description: app.description, revision: app.draftRevision, publishedVersion: app.publishedVersion })) }))
-  add('get_app_draft', ServerAction.manageGadgets, z.object({ appId: z.string().min(1) }).strict(), 'Read an App draft: its Bindings (Database View, visible fields, operations) and Sections. Use list_tables for Database, View and Field IDs.',
-    async ({ appId }) => appDraft(await getGadgetDetail(env, appActor, appId)))
+  const gameFile = matchSchema.shape.files.keyof()
+  add('get_app_draft', ServerAction.manageGadgets, z.object({ appId: z.string().min(1), gameFile: gameFile.optional() }).strict(),
+    'Read an App draft. For Unot multiplayer request a gameFile to inspect the SDK sources before editing.',
+    async ({ appId, gameFile }) => {
+      const app = await getGadgetDetail(env, appActor, appId)
+      if (!gameFile) return appDraft(app)
+      const pkg = await readAppPackage(env, appId, app.draftSpec)
+      if (!pkg.unot) fail(409, 'not_game', 'Choose an Unot draft')
+      return { revision: app.draftRevision, gameFile, content: pkg.unot.files[gameFile] }
+    })
   add('create_app_draft', ServerAction.manageGadgets, z.object({ name: z.string().trim().min(1).max(80), description: z.string().trim().max(500).default(''), spec: gadgetSpecSchema }).strict(),
     'Create an App draft over authorized Database Views. Nobody else can open it until a person gives access and publishes it.',
     async input => appDraft(await createGadget(env, appActor, { ...input, roleIds: [] })))
-  add('update_app_draft', ServerAction.manageGadgets, z.object({ appId: z.string().min(1), revision: z.number().int().positive(), name: z.string().trim().min(1).max(80).optional(), description: z.string().trim().max(500).optional(), spec: gadgetSpecSchema.optional() }).strict(),
-    'Change an App draft using its current revision. The published version is unchanged until a person publishes the draft.',
-    async ({ appId, ...input }) => appDraft(await updateGadget(env, appActor, appId, input)))
+  add('update_app_draft', ServerAction.manageGadgets, z.object({ appId: z.string().min(1), revision: z.number().int().positive(), name: z.string().trim().min(1).max(80).optional(), description: z.string().trim().max(500).optional(), spec: gadgetSpecSchema.optional(),
+    gameFiles: matchSchema.shape.files.partial().optional() }).strict(),
+    'Change an App draft using its current revision. For a standalone Unot game send only changed gameFiles, then ask a person to review and publish in Apps.',
+    async ({ appId, gameFiles, ...input }) => {
+      if (!gameFiles) return appDraft(await updateGadget(env, appActor, appId, input))
+      if (input.spec || input.name || input.description !== undefined || !Object.keys(gameFiles).length)
+        fail(400, 'bad_request', 'Send only the game files to change')
+      const app = await getGadgetDetail(env, appActor, appId)
+      const pkg = await readAppPackage(env, appId, app.draftSpec)
+      if (!pkg.unot || pkg.resources.length || pkg.html) fail(409, 'not_game', 'Choose a standalone Unot game')
+      const next = packageSchema.parse({ ...pkg, version: 'draft-' + input.revision,
+        unot: { ...pkg.unot, files: { ...pkg.unot.files, ...gameFiles } } })
+      return appDraft(await stagePackage(env, appActor, appId, { revision: input.revision, package: next }))
+    })
   const browserProfileId = run && (JSON.parse(run.mandateJson) as RunMandate).browserProfileId
   if (run && browserProfileId && env.FACTORY_LIZARD_KEY && env.FACTORY_LIZARD_PROJECT) {
     function requireBrowserRun() {
@@ -326,7 +351,7 @@ export function agentTools(env: ZugoidEnv, authorization: AuthorizationContext, 
     } catch { return false }
   })
   const catalog: DiscoverableTool[] = allowed.map(([name, definition]) => {
-    const effect = /^(create|add|update|delete|connect|move|publish|execute|cancel|delegate|bulk|trash|restore)_/u.test(name) || OUTWARD_TOOLS.has(name) ? 'write' : 'read'
+    const effect = /^(invoke|create|add|update|delete|connect|move|publish|execute|cancel|delegate|bulk|trash|restore)_/u.test(name) || OUTWARD_TOOLS.has(name) ? 'write' : 'read'
     const cost: ToolGuidance['cost'] = name === 'watch_youtube' || name === 'search_x' ? 'inference' : name === 'search_web' ? (env.EXA_API_KEY ? 'network' : 'inference') : ['open_browser_page', 'control_browser', 'read_url', 'search_threads', 'search_instagram', 'search_tiktok_trends'].includes(name) || (name.includes('code') || name.includes('github')) ? 'network' : 'local'
     return { name, description: definition.description, parameters: definition.parameters ?? z.toJSONSchema(definition.schema), ...(definition.provenance ? { provenance: definition.provenance } : {}), deferred: name !== 'get_current_time' && name !== 'start_build' && name !== 'open_browser_page' && name !== 'control_browser',
       guidance: definition.guidance ?? { effect, cost, useWhen: definition.description,

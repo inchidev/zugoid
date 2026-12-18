@@ -1,3 +1,4 @@
+import { releaseSchema } from '../../shared/app-package'
 import { authorizeResource, type AuthorizationContext } from '../../shared/authorization'
 import { z } from 'zod'
 import { GadgetBindingOperations, GadgetPresentationKinds, type GadgetSpec } from '../../shared/gadgets'
@@ -16,6 +17,8 @@ const bindingSchema = z.object({
     viewId: z.string().min(1).max(120),
   }),
   fieldIds: z.array(z.string().min(1).max(120)).max(32),
+  viewVersion: z.number().int().positive().optional(),
+  trash: z.boolean().optional(),
   operations: z.array(z.enum(GadgetBindingOperations)).min(1).max(GadgetBindingOperations.length),
 })
 const sectionSchema = z.object({
@@ -26,6 +29,7 @@ const sectionSchema = z.object({
 })
 export const gadgetSpecSchema = z.object({
   schemaVersion: z.literal(1),
+  release: releaseSchema.optional(),
   bindings: z.array(bindingSchema).max(8),
   sections: z.array(sectionSchema).max(12),
 })
@@ -59,10 +63,10 @@ export async function validateGadgetSpec(
   options: { publish?: boolean; authorization?: AuthorizationContext; spaceId?: string } = {},
 ): Promise<GadgetSpec> {
   const spec = parseGadgetSpec(value)
-  if (options.publish && (!spec.bindings.length || !spec.sections.length)) {
+  if (options.publish && !spec.release && (!spec.bindings.length || !spec.sections.length)) {
     fail(400, 'invalid_gadget_spec', 'Add at least one source before publishing this App')
   }
-  if (options.publish) {
+  if (options.publish && !spec.release) {
     const used = new Set(spec.sections.map(section => section.bindingId))
     if (spec.bindings.some(binding => !used.has(binding.id))) {
       fail(400, 'invalid_gadget_spec', 'Published Apps cannot keep unused Bindings')
@@ -77,7 +81,17 @@ export async function validateGadgetSpec(
     const fields = await databaseFieldsFor(env, database.id)
     const view = (await loadDatabaseViews(env, database.id, fields)).find(candidate => candidate.id === binding.source.viewId)
     if (!view) fail(409, 'gadget_binding_invalid', `${binding.label} uses a missing Database View`)
+    if (spec.release && (binding.viewVersion !== view.version || view.layout !== 'table')) {
+      fail(409, 'app_view_changed', 'The source View changed. Review and rebind it before continuing.')
+    }
     const allowed = new Set(view.config.visibleFieldIds ?? fields.map(field => field.id))
+    for (const addition of spec.release?.additions ?? []) {
+      if (addition.source !== binding.id) continue
+      if (!spec.release?.managed?.includes(binding.id) || view.id !== 'default:' + database.id ||
+        view.config.visibleFieldIds !== null || fields.some(f => f.name.toLowerCase() === addition.name.toLowerCase()))
+        fail(409, 'schema_changed', 'Review the table before adding ' + addition.name)
+      allowed.add(addition.id)
+    }
     if (binding.fieldIds.some(fieldId => !allowed.has(fieldId))) {
       fail(409, 'gadget_binding_invalid', `${binding.label} uses a missing or hidden Field`)
     }

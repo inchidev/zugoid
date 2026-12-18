@@ -1,3 +1,4 @@
+import { testPortableApps } from './test-app-packages.mjs'
 // Exercise the normal development launcher with a disposable state directory.
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -43,6 +44,7 @@ try {
   assert.equal(discovery.ready, false)
   const password = randomBytes(24).toString('hex')
   await api('/api/setup/owner', { method: 'POST', body: { token: fixture.setupToken, username: 'owner', name: 'Acceptance owner', password } })
+  const verifyApps = await testPortableApps(async (_, path, options) => ({ payload: await (await api(path, options)).json() }), discovery.id)
   const home = await (await api('/api/server')).json()
   const channels = await (await api(`/api/servers/${home.server.id}/channels`)).json()
   const general = channels.channels.find(channel => channel.name === 'general')
@@ -85,6 +87,7 @@ try {
   await fixture.start()
   await until(async () => (await fetch(origin + '/api/setup/health')).ok, 'restart health')
   assert.equal((await (await api('/.well-known/zugoid')).json()).id, discovery.id)
+  await verifyApps()
   const messages = await (await api(`/api/channels/${general.id}/messages`)).json()
   assert.ok(messages.messages.some(message => message.id === sent.message.id))
   assert.equal(await (await api('/api/files/' + attachment.id)).text(), 'persistent private file')
