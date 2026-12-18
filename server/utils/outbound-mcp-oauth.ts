@@ -220,7 +220,7 @@ function updatedCredential(registration: ClientRegistration, tokens: OAuthTokens
   }
 }
 
-export async function finishMcpOAuth(env: ZugoidEnv, row: ConnectionVersion, browserBinding: string, callback: URL) {
+export async function exchangeMcpOAuth(env: ZugoidEnv, row: ConnectionVersion, browserBinding: string, callback: URL) {
   const state = callback.searchParams.get('state') ?? ''
   if (!/^[\w-]{43}$/u.test(state) || callback.searchParams.getAll('state').length !== 1) {
     fail(400, 'mcp_oauth_state', 'Start the MCP sign-in again')
@@ -256,6 +256,13 @@ export async function finishMcpOAuth(env: ZugoidEnv, row: ConnectionVersion, bro
     if (oauthFailureCode(error)) throw error
     fail(409, 'mcp_oauth_exchange', 'The MCP sign-in could not be completed. Connect again.')
   }
+  return credentials
+}
+
+export async function finishMcpOAuth(env: ZugoidEnv, row: ConnectionVersion, browserBinding: string, callback: URL) {
+  const credentials = await exchangeMcpOAuth(env, row, browserBinding, callback)
+  if (credentials === 'declined') return credentials
+  const { resource } = credentials
   const saved = JSON.stringify(await encryptSecret(encryptionKey(env), credentialScope(row), JSON.stringify(credentials)))
   const updated = await env.DB.prepare(`UPDATE mcp_outbound_connections SET auth_kind='oauth',credential_json=?,credential_expires_at=?,
     enabled=0,tools_json='[]',checked_at=NULL,last_error=NULL,revision=revision+1,updated_at=?

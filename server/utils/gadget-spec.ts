@@ -85,6 +85,13 @@ export async function validateGadgetSpec(
       fail(409, 'app_view_changed', 'The source View changed. Review and rebind it before continuing.')
     }
     const allowed = new Set(view.config.visibleFieldIds ?? fields.map(field => field.id))
+    for (const addition of spec.release?.additions ?? []) {
+      if (addition.source !== binding.id) continue
+      if (!spec.release?.managed?.includes(binding.id) || view.id !== 'default:' + database.id ||
+        view.config.visibleFieldIds !== null || fields.some(f => f.name.toLowerCase() === addition.name.toLowerCase()))
+        fail(409, 'schema_changed', 'Review the table before adding ' + addition.name)
+      allowed.add(addition.id)
+    }
     if (binding.fieldIds.some(fieldId => !allowed.has(fieldId))) {
       fail(409, 'gadget_binding_invalid', `${binding.label} uses a missing or hidden Field`)
     }

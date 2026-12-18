@@ -1,5 +1,4 @@
 import { gamePackage } from '../examples/flux-basin/package.mjs'
-import { sendMatch } from './unot-app.mjs'
 import assert from 'node:assert/strict'
 import { financePackage } from '../examples/finance/package.mjs'
 import { createFixtureRole } from './test-role-fixture.mjs'
@@ -26,6 +25,8 @@ export async function testAppPackages({ api, runtimes, ids, memberId, origin }) 
   const action = { source: 'accounts', action: 'create', requestId: 'deposit', title: 'Cash', values: { Balance: 200, Currency: 'USD', 'Balance date': '2026-01-01' } }
   const preview = base + '/run?preview=1&version=2'
   assert.equal((await post(preview, { source: 'accounts' })).result.records[0].title, 'Демо')
+  const available = { handler: 'available', input: { currency: 'USD' } }
+  assert.equal((await post(preview, available)).result, 1000)
   await post(preview, action, 403)
   await post(base + '/publish', { revision: 2 })
   const run = base + '/run?version=1'
@@ -51,6 +52,7 @@ export async function testAppPackages({ api, runtimes, ids, memberId, origin }) 
   }
   const reader = await token(['data:read'])
   const target = { appId: draft.id, deployment: 1, source: 'accounts' }
+  assert.equal(await tool(reader, 'read_app', { appId: draft.id, deployment: 1, ...available }), 200)
   const discovery = await tool(reader, 'list_apps', {})
   assert.ok(discovery.some(app => app.appId === draft.id), JSON.stringify(discovery))
   assert.equal((await tool(reader, 'read_app', target)).records[0].id, id)
@@ -68,13 +70,33 @@ export async function testAppPackages({ api, runtimes, ids, memberId, origin }) 
   try {
     await post(run, { source: 'accounts' }, 200, 'alpha-member')
     await post(run, action, 403, 'alpha-member')
-    await post(base + '/package', { revision: 2, package: { ...pkg, version: '2.1' } })
+    const next = structuredClone(pkg)
+    next.version = '2.2'
+    next.resources[0].fields.push({ name: 'Bank', type: 'text' })
+    next.handlers.push({ name: 'deposit', reads: [], write: { action: 'create', source: 'accounts' },
+      code: 'return { title: input.title, values: { Bank: input.bank } }' })
+    const staged = await post(base + '/package', { revision: 2, package: next })
+    assert.equal(staged.gadget.draftSpec.release.additions.length, 1)
+    const column = () => db.prepare("SELECT id FROM database_fields WHERE database_id=? AND name='Bank'").bind(table).first()
+    assert.equal(await column(), null)
+    await post(base + '/publish', { revision: 2 }, 409)
+    assert.equal(await column(), null)
     await post(base + '/publish', { revision: 3 })
+    assert.ok(await column())
+    const upgraded = base + '/run?version=2'
+    const deposit = { source: 'accounts', action: 'create', requestId: 'two', handler: 'deposit', input: { title: 'Test', bank: 'Demo' } }
+    await post(upgraded, { handler: 'deposit' }, 403)
+    await post(upgraded, deposit, 403, 'alpha-member')
+    const created = (await post(upgraded, deposit)).result
+    const added = (await post(upgraded, { source: 'accounts' })).result.records.find(r => r.id === created.id)
+    assert.equal(added.values.Bank, 'Demo')
+    await post(upgraded, { action: 'trash', source: 'accounts', recordId: added.id, version: added.version })
     await post(run, action, 409)
-    await api('alpha', base, { method: 'PATCH', body: { revision: 3, roleIds: [] } })
+    await api('alpha', base, { method: 'PATCH', body: { revision: 4, roleIds: [] } })
     await post(base + '/run?version=2', { source: 'accounts' }, 404, 'alpha-member')
-    await post(base + '/package', { revision: 4, fromVersion: 1 })
-    await post(base + '/publish', { revision: 5 })
+    await post(base + '/package', { revision: 5, fromVersion: 1 })
+    await post(base + '/publish', { revision: 6 })
+    assert.ok(await column())
     await post(base + '/run?version=3', { source: 'accounts' }, 404, 'alpha-member')
     const record = (await post(base + '/run?version=3', { source: 'accounts' })).result.records[0]
     assert.equal(record.values.Balance, 500)
@@ -97,21 +119,12 @@ export async function testGamePackage(api, server) {
   await post(base + '/publish', { revision: 2 }, 409)
   const exported = (await api('alpha', base + '/package')).payload
   assert.deepEqual(exported, pkg)
-  const id = 'm' + 'a'.repeat(14)
-  const playUrl = 'https://dev.unot.app/join#' + id + '.1.' + 'a'.repeat(24)
-  const match = await sendMatch(exported, async (name, input) => {
-    if (name === 'game_sdk') return {}
-    if (name === 'create_draft') assert.deepEqual(input, pkg.unot)
-    else assert.equal(name, 'read_draft')
-    return { ...pkg.unot, id, version: 1, playUrl, expiresAt: new Date(Date.now() + 86400000).toISOString() }
-  })
-  assert.equal(match.digest, draft.draftSpec.release.digest)
-  await post(base + '/package', { revision: 2, package: { ...pkg, version: 'next' }, match }, 409)
-  await post(base + '/package', { revision: 2, package: pkg, match })
-  await post(base + '/publish', { revision: 3 })
-  assert.equal((await api('alpha', base + '/runtime')).payload.spec.release.playUrl, playUrl)
-  assert.deepEqual((await api('alpha', base + '/package?version=1')).payload, pkg)
-  console.log('PASS: game package round trip, adapter contract, mismatched build rejection, private invite outside export')
+  await post(base + '/package', { revision: 2, package: pkg, match: { digest: draft.draftSpec.release.digest } }, 400)
+  await post(base + '/publish', { revision: 2, unot: true }, 409)
+  const status = await post(base + '/unot', { action: 'status' })
+  assert.equal(status.connected, false)
+  console.log('PASS: game package round trip, reject untrusted receipts and unauthenticated publishing')
+
 }
 
 export async function testPortableApps(api, server) {
@@ -128,6 +141,7 @@ export async function testPortableApps(api, server) {
   const verify = async () => {
     assert.equal((await invoke(create)).result.id, result.id)
     const rows = (await invoke({})).result
+    assert.equal((await post(base + '/run?version=1', { handler: 'available', input: { currency: 'EUR' } })).result, 825)
     assert.equal(rows.total, 1)
     assert.equal(rows.records[0].values.Balance, 825)
     assert.deepEqual((await api('alpha', base + '/package?version=1')).payload, pkg)

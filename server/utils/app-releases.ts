@@ -1,13 +1,15 @@
+import { runIsolated } from './app-isolate'
 import { z } from 'zod'
-import { packageSchema, matchReceiptSchema, type AppPackage } from '../../shared/app-package'
+import { packageSchema, type AppRelease, type AppPackage } from '../../shared/app-package'
 import type { GadgetBinding, GadgetSpec } from '../../shared/gadgets'
 import { authorizeResource } from '../../shared/authorization'
 import { creationSpaceId } from '../../shared/spaces'
-import { nowIso } from '../../shared/ids'
+import { newId, nowIso } from '../../shared/ids'
 import { sha256Hex } from '../../shared/server-settings'
 import type { ZugoidEnv } from '../../workers/env'
 import { fail, requireFiles } from './cf'
-import { databaseFieldsFor, requireDatabaseInSpace } from './database-data'
+import { fieldColumn } from '../../shared/data-store'
+import { databaseFieldConfig, databaseFieldsFor, requireDatabaseInSpace } from './database-data'
 import { loadDatabaseViews } from './database-views'
 import { dataNameWrite } from './data-conflicts'
 import { parseGadgetSpec, validateGadgetSpec } from './gadget-spec'
@@ -34,7 +36,8 @@ export async function readAppPackage(env: ZugoidEnv, app: string, spec: GadgetSp
       binding.operations.some(op => op !== 'read' && !resource.actions.includes(op)) ||
       (binding.trash && !resource.actions.includes('trash'))) fail(409, 'invalid_binding', 'Incompatible App permissions')
     const fields = await databaseFieldsFor(env, binding.source.databaseId)
-    if (resource.fields.some((f, i) => !fields.some(actual => actual.id === binding.fieldIds[i] && actual.type === f.type)))
+    if (resource.fields.some((f, i) => !fields.some(actual => actual.id === binding.fieldIds[i] && actual.type === f.type) &&
+      !ref.additions?.some(a => a.source === resource.key && a.id === binding.fieldIds[i] && a.name === f.name && a.type === f.type)))
       fail(409, 'schema_changed', 'App field types have changed')
   }
   return pkg
@@ -45,7 +48,6 @@ export const stageSchema = z.object({
   package: packageSchema.optional(),
   fromVersion: z.number().int().positive().optional(),
   sources: z.record(z.string(), z.union([z.literal('new'), z.object({ databaseId: z.string(), viewId: z.string() }).strict()])).optional(),
-  match: matchReceiptSchema.optional(),
 }).strict().refine(input => Boolean(input.package) !== Boolean(input.fromVersion), 'Choose a package or a previous version')
 
 export async function managedApp(env: ZugoidEnv, actor: GadgetActor, app: string) {
@@ -59,26 +61,24 @@ export async function versionSpec(env: ZugoidEnv, app: string, version: number) 
   return parseGadgetSpec(JSON.parse(row.spec_json))
 }
 
-export async function stagePackage(env: ZugoidEnv, actor: GadgetActor, app: string, input: z.infer<typeof stageSchema>) {
+export async function stagePackage(env: ZugoidEnv, actor: GadgetActor, app: string, input: z.infer<typeof stageSchema>, imported?: AppRelease['match']) {
   const row = await managedApp(env, actor, app)
   const { revision, fromVersion } = input
   if (row.draftRevision !== revision) fail(409, 'stale_gadget', 'Reload the App before staging')
   const current = parseGadgetSpec(JSON.parse(row.draftSpecJson))
   const pkg: AppPackage = input.package ?? await readAppPackage(env, app, await versionSpec(env, app, fromVersion!))
   if (current.release && current.release.id !== pkg.id) fail(409, 'package_mismatch', 'Install another product as a separate App')
-  if (input.match && !pkg.unot) fail(400, 'invalid_invite', 'Only multiplayer builds can use an invite')
+  for (const h of pkg.handlers ?? []) await runIsolated(h.code)
   const text = JSON.stringify(pkg)
   const digest = await sha256Hex(text)
-  if (input.match && (input.match.digest !== digest || Date.parse(input.match.expiresAt) <= Date.now()))
-    fail(409, 'invalid_invite', 'Generate a current invitation for this exact package')
-  const invite = input.match ?? (current.release?.digest === digest ? current.release : undefined)
-  const spec: GadgetSpec = { schemaVersion: 1, release: { id: pkg.id, version: pkg.version, digest, game: !!pkg.unot, gameOnly: !pkg.html, playUrl: invite?.playUrl, expiresAt: invite?.expiresAt }, bindings: [], sections: [] }
+  const spec: GadgetSpec = { schemaVersion: 1, release: { id: pkg.id, version: pkg.version, digest, game: !!pkg.unot, gameOnly: !pkg.html, match: imported ?? current.release?.match }, bindings: [], sections: [] }
+  const release = spec.release!
   const plans: Awaited<ReturnType<typeof planTable>>[] = []
   for (const resource of pkg.resources) {
     const old = current.bindings.find(b => b.id === resource.key)
     const selected = input.sources?.[resource.key] ?? old?.source ?? 'new'
     // A rollback can only narrow existing capabilities. No historic grants, invites or IDs are restored.
-    if (fromVersion && (!old || input.sources || input.match)) fail(409, 'incompatible_release', 'Review resources by importing this package first')
+    if (fromVersion && (!old || input.sources)) fail(409, 'incompatible_release', 'Review resources by importing this package first')
     let source: GadgetBinding['source'], fields, viewVersion
     if (selected === 'new') {
       if (creationSpaceId(actor.authorization) !== row.spaceId) fail(403, 'forbidden', 'Choose the App Space')
@@ -98,8 +98,17 @@ export async function stagePackage(env: ZugoidEnv, actor: GadgetActor, app: stri
       source = { type: 'database_view', databaseId: selected.databaseId, viewId: selected.viewId }
       viewVersion = view.version
     }
+    const managed = selected === 'new' || (old?.source.databaseId === source.databaseId && current.release?.managed?.includes(resource.key))
+    if (managed) (release.managed ??= []).push(resource.key)
     const fieldIds = resource.fields.map(f => {
       const field = fields.find(candidate => candidate.name === f.name && candidate.type === f.type)
+      if (!field && managed && !fromVersion && source.viewId === 'default:' + source.databaseId &&
+        !fields.some(candidate => candidate.name.toLowerCase() === f.name.toLowerCase())) {
+        const id = newId()
+        const additions = release.additions ??= []
+        additions.push({ source: resource.key, id, ...f })
+        return id
+      }
       if (!field || (fromVersion && !old?.fieldIds.includes(field.id))) fail(409, 'incompatible_field', resource.key + ' needs ' + f.name + ' (' + f.type + ')')
       return field.id
     })
@@ -126,4 +135,21 @@ export async function stagePackage(env: ZugoidEnv, actor: GadgetActor, app: stri
   }
   for (const { database } of plans) void signalDataChanged(env, 'database', database.id, database.id)
   return getGadgetDetail(env, actor, app)
+}
+
+// The Data store materializes nullable columns on open. The catalog and deployment
+// become visible together. A rollback narrows permissions without dropping columns.
+export function appMigrations(env: ZugoidEnv, spec: GadgetSpec, versionId: string, user: string, now: string) {
+  const tables = new Set<string>()
+  const statements = (spec.release?.additions ?? []).map(field => {
+    const table = spec.bindings.find(b => b.id === field.source)!.source.databaseId
+    tables.add(table)
+    return env.DB.prepare(`INSERT INTO database_fields(id,database_id,name,type,slot,config_json,position,created_by,created_at,updated_at)
+      SELECT ?,?,?,?,?,?,(SELECT COALESCE(MAX(position),0)+1024 FROM database_fields WHERE database_id=?),?,?,?
+      WHERE EXISTS (SELECT 1 FROM gadget_versions WHERE id=?)`)
+      .bind(field.id, table, field.name, field.type, fieldColumn(field.id), databaseFieldConfig({ type: field.type, options: [], relation: null }),
+        table, user, now, now, versionId)
+  })
+  if (spec.release) delete spec.release.additions
+  return { statements, notify() { for (const id of tables) void signalDataChanged(env, 'database', id, id) } }
 }

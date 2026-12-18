@@ -155,9 +155,9 @@ export function createZugoidMcpServer({ env, principal, schedule, origin = '' }:
 
   tool('list_apps', { description: 'List published package Apps with deployment numbers.', inputSchema: {}, annotations: { readOnlyHint: true } },
     async () => dataResult(() => listInstalledApps(env, principal.authorization)))
-  tool('read_app', { description: 'Omit source for available actions and fields. Supply source for one page of App records.', inputSchema: appReadSchema.shape, annotations: { readOnlyHint: true } },
+  tool('read_app', { description: 'Use handler and input for read-only server functions. Omit source for available actions and fields. Supply source for one page of App records.', inputSchema: appReadSchema.shape, annotations: { readOnlyHint: true } },
     async input => dataResult(() => callApp(env, principal.authorization, input)))
-  tool('invoke_app', { description: 'Use read_app first. Create with title and stable requestId, update or trash with recordId and version. Requires Data read and write. Trash also requires manage.', inputSchema: appWriteSchema.shape, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false } },
+  tool('invoke_app', { description: 'Use read_app first. For write handlers supply handler, input and the declared source and action. Create with title and stable requestId, update or trash with recordId and version. Requires Data read and write. Trash also requires manage.', inputSchema: appWriteSchema.shape, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false } },
     async input => dataResult(() => callApp(env, principal.authorization, input)))
 
   if (!toolPaused('list_tables')) tool('list_tables', {

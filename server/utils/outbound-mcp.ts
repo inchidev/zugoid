@@ -406,3 +406,16 @@ async function invokeMcpTool(env: ZugoidEnv, run: AgentRun, id: string, name: st
       meta: { runId: run.id, tool: snapshot.remoteName, schemaHash: snapshot.hash, revision: row.revision, status, ownerId: row.ownerId, initiatedBy: run.initiatedBy }, authorization })
   }
 }
+
+// An interactive publish is owned by the human who owns the managed studio
+// connection in this Space. Personal credentials must never substitute for it.
+export async function studioAppToken(env: ZugoidEnv, auth: AuthorizationContext, space: string) {
+  const row = await env.DB.prepare(`SELECT ${fields} FROM mcp_outbound_connections WHERE server_id=? AND space_id=?
+    AND owner_id=? AND provider_id=? AND name=? AND enabled=1 AND auth_kind='bearer'`)
+    .bind(auth.serverId, space, auth.principal.id, UNOT_DRAFT_PROVIDER, UNOT_STUDIO_MCP_NAME).first<Connection>()
+  if (!row || !isManaged(env, row) || expired(row) || !row.credentialExpiresAt) return null
+  const names: string[] = JSON.parse(row.toolNamesJson)
+  if (!['game_sdk', 'read_draft', 'save_draft'].every(name => names.includes(name))) return null
+  const value = await credential(env, row)
+  return typeof value === 'string' && value.startsWith('us1.') ? value : null
+}

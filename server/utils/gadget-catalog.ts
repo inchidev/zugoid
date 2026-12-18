@@ -1,4 +1,5 @@
-import { readAppPackage } from './app-releases'
+import { sendMatch, unotSession } from './app-unot'
+import { appMigrations, readAppPackage } from './app-releases'
 import { authorizeResource, authorize, AuthorizationError, ServerAction, type AuthorizationContext } from '../../shared/authorization'
 import { emptyGadgetSpec, type GadgetDetailDTO, type GadgetListDTO, type GadgetSpec, type GadgetSummaryDTO, type GadgetWebBuild } from '../../shared/gadgets'
 import { newId, nowIso } from '../../shared/ids'
@@ -164,7 +165,7 @@ export async function updateGadget(
 }
 
 export async function publishGadget(env: ZugoidEnv, actor: GadgetActor, id: string, revision: number,
-  build?: { id: string; spec: GadgetSpec; name?: string; description?: string; web?: GadgetWebBuild }): Promise<GadgetDetailDTO> {
+  build?: { id: string; spec: GadgetSpec; name?: string; description?: string; web?: GadgetWebBuild }, unotToken?: string): Promise<GadgetDetailDTO> {
   if (!canManageGadgets(actor)) fail(403, 'forbidden', 'Managing Apps also requires Manage data')
   const current = await requireGadget(env, id, actor.authorization)
   if (current.draftRevision !== revision) fail(409, 'stale_gadget', 'This App changed elsewhere. Reload and try again.')
@@ -177,11 +178,18 @@ export async function publishGadget(env: ZugoidEnv, actor: GadgetActor, id: stri
   if (build && (spec.release || JSON.parse(current.draftSpecJson).release)) fail(409, 'incompatible_build', 'Use the package installer for this App')
   if (spec.release) {
     const pkg = await readAppPackage(env, id, spec)
-    if (!pkg.html && (!spec.release.playUrl || Date.parse(spec.release.expiresAt ?? '') <= Date.now())) fail(409, 'missing_invite', 'Attach the Unot play link before publishing')
+    if (pkg.unot) {
+      if (!unotToken) fail(409, 'missing_invite', 'Publish this build to Unot from Apps')
+      const game = pkg.unot
+      const base = spec.release.match
+      const link = await unotSession(unotToken, call => sendMatch(call, game, base))
+      Object.assign(spec.release, link)
+    }
   }
   const version = (current.publishedVersion ?? 0) + 1
   const versionId = newId()
   const now = nowIso()
+  const migrations = appMigrations(env, spec, versionId, actor.user.id, now)
   const results = await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO gadget_versions (id, gadget_id, version, name, description, spec_json, created_by, created_at)
@@ -196,11 +204,13 @@ export async function publishGadget(env: ZugoidEnv, actor: GadgetActor, id: stri
     ).bind(actor.user.id, now, versionId, id),
     env.DB.prepare(`UPDATE gadgets SET published_version=?, updated_at=?, name=?, description=?, draft_spec_json=?, draft_revision=draft_revision+?
       WHERE id=? AND EXISTS (SELECT 1 FROM gadget_versions WHERE id=?)`)
-      .bind(version, now, name, description, build ? JSON.stringify(spec) : current.draftSpecJson, build ? 1 : 0, id, versionId),
+      .bind(version, now, name, description, JSON.stringify(spec), build || migrations.statements.length || unotToken ? 1 : 0, id, versionId),
+    ...migrations.statements,
     ...(build ? [env.DB.prepare(`UPDATE project_builds SET published_version=? WHERE id=?
       AND EXISTS (SELECT 1 FROM gadget_versions WHERE id=?)`).bind(version, build.id, versionId)] : []),
   ])
   if (!results[0]?.meta.changes) fail(409, 'stale_gadget', 'This App changed elsewhere. Reload and try again.')
+  migrations.notify()
   await writeAudit(env, { serverId: actor.serverId, actorId: actor.user.id, action: 'gadget.publish', targetType: 'gadget', targetId: id, meta: { version, digest: spec.release?.digest }, authorization: actor.authorization })
   return getGadgetDetail(env, actor, id)
 }

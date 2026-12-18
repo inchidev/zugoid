@@ -21,6 +21,9 @@ export async function financePackage() {
   const forecast = worker.split('export default')[0].replace('export function forecast', 'function forecast')
   const html = page.replace('window.addEventListener(\'message\', event => {', 'if (!window.zugoid) window.addEventListener(\'message\', event => {')
     .replace('</body>', () => '<script>\n{\n' + forecast + '\nconst resources=' + JSON.stringify(resources) + '\n' + 'port = (' + createLedger.toString() + ')()\ncalculate()\n}\n</script></body>')
-  return { format: 'zugoid-app-v2', id: 'finance', version: '2.0.0', resources, html: html.trim() }
+  return { format: 'zugoid-app-v2', id: 'finance', version: '2.1.0', resources, handlers: [{
+    name: 'available', reads: ['accounts'],
+    code: 'return data.accounts.filter(r => r.values.Currency === input.currency).reduce((n, r) => n + (r.values.Balance ?? 0) - (r.values.Reserve ?? 0), 0)',
+  }], html: html.trim() }
 }
 if (import.meta.main) await writeFile(process.argv[2] ?? 'finance.zugoid.json', JSON.stringify(await financePackage()))

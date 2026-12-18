@@ -4,6 +4,11 @@ const key = z.string().regex(/^[a-z][a-zA-Z0-9_]{0,39}$/)
 const label = z.string().trim().min(1).max(60)
 const scalar = z.union([z.string().max(4000), z.number().finite(), z.boolean(), z.null()])
 const field = z.object({ name: label, type: z.enum(['text', 'date', 'boolean', 'number']) }).strict()
+const handler = z.object({
+  name: key, code: z.string().min(1).max(32000),
+  reads: z.array(key).max(8),
+  write: z.object({ source: key, action: z.enum(['create', 'update', 'trash']) }).strict().optional(),
+}).strict()
 const resource = z.object({
   key, label,
   fields: z.array(field).max(30),
@@ -23,12 +28,19 @@ export const packageSchema = z.object({
   id: z.string().regex(/^[a-z][a-z0-9.-]{1,79}$/),
   version: z.string().regex(/^[0-9A-Za-z][0-9A-Za-z._-]{0,39}$/),
   resources: z.array(resource).max(8),
+  handlers: z.array(handler).max(12).optional(),
   html: z.string().trim().min(1).max(750000).optional(),
   unot: matchSchema.optional(),
 }).strict().superRefine((value, ctx) => {
   const issue = (message: string) => ctx.addIssue({ code: 'custom', message })
   if (!value.html && !value.unot) issue('Provide an HTML interface or a multiplayer game')
   if (!unique(value.resources.map(r => r.key)) || !unique(value.resources.map(r => r.label.toLowerCase()))) issue('Use distinct resource names')
+  if (!unique((value.handlers ?? []).map(h => h.name))) issue('Duplicate handler')
+  for (const h of value.handlers ?? []) {
+    const write = h.write
+    if (!unique(h.reads) || h.reads.some(k => !value.resources.some(r => r.key === k)) ||
+        (write && !value.resources.some(r => r.key === write.source && r.actions.includes(write.action)))) issue('Invalid handler permissions for ' + h.name)
+  }
   for (const r of value.resources) {
     if (!unique(r.fields.map(f => f.name.toLowerCase())) || !unique(r.actions)) issue('Duplicate field or action in ' + r.key)
     for (const row of r.examples ?? []) for (const [name, v] of Object.entries(row.values)) {
@@ -41,16 +53,17 @@ export const packageSchema = z.object({
   if (bytes(value) > 900000) issue('Package exceeds 900 KB')
 })
 export type AppPackage = z.infer<typeof packageSchema>
+export const matchVersionSchema = z.object({
+  id: z.string().regex(/^m[a-f0-9]{14}$/), version: z.number().int().positive().max(999999999),
+})
 export const releaseSchema = z.object({
   id: z.string(), version: z.string(), digest: z.string().regex(/^[0-9a-f]{64}$/),
+  managed: z.array(key).optional(),
+  additions: z.array(field.extend({ source: key, id: z.string() })).optional(),
+  match: matchVersionSchema.optional(),
   game: z.boolean(),
   gameOnly: z.boolean(),
   expiresAt: z.iso.datetime().optional(),
   playUrl: z.string().regex(/^https:\/\/dev\.unot\.app\/join#m[a-f0-9]{14}\.[1-9]\d{0,8}\.[A-Za-z0-9_-]{24}$/).optional(),
 }).strict()
 export type AppRelease = z.infer<typeof releaseSchema>
-
-export const matchReceiptSchema = z.object({
-  id: z.string().regex(/^m[a-f0-9]{14}$/), version: z.number().int().positive(),
-  digest: releaseSchema.shape.digest, expiresAt: z.iso.datetime(), playUrl: releaseSchema.shape.playUrl.unwrap(),
-}).strict().refine(v => v.playUrl.includes('#' + v.id + '.' + v.version + '.'), 'Invitation belongs to a different game version')

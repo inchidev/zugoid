@@ -69,7 +69,8 @@ export function mcpBoundedFetch(endpoint: string, auth: McpAuth, signal: AbortSi
           const item = await reader.read()
           if (item.done) { controller.close(); return }
           bytes += item.value.byteLength
-          if (bytes > 256000) { await reader.cancel(); controller.error(new Error('MCP response limit')); return }
+          // Multiplayer sources can appear twice, as structuredContent and escaped text.
+          if (bytes > (!custom && endpoint === 'https://dev.unot.app/mcp/games' ? 640000 : 256000)) { await reader.cancel(); controller.error(new Error('MCP response limit')); return }
           controller.enqueue(item.value)
         } catch { controller.error(new Error('MCP response unavailable')) }
       },

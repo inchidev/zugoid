@@ -7,6 +7,7 @@ import { sha256Hex } from '../../shared/server-settings'
 import type { ZugoidEnv } from '../../workers/env'
 import { signalDataChanged } from '../../workers/data-events'
 import { fail } from './cf'
+import { runIsolated } from './app-isolate'
 import { readAppPackage } from './app-releases'
 import { activeAppSpec } from './gadget-runtime'
 import { getGadgetDetail, canUseGadgets, canManageGadgets } from './gadget-catalog'
@@ -15,13 +16,17 @@ import { detachedTable, openTable } from './data-store'
 import { createRecord, readRecords, updateRecord } from './record-service'
 import { writeAudit } from './messages'
 
+const handlerOptions = {
+  handler: z.string().max(40).optional(),
+  input: z.record(z.string(), z.union([z.string().max(4000), z.number().finite(), z.boolean(), z.null()])).optional(),
+}
 const target = { appId: z.string().min(1), deployment: z.number().int().positive() }
 export const appReadSchema = z.object({
-  ...target, source: z.string().optional(), page: z.number().int().positive().max(10000000).optional(),
+  ...target, ...handlerOptions, source: z.string().optional(), page: z.number().int().positive().max(10000000).optional(),
   pageSize: z.number().int().min(1).max(100).optional(),
 }).strict()
 export const appWriteSchema = z.object({
-  ...target, source: z.string(), action: z.enum(['create', 'update', 'trash']),
+  ...target, ...handlerOptions, source: z.string(), action: z.enum(['create', 'update', 'trash']),
   requestId: z.string().min(1).max(100).optional(), recordId: z.string().min(1).max(200).optional(),
   version: z.number().int().positive().optional(), title: z.string().trim().min(1).max(500).optional(),
   values: z.record(z.string(), z.union([z.string().max(4000), z.number().finite(), z.boolean(), z.null()])).optional(),
@@ -51,14 +56,47 @@ export async function appSelection(env: ZugoidEnv, auth: AuthorizationContext, a
 }
 
 type Call = z.infer<typeof appReadSchema> | z.infer<typeof appWriteSchema>
-export async function callApp(env: ZugoidEnv, auth: AuthorizationContext, input: Call, preview = false) {
-  const { appId, deployment, source } = input
+export async function callApp(env: ZugoidEnv, auth: AuthorizationContext, input: Call, preview = false): Promise<unknown> {
+  const { appId, deployment } = input
   const { spec, pkg } = await appSelection(env, auth, appId, deployment, preview)
   if (!preview) authorize(auth, ServerAction.readRecords)
-  if (source === undefined && !('action' in input)) return pkg.resources.map(({ key, fields }) => {
-    const b = spec.bindings.find(binding => binding.id === key)!
-    return { source: key, fields, operations: [...b.operations, ...(b.trash ? ['trash'] : [])] }
-  })
+  if (input.handler !== undefined) {
+    const handler = pkg.handlers?.find(h => h.name === input.handler)
+    if (!handler) fail(404, 'app_handler', 'Unknown handler')
+    const writing = 'action' in input
+    if (writing ? preview || handler.write?.source !== input.source || handler.write?.action !== input.action : handler.write || input.source)
+      fail(403, 'app_denied', 'Handler does not allow this operation')
+    if (writing) authorize(auth, ServerAction.writeRecords)
+    const data: Record<string, unknown> = Object.create(null)
+    let size = 0
+    for (const key of handler.reads) {
+      const page = await performAppCall(env, auth, { appId, deployment, source: key }, preview, spec, pkg)
+      if (!('records' in page) || page.nextPage) fail(413, 'app_input', 'Handler requires a View with at most 100 rows')
+      size += JSON.stringify(page.records).length
+      if (size > 512000) fail(413, 'app_input', 'Use a smaller View')
+      data[key] = page.records
+    }
+    const output = await runIsolated(handler.code, { input: input.input ?? {}, data })
+    if (!writing) return output
+    // The guest cannot choose the capability, row version or replay key.
+    const patch = appWriteSchema.pick({ title: true, values: true }).safeParse(output)
+    if (!patch.success) fail(422, 'app_result', 'Return a title and/or values')
+    return callApp(env, auth, { appId, deployment, source: input.source, action: input.action, recordId: input.recordId,
+      version: input.version, requestId: input.requestId, ...patch.data }, preview)
+  }
+  return performAppCall(env, auth, input, preview, spec, pkg)
+}
+
+async function performAppCall(env: ZugoidEnv, auth: AuthorizationContext, input: Call, preview: boolean,
+  spec: import('../../shared/gadgets').GadgetSpec, pkg: import('../../shared/app-package').AppPackage) {
+  const { appId, deployment, source } = input
+  if (source === undefined && !('action' in input)) {
+    const resources = pkg.resources.map(({ key, fields }) => {
+      const b = spec.bindings.find(binding => binding.id === key)!
+      return { source: key, fields, operations: [...b.operations, ...(b.trash ? ['trash'] : [])] }
+    })
+    return pkg.handlers?.length ? { resources, handlers: pkg.handlers.map(({ name, reads, write }) => ({ name, reads, write })) } : resources
+  }
   const b = spec.bindings.find(binding => binding.id === source)
   const resource = pkg.resources.find(r => r.key === source)
   if (!b || !resource) fail(403, 'app_denied', 'Unknown App resource')

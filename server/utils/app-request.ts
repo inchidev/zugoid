@@ -35,7 +35,7 @@ export function appHtml(pkg: AppPackage, preview: boolean) {
       queue = result.then(() => port, () => port)
       return result
     }
-    window.zugoid = Object.freeze({preview:${preview}, call, read:(source,page=1,pageSize=100) => call({source,page,pageSize})})
+    window.zugoid = Object.freeze({preview:${preview}, call, run:(handler,input={}) => call({handler,input}), read:(source,page=1,pageSize=100) => call({source,page,pageSize})})
   })()
   </script>${html.replace(/^<!doctype html>/i, '')}`
 }

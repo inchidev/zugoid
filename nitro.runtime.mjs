@@ -66,6 +66,14 @@ export const zugoidNodeAliases = {
 export function zugoidNitroPlugins() {
   return [
     {
+      // workerd exposes process but has no file URL for the Emscripten Node loader.
+      name: 'zugoid-quickjs-worker',
+      transform(code, id) {
+        if (!id.includes('/quickjs-asmjs-mjs-release-sync/dist/')) return null
+        return { code: 'const process = undefined;\n' + code, map: null }
+      },
+    },
+    {
       name: 'zugoid-node-timers-shim',
       resolveId(source) {
         if (source === 'node:timers' || source === 'timers') return timersShim
