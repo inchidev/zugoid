@@ -74,6 +74,12 @@ export const TOOL_RULES: Readonly<Record<string, ToolRule>> = {
   // A Task's box and source repository.
   factory_status: computer, generate_image: computer, factory_plan: computer, request_network_window: computer, factory_feedback: computer,
   factory_publish: { actions: [A.proposeCode] }, factory_merge: { actions: [A.proposeCode] },
+  // Project Artifacts repositories and Lizard Factory builds.
+  list_factory_projects: { actions: [A.proposeCode], projectwide: true },
+  read_factory_file: { actions: [A.proposeCode], projectwide: true },
+  list_factory_builds: { actions: [A.proposeCode], projectwide: true },
+  update_factory_files: { actions: [A.proposeCode], projectwide: true },
+  execute_factory_build: { actions: [A.proposeCode], projectwide: true },
   read_github_repository: computer, read_github_issue: computer, read_github_pull_request: computer,
   read_code_tree: computer, read_code_file: computer, check_code_proposal: computer,
   publish_code_changes: { actions: [A.proposeCode] },

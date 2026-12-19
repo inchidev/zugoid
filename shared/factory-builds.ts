@@ -1,12 +1,13 @@
 import { z } from 'zod'
 
-const target = z.discriminatedUnion('kind', [
+export const pipelineTarget = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('unot'), game: z.string().regex(/^[a-z][a-z0-9]{0,15}$/) }).strict(),
   z.object({ kind: z.literal('app'), app: z.string().min(1).max(80) }).strict(),
 ])
 
-export const pipelineTargets = z.record(z.string(), target)
-export type PipelineTarget = z.infer<typeof target>
+export const pipelineTargets = z.record(z.string(), pipelineTarget)
+export const buildTargetInput = z.object({ target: pipelineTarget.nullable() }).strict()
+export type PipelineTarget = z.infer<typeof pipelineTarget>
 
 export const buildInput = z.object({
   repoId: z.string().min(1).max(100),

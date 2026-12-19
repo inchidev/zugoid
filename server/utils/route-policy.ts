@@ -315,6 +315,7 @@ export const ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
   'projects/[id]/artifacts-repository.post': inSpace('project', 'id', 'project.create'),
   'projects/[id]/builds/index.get': inSpace('project', 'id', 'project.read'),
   'projects/[id]/builds/index.post': inSpace('project', 'id', 'project.update'),
+  'projects/[id]/builds/target.put': inSpace('project', 'id', 'project.update'),
   'projects/[id]/builds/[build]/preview.get': inSpace('project', 'id', 'project.read'),
   'projects/[id]/builds/[build]/stage.post': inSpace('project', 'id', 'project.update'),
   'projects/[id]/builds/[build]/publish.post': inSpace('project', 'id', 'project.update'),

@@ -5,6 +5,7 @@ import { browserControlWaiting, chromiumEndpoint, controlBrowserPage, openPlaywr
 import { readServerSetting, sha256Hex, writeServerSetting } from '../../shared/server-settings'
 import type { ZugoidEnv } from '../../workers/env'
 import { browserProfilePrefix } from './browser-account'
+import { lizardApiBase } from './factory-lizard'
 import { fail } from './cf'
 
 const profileId = browserProfileId.default(defaultBrowserProfile.id)
@@ -96,7 +97,7 @@ export async function browserSession(
 
   async function lizard(method: 'GET' | 'POST', path: string, body?: object, timeoutMs = 35_000) {
     const timeout = AbortSignal.timeout(timeoutMs)
-    const response = await fetch('https://lizard.build/api' + path, {
+    const response = await fetch(lizardApiBase(env) + path, {
       method,
       redirect: 'manual',
       headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
