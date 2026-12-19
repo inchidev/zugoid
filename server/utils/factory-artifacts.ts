@@ -5,7 +5,7 @@ import { inspectReceivePack, type ExpectedPush } from '../../shared/git-pktline'
 import { newId, nowIso } from '../../shared/ids'
 import { Permission } from '../../shared/permissions'
 import { projectPermissionAllowed } from '../../shared/project-access'
-import type { ProjectGitFlow } from '../../shared/project-factory'
+import { projectGitFlow, type ProjectGitFlow } from '../../shared/project-factory'
 import { isOperatorManaged } from '../../shared/server-runtime'
 import { ARTIFACTS_UNAVAILABLE, projectReleaseSchema, projectRepositoryName, releaseTag, type ProjectRelease } from '../../shared/software-factory'
 import type { ZugoidEnv } from '../../workers/env'
@@ -436,7 +436,17 @@ export async function commitArtifactsFiles(env: ZugoidEnv, auth: AuthorizationCo
   }
   const row = await projectArtifactsRepository(env, projectId)
   if (!row) fail(404, 'artifacts_missing', 'This Project has no repository in Zugoid')
-  const branch = input.branch ?? row.baseBranch
+  const projectMeta = await env.DB.prepare('SELECT factory_json AS factoryJson FROM projects WHERE id=?').bind(projectId).first<{ factoryJson: string | null }>()
+  const gitFlow = projectGitFlow(projectMeta?.factoryJson)
+  let branch: string
+  if (auth.principal.kind === 'agent' && gitFlow.merge !== 'direct_push') {
+    branch = input.branch ?? `${gitFlow.branchPrefix}work`
+    if (branch === row.baseBranch || !branch.startsWith(gitFlow.branchPrefix)) {
+      fail(403, 'branch_protected', `Agents must push to a working branch under ${gitFlow.branchPrefix} unless the project Git flow is direct_push`)
+    }
+  } else {
+    branch = input.branch ?? row.baseBranch
+  }
   const ref = `refs/heads/${branch}`
   const author = await memberIdentity(env, auth.principal.id)
   const committer = serverIdentity(env)
