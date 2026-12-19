@@ -20,18 +20,14 @@ struct Options {
     var autoWindow: String?
     var openPanel = true
     var webDir: String?
-    /// For scripts and agents: open the public link right away, start view-only, and print the link as one JSON line.
-    var publicLink = false
     var viewOnly = false
     var printLink = false
     /// Force the input mode for this run: "background" or "takeover" (same as the choice in the host panel).
     var inputMode: String?
-    /// A portal on an L4 Server instead of the tunnel: its page (https://…/portal/<id>) and this Mac's key there.
+    /// The Portal page on this Server (https://…/portal/<id>) and this Mac's key there.
     /// The guest's key is `token`.
     var portalURL: String?
     var portalKey: String?
-    /// Where a portal is opened when there is no Server of your own (POST <origin>/api/portals, no account).
-    var rendezvous = "https://llll.gg"
 }
 
 final class Core {
@@ -56,7 +52,6 @@ final class Core {
     private let webDir: URL?
     private var admin: HTTPServer!
     private var guestServer: HTTPServer!
-    private let tunnel = Tunnel()
     /// Portal mode: the guest's page and socket live on an L4 Server and this Mac dials out to it.
     private var portal: PortalLink?
     private let videoQ = DispatchQueue(label: "zugoid-portal.video", qos: .userInteractive)
@@ -106,11 +101,6 @@ final class Core {
     // Direct connection (WebRTC through the bridge page in an invisible web view)
     private let turn: TurnRelay
     private var turnWarned = false
-    /// The portal came from the rendezvous (llll.gg): when it ends, "Open public access" makes a new one.
-    private var portalFromRendezvous = false
-    private var portalExpires: Double?
-    private var rendezvousBusy = false
-    private var rendezvousError: String?
     private let bridgeHost = BridgeHost()
     private let bridgeSecret = Core.newToken()
     private var bridgeWS: WebSocket?
@@ -228,10 +218,6 @@ final class Core {
         }
         admin.start()
         guestServer.start()
-        tunnel.onChange = { [unowned self] in
-            if let url = self.tunnel.url { self.addLog("info", "Public link is ready: \(url)") }
-            self.printLinkIfReady()
-        }
         if opts.viewOnly { settings.locks.viewOnly = true }
         if let page = opts.portalURL {
             // Not before the ports are surely ours: a second copy that dialled the portal before finding them taken
@@ -242,8 +228,6 @@ final class Core {
                     exit(2)
                 }
             }
-        } else if opts.publicLink {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.openPublicLink { _ in } }  // after the ports are ours, as above
         }
         timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [unowned self] _ in self.tick() }
         if let url = URL(string: "http://127.0.0.1:\(opts.adminPort)/bridge.html?k=\(bridgeSecret)") {
@@ -266,7 +250,6 @@ final class Core {
     func shutdown() {
         unpark(wait: true)
         input?.releaseAll()
-        tunnel.stop()
         portal?.stop()
         source?.stop()
     }
@@ -448,10 +431,7 @@ final class Core {
     /// `--print-link`: one JSON line on stdout as soon as there is a window to show and a link to give out.
     private func printLinkIfReady() {
         guard opts.printLink, !linkPrinted, let t = target else { return }
-        if portal == nil {
-            if opts.portalURL != nil { return }  // the portal starts a moment after launch
-            if opts.publicLink, tunnel.url == nil { return }
-        }
+        if portal == nil, opts.portalURL != nil { return }  // the portal starts a moment after launch
         linkPrinted = true
         var line: [String: Any] = ["type": "link", "window": t.title.isEmpty ? t.app : t.title, "local": "http://127.0.0.1:\(opts.guestPort)/#t=\(token)"]
         if let url = publicLink { line["url"] = url }
@@ -955,7 +935,7 @@ final class Core {
             if let c = m["c"] as? [String: Any] { bridgeWS?.send(json: ["s": "cand", "c": c]) }
         case "rtc-off":
             let slow = (m["why"] as? String) == "slow"
-            rtcDown(note: slow ? "The UDP path to the guest loses too much — video goes via the tunnel instead" : "Direct connection failed — video goes via relay")
+            rtcDown(note: slow ? "The UDP path to the guest loses too much — video goes via the relay instead" : "Direct connection failed — video goes via the relay")
             bridgeWS?.send(json: ["s": "reset"])
         case "ping":
             ws.send(json: ["type": "pong", "n": m["n"] ?? 0])
@@ -1329,7 +1309,6 @@ final class Core {
                 "engine": orNull(target == nil ? nil : pointerPollingEngine),
             ],
             "link": ["local": "http://127.0.0.1:\(opts.guestPort)/#t=\(token)", "public": orNull(publicLink)],
-            "tunnel": ["available": Tunnel.binary != nil, "running": tunnel.running, "url": orNull(tunnel.url), "error": orNull(tunnel.error)],
             "log": Array(log.suffix(80)),
             "testwin": testwinPath != nil,
         ]
@@ -1353,11 +1332,9 @@ final class Core {
         s["bridge"] = bridgeWS != nil
         s["bridgeDiag"] = bridgeDiag
         s["portal"] = portal.map {
-            ["page": $0.page.absoluteString, "status": $0.status.rawValue, "error": orNull($0.error), "rendezvous": portalFromRendezvous, "version": $0.version,
-             "expiresAt": portalExpires ?? NSNull(), "relay": $0.iceServers?.contains { $0["credential"] != nil } == true] as [String: Any]
+            ["page": $0.page.absoluteString, "status": $0.status.rawValue, "error": orNull($0.error), "version": $0.version,
+             "relay": $0.iceServers?.contains { $0["credential"] != nil } == true] as [String: Any]
         } ?? NSNull()
-        s["share"] = ["via": settings.publicLinkMode, "rendezvous": URL(string: opts.rendezvous)?.host ?? opts.rendezvous,
-                      "busy": rendezvousBusy, "error": orNull(rendezvousError)]
         return s
     }
 
@@ -1370,79 +1347,12 @@ final class Core {
     /// What the bridge and the guest use right now, without waiting.
     private var iceServers: [[String: Any]] { iceOverride ?? turn.current }
 
-    /// "Open public access": a portal on the rendezvous (llll.gg) or the tunnel, as the host chose.
-    private func openPublicLink(_ done: @escaping (String?) -> Void) {
-        if let p = portal {
-            guard p.status == .stopped else { return done("The guest's link comes from the portal: leave it first") }
-            leavePortal()
-        }
-        guard settings.publicLinkMode == "rendezvous" else {
-            tunnel.start(port: opts.guestPort)
-            return done(nil)
-        }
-        openRendezvous(done)
-    }
-
-    /// No Server of your own: ask the rendezvous for a portal (POST <origin>/api/portals, no account, no body) and
-    /// join it as a `zugoid://` link would, without asking — the host started it.
-    private func openRendezvous(_ done: @escaping (String?) -> Void) {
-        guard !rendezvousBusy else { return done(nil) }
-        guard let origin = PortalLink.addresses(page: opts.rendezvous + "/x")?.page.deletingLastPathComponent(),
-              let url = URL(string: "api/portals", relativeTo: origin)?.absoluteURL else {
-            return done("--rendezvous needs an https origin")
-        }
-        rendezvousBusy = true
-        rendezvousError = nil
-        tunnel.stop()
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 10
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        addLog("info", "Opening a portal on \(origin.host ?? "the rendezvous")…")
-        URLSession.shared.dataTask(with: req) { data, response, error in
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-            DispatchQueue.main.async {
-                self.rendezvousBusy = false
-                let result = self.joinRendezvous(origin: origin, status: status, json: json, error: error)
-                if let result { self.rendezvousError = result; self.addLog("warn", "No portal: \(result)") }
-                done(result)
-            }
-        }.resume()
-    }
-
-    private func joinRendezvous(origin: URL, status: Int, json: [String: Any]?, error: Error?) -> String? {
-        if let error { return error.localizedDescription }
-        guard (200..<300).contains(status), let json else {
-            if status == 429 { return "\(origin.host ?? "The rendezvous") has opened enough portals for this network for now: try again later" }
-            return (json?["error"] as? String).map { String($0.prefix(200)) } ?? "\(origin.host ?? "The rendezvous") answered \(status)"
-        }
-        guard let hostLink = json["hostLink"] as? String, let items = URLComponents(string: hostLink)?.queryItems else { return "The answer had no host link" }
-        let q = Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
-        let page = q["url"] ?? (json["url"] as? String ?? "")
-        // The portal must live on the rendezvous itself (or under it): an answer cannot send this Mac elsewhere.
-        guard let pageHost = PortalLink.addresses(page: page)?.page.host?.lowercased(), let originHost = origin.host?.lowercased(),
-              pageHost == originHost || pageHost.hasSuffix("." + originHost) else { return "The portal is not on \(origin.host ?? "the rendezvous")" }
-        if let error = usePortal(page: page, key: q["key"] ?? "", token: q["t"] ?? "") { return error }
-        portalFromRendezvous = true
-        if let at = json["expiresAt"] as? Double { portalExpires = at > 1e11 ? at / 1000 : at }
-        else if let at = json["expiresAt"] as? String {
-            let iso = ISO8601DateFormatter(), precise = ISO8601DateFormatter()
-            precise.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            portalExpires = (precise.date(from: at) ?? iso.date(from: at))?.timeIntervalSince1970
-        }
-        return nil
-    }
-
-    /// The link a guest outside this Mac uses: the portal's page, or the tunnel's address.
-    private var publicLink: String? {
-        if let portal { return portal.guestLink(token: token) }
-        return tunnel.url.map { "\($0)/#t=\(token)" }
-    }
+    /// The guest's link: the Portal's page on this Server.
+    private var publicLink: String? { portal?.guestLink(token: token) }
 
     // MARK: Portal
 
-    /// Switch to a portal on an L4 Server: the tunnel goes, this Mac dials out, and the guest's key becomes `token`
+    /// Switch to a Portal on this Server: this Mac dials out, and the guest's key becomes `token`
     /// (the portal checks it too). Returns what is wrong, or nil.
     @discardableResult
     func usePortal(page: String, key: String, token guestKey: String) -> String? {
@@ -1455,12 +1365,9 @@ final class Core {
         guard key.count <= 512, let link = PortalLink(page: page, key: key) else {
             return "needs an https address of the portal's page and this Mac's key"
         }
-        tunnel.stop()
         portal?.stop()
         stopSfu()
         portal = link
-        portalFromRendezvous = false
-        portalExpires = nil
         if token != guestKey {
             token = guestKey
             linkPrinted = false
@@ -1497,8 +1404,6 @@ final class Core {
         link.stop()
         portal = nil
         stopSfu()
-        portalFromRendezvous = false
-        portalExpires = nil
         addLog("info", "Portal closed: the guest's link no longer reaches this Mac")
     }
 
@@ -1609,19 +1514,6 @@ final class Core {
             addLog("info", "Link replaced: the old one no longer works")
             reply(.json(stateJSON()))
 
-        case ("POST", "/api/tunnel"):
-            // "Open public access" (on) and "Close public access" (off), whichever way the link is made.
-            if (body["on"] as? Bool) ?? false {
-                openPublicLink { [weak self] error in
-                    guard let self else { return }
-                    reply(error.map { .fail(409, $0) } ?? .json(self.stateJSON()))
-                }
-            } else {
-                tunnel.stop()
-                if portalFromRendezvous { leavePortal() }
-                reply(.json(stateJSON()))
-            }
-
         // A portal on an L4 Server: {url, key, t} switches to it (from a second copy or a link), {off: true} leaves it.
         case ("POST", "/api/portal"):
             if (body["off"] as? Bool) == true {
@@ -1725,10 +1617,6 @@ final class Core {
             } else if !wasDirect, video.direct, bridgeWS != nil {
                 guest?.ws.send(json: ["type": "hello", "rtc": ["iceServers": iceServers]])  // invite the guest to try again
             }
-        }
-        if let via = (body["share"] as? [String: Any])?["via"] as? String, Settings.publicLinkModes.contains(via) {
-            settings.publicLink = via
-            rendezvousError = nil
         }
         if let list = decode([MaskRect].self, from: body["masks"]), let t = target {
             settings.masksByApp[t.appKey] = list.prefix(50).map { m in

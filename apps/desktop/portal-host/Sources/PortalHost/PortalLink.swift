@@ -7,8 +7,7 @@
 //   ↔ anything else, text or binary                 the guest's own frames, verbatim, both ways
 //   → "ping" every 20 s, ← "pong"                   keepalive, answered by the Server itself
 // Close 4401 (bad key), 4404 (portal ended), 4409 (another host took over), 4426 (protocol version) and 4429
-// (llll.gg: the portal's relay limit) are final; anything else is
-// retried with backoff (1 s, doubling, at most 30 s) and counts as the guest leaving.
+// are final; anything else is retried with backoff (1 s, doubling, at most 30 s) and counts as the guest leaving.
 //
 // Relay protocol v2 (several viewers through the Server's Realtime SFU). The Mac offers it with "v":2; a Server
 // that has an SFU answers {"t":"pp.ready","v":2,"sfu":true,…}, any other answers as v1 — and an older one closes
@@ -63,7 +62,6 @@ final class PortalLink: NSObject, URLSessionWebSocketDelegate {
         4404: "The portal has ended",
         4409: "Another Zugoid connected to this portal",
         4426: "Update Zugoid or this Server: they do not speak the same protocol",
-        4429: "This portal reached its relay limit",
     ]
 
     /// ICE servers the portal handed out in `pp.ready` (usually with its TURN relay), for as long as this host
@@ -401,7 +399,7 @@ final class RelayedGuest: GuestSocket {
 
     func send(binary: Data) {
         guard g == nil else { return }
-        // A Worker's WebSocket takes messages up to 1 MiB, and llll.gg ends the portal for a bigger one (4429).
+        // A Worker's WebSocket takes messages up to 1 MiB, and a larger frame is not sent.
         // A frame that large is dropped here; the guest's decoder then asks for a keyframe.
         guard binary.count <= Self.maxMessage else { return }
         enqueue(.data(binary), size: binary.count, binary: true)

@@ -155,10 +155,6 @@
 
     <section>
       <h2>Link for your guest</h2>
-      <div id="viaBox" hidden>
-        <label class="check"><input type="radio" name="via" value="rendezvous"><span><b>Link through <span id="viaHost">llll.gg</span></b> <span class="dim">— no account and nothing to install; the link lasts 12 hours</span></span></label>
-        <label class="check"><input type="radio" name="via" value="tunnel"><span><b>Through a tunnel</b> <span class="dim">— cloudflared on this Mac; the link lives while Zugoid runs</span></span></label>
-      </div>
       <div id="publicBox"></div>
       <p id="guestLine" class="dim" style="margin-top:12px">Nobody is connected.</p>
       <!-- Several viewers through a portal that speaks v2: who watches, who asks for control, who has it. -->
@@ -329,27 +325,16 @@
       head.className = 'pill ' + (g.control && !paused ? 'ok' : 'warn')
       $('guestLine').textContent = `Connected since ${new Date(g.since * 1000).toLocaleTimeString(undefined)} (${g.addr}), now ${what}. ` + (g.direct ? `Video goes direct${g.path ? ' (' + g.path + ')' : ''}.` : 'Video goes via relay.') + (g.fps >= 0 ? ` Their screen shows ${g.fps} fps${g.late > 250 ? ', frames arrive ' + g.late + ' ms late' : ''}.` : '')
     })
-    once('link', [s.link, s.tunnel, s.portal, s.share], () => {
+    once('link', [s.link, s.portal], () => {
       $('localLink').value = s.link.local
-      const box = $('publicBox'), t = s.tunnel, p = s.portal, sh = s.share, rv = sh.via === 'rendezvous'
+      const box = $('publicBox'), p = s.portal
       $('newToken').hidden = !!p
       if (!(s.viewers || []).length) $('kick').textContent = p ? 'Kick' : 'Kick and replace link'
-      // The choice of how to make a link, while there is none (a stopped portal from the rendezvous counts as none).
-      $('viaBox').hidden = !!(p && !(p.rendezvous && p.status === 'stopped')) || !!s.link.public && !p || t.running || sh.busy
-      $('viaHost').textContent = sh.rendezvous
-      document.querySelectorAll('[name=via]').forEach(el => { el.checked = el.value === sh.via })
-      if (sh.busy) box.innerHTML = `<p class="dim">Opening a portal on ${esc(sh.rendezvous)}…</p>`
-      else if (p) {
+      if (p) {
         const where = p.status === 'ready' ? 'Zugoid is connected to the portal.' : p.status === 'connecting' ? 'Connecting to the portal…' : 'Not connected to the portal.'
-        const until = p.expiresAt ? ` The link works until ${new Date(p.expiresAt * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}.` : ''
-        const again = p.rendezvous && p.status === 'stopped' ? '<button id="tunnelOn" class="primary">Open a new link</button>' : ''
-        const about = p.rendezvous ? `${esc(sh.rendezvous)} serves the page and passes the connection on; the picture goes straight to the guest when their network allows.${until}` : 'The page and the connection go through your portal; this Mac dials out to it.'
-        box.innerHTML = `<div class="link"><input id="publicLink" type="text" readonly value="${esc(s.link.public)}"><button data-copy="publicLink" class="primary">Copy</button></div><div class="row"><span class="pill ${p.status === 'ready' ? 'ok' : p.status === 'connecting' ? 'warn' : 'bad'}">${esc(p.status)}</span><span class="dim">${esc(where)}${p.error ? ' ' + esc(p.error) : ''}</span><span class="grow"></span>${again}<button id="portalOff">${p.rendezvous ? 'Close public access' : 'Leave the portal'}</button></div><p class="dim">${about} Whoever has the link is the guest.</p>`
-      } else if (rv) box.innerHTML = `<div class="row"><button id="tunnelOn" class="primary">Open public access</button></div>${sh.error ? `<p class="dim">That did not work: ${esc(sh.error)}</p>` : '<p class="dim">No public link yet: the window is only reachable from this Mac.</p>'}`
-      else if (s.link.public) box.innerHTML = `<div class="link"><input id="publicLink" type="text" readonly value="${esc(s.link.public)}"><button data-copy="publicLink" class="primary">Copy</button></div><div class="row"><button id="tunnelOff">Close public access</button></div><p class="dim">The link goes through Cloudflare and lives while Zugoid is running. Whoever has the link is the guest.</p>`
-      else if (t.running) box.innerHTML = '<p class="dim">Opening public access, this takes a few seconds…</p>'
-      else if (!t.available) box.innerHTML = '<p class="dim">A public link needs cloudflared, and it is not on this Mac. Install Zugoid again with the command from zugoid-portal.inchi.dev, or run <code>brew install cloudflared</code> in Terminal, then restart Zugoid.</p>'
-      else box.innerHTML = `<div class="row"><button id="tunnelOn" class="primary">Open public access</button></div>${t.error ? `<p class="dim">That did not work: ${esc(t.error)}</p>` : '<p class="dim">No public link yet: the window is only reachable from this Mac.</p>'}`
+        box.innerHTML = `<div class="link"><input id="publicLink" type="text" readonly value="${esc(s.link.public)}"><button data-copy="publicLink" class="primary">Copy</button></div><div class="row"><span class="pill ${p.status === 'ready' ? 'ok' : p.status === 'connecting' ? 'warn' : 'bad'}">${esc(p.status)}</span><span class="dim">${esc(where)}${p.error ? ' ' + esc(p.error) : ''}</span><span class="grow"></span><button id="portalOff">Leave the portal</button></div><p class="dim">The page and the connection go through your Server; this Mac dials out to it. Whoever has the link is the guest.</p>`
+      } else if (s.link.public) box.innerHTML = `<div class="link"><input id="publicLink" type="text" readonly value="${esc(s.link.public)}"><button data-copy="publicLink" class="primary">Copy</button></div>`
+      else box.innerHTML = '<p class="dim">No link yet: open a Portal from a conversation.</p>'
     })
     once('locks', s.settings.locks, () => {
       const l = s.settings.locks
@@ -504,8 +489,6 @@
     else if (t.dataset.copy) { const el = $(t.dataset.copy); copyText(el.value).then(() => { const old = t.textContent; t.textContent = 'Copied'; setTimeout(() => t.textContent = old, 1200) }) }
     else if (t.dataset.perm) act('/api/permission', { kind: t.dataset.perm })
     else if (t.dataset.unblock) saveLocks({ blockedShortcuts: state.settings.locks.blockedShortcuts.filter(x => x !== t.dataset.unblock) })
-    else if (t.id === 'tunnelOn') act('/api/tunnel', { on: true })
-    else if (t.id === 'tunnelOff') act('/api/tunnel', { on: false })
     else if (t.id === 'portalOff') { if (confirm('The guest’s link will stop reaching this Mac. Close it?')) act('/api/portal', { off: true }) }
     else if (t.dataset.grant) act('/api/control', { g: t.dataset.grant, on: true })
     else if (t.dataset.revoke) act('/api/control', { on: false })

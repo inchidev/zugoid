@@ -6,14 +6,14 @@ import XCTest
 
 final class PortalTests: XCTestCase {
     func testAddresses() {
-        let a = PortalLink.addresses(page: "https://acme.llll.gg/portal/abc123/?x=1#t=secret")
-        XCTAssertEqual(a?.page.absoluteString, "https://acme.llll.gg/portal/abc123")
-        XCTAssertEqual(a?.host.absoluteString, "wss://acme.llll.gg/portal/abc123/host")
-        XCTAssertEqual(PortalLink.addresses(page: "https://llll.gg/p/Zz_9")?.host.absoluteString, "wss://llll.gg/p/Zz_9/host")
+        let a = PortalLink.addresses(page: "https://acme.acme.example/portal/abc123/?x=1#t=secret")
+        XCTAssertEqual(a?.page.absoluteString, "https://acme.acme.example/portal/abc123")
+        XCTAssertEqual(a?.host.absoluteString, "wss://acme.acme.example/portal/abc123/host")
+        XCTAssertEqual(PortalLink.addresses(page: "https://acme.example/p/Zz_9")?.host.absoluteString, "wss://acme.example/p/Zz_9/host")
         XCTAssertEqual(PortalLink.addresses(page: "http://127.0.0.1:8787/portal/test")?.host.absoluteString, "ws://127.0.0.1:8787/portal/test/host")
-        XCTAssertNil(PortalLink.addresses(page: "http://llll.gg/p/abc"), "plain http only for this Mac")
-        XCTAssertNil(PortalLink.addresses(page: "https://llll.gg"), "a portal is a page, not an origin")
-        XCTAssertNil(PortalLink.addresses(page: "ftp://llll.gg/p/abc"))
+        XCTAssertNil(PortalLink.addresses(page: "http://acme.example/p/abc"), "plain http only for this Mac")
+        XCTAssertNil(PortalLink.addresses(page: "https://acme.example"), "a portal is a page, not an origin")
+        XCTAssertNil(PortalLink.addresses(page: "ftp://acme.example/p/abc"))
     }
 
     func testIceServersFromAPortal() {
@@ -33,14 +33,9 @@ final class PortalTests: XCTestCase {
         XCTAssertNil(PortalLink.cleanIceServers([["urls": ["http://x"]]]))
     }
 
-    func testPublicLinkSetting() throws {
-        let unset = try JSONDecoder().decode(Settings.self, from: Data("{}".utf8))
-        XCTAssertNil(unset.publicLink)
-        XCTAssertEqual(unset.publicLinkMode, Settings.defaultPublicLink)
-        let chosen = try JSONDecoder().decode(Settings.self, from: Data(#"{"publicLink":"rendezvous"}"#.utf8))
-        XCTAssertEqual(chosen.publicLinkMode, "rendezvous")
-        let odd = try JSONDecoder().decode(Settings.self, from: Data(#"{"publicLink":"carrier pigeon"}"#.utf8))
-        XCTAssertNil(odd.publicLink)
+    func testOldPublicLinkSettingIsIgnored() throws {
+        let old = try JSONDecoder().decode(Settings.self, from: Data(#"{"publicLink":"rendezvous"}"#.utf8))
+        XCTAssertEqual(old.video, VideoSettings())
     }
 
     func testV2FramesAreWrappedForOneGuest() throws {

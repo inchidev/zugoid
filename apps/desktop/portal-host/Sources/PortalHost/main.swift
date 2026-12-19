@@ -1,20 +1,16 @@
-// zugoid-portal — share one window of this Mac with a guest in a browser.
+// zugoid-portal-host — share one window of this Mac with a guest in a browser.
 //
-//   zugoid-portal                      real windows, real input (needs Screen Recording + Accessibility)
-//   zugoid-portal --fake               synthetic picture, input written to a log: works with no permissions
-//   zugoid-portal --dry-input          real window, but the guest's input is only logged
-//   zugoid-portal --window "Safari"    start sharing the first window whose title or app matches
-//   zugoid-portal --check "Safari"     diagnostics: permissions, and whether clicks can reach that window right now
-//   zugoid-portal --window "Simulator" --public --print-link --no-open
-//                              for scripts and agents: share that window, open a public link and print it
-//                              to stdout as one JSON line {"type":"link","url":…,"local":…,"window":…}
+//   zugoid-portal-host                     real windows, real input (needs Screen Recording + Accessibility)
+//   zugoid-portal-host --fake              synthetic picture, input written to a log: works with no permissions
+//   zugoid-portal-host --dry-input         real window, but the guest's input is only logged
+//   zugoid-portal-host --window "Safari"   start sharing the first window whose title or app matches
+//   zugoid-portal-host --check "Safari"    diagnostics: permissions, and whether clicks can reach that window
+//   zugoid-portal-host --window "Simulator" --print-link --no-open
+//                              for scripts and agents: share that window and print the link as one JSON line
 //   --portal URL --portal-key K --token T
-//                              no tunnel: the guest's page lives on a portal (an L4 Server, https://…/portal/<id>), this
-//                              Mac dials out to it with key K, and the guest's link is URL#t=T
+//                              the guest's page lives on this Server (https://…/portal/<id>), this Mac dials out
+//                              to it with key K, and the guest's link is URL#t=T
 //   zugoid://portal?url=<portal page>&key=<host key>&t=<guest key>   the same, from a link (the host confirms)
-//   --rendezvous ORIGIN        where a portal is opened when there is no Server of your own (default https://llll.gg):
-//                              POST ORIGIN/api/portals, then joined like a link. Used when the panel's public link is
-//                              set to go "through llll.gg"
 //   --view-only                the guest can watch but not touch
 //   --background / --takeover  how the guest's input arrives: addressed to the app (the default), or through
 //                              your pointer (works in every app, but the window must be in front)
@@ -23,7 +19,7 @@
 import AppKit
 import Foundation
 
-/// For looking at the menu bar icon without a menu bar: `zugoid-portal --mark-preview out.png` draws every
+/// For looking at the menu bar icon without a menu bar: `zugoid-portal-host --mark-preview out.png` draws every
 /// mood side by side, on a light and on a dark strip, eight times the real size.
 func markPreview(_ path: String) -> Never {
     let moods: [PortalMood] = [.idle, .waiting, .watching, .control, .attention]
@@ -54,7 +50,7 @@ func value(_ flag: String) -> String {
     }
     return args.removeFirst()
 }
-/// Diagnostics: `zugoid-portal --check "Safari"` prints the permissions and whether clicks could reach that window right now.
+/// Diagnostics: `zugoid-portal-host --check "Safari"` prints the permissions and whether clicks could reach that window right now.
 func check(_ name: String) -> Never {
     print("Screen Recording: \(CGPreflightScreenCaptureAccess() ? "granted" : "missing"), Accessibility: \(AX.trusted ? "granted" : "missing"), screen locked: \(WindowQuery.screenLocked ? "yes" : "no")")
     let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
@@ -83,8 +79,7 @@ while !args.isEmpty {
     case "--dry-input": opts.dryInput = true
     case "--no-open": opts.openPanel = false
     case "--mark-preview": markPreview(value(flag))
-    case "--public": opts.publicLink = true
-    case "--view-only": opts.viewOnly = true
+        case "--view-only": opts.viewOnly = true
     case "--print-link": opts.printLink = true
     case "--background": opts.inputMode = "background"
     case "--takeover": opts.inputMode = "takeover"
@@ -93,17 +88,13 @@ while !args.isEmpty {
     case "--token": opts.token = value(flag)
     case "--portal": opts.portalURL = value(flag)
     case "--portal-key": opts.portalKey = value(flag)
-    case "--rendezvous":
-        var origin = value(flag)
-        while origin.hasSuffix("/") { origin.removeLast() }
-        opts.rendezvous = origin
     case "--config": opts.configPath = value(flag)
     case "--input-log": opts.inputLog = value(flag)
     case "--window": opts.autoWindow = value(flag)
     case "--web": opts.webDir = value(flag)
     case "--check": check(value(flag))
     case "-h", "--help":
-        print("zugoid-portal [--fake] [--dry-input] [--window NAME] [--admin-port N] [--guest-port N] [--token T] [--portal URL --portal-key KEY] [--rendezvous ORIGIN] [--config FILE] [--input-log FILE] [--web DIR] [--no-open]")
+        print("zugoid-portal-host [--fake] [--dry-input] [--window NAME] [--admin-port N] [--guest-port N] [--token T] [--portal URL --portal-key KEY] [--config FILE] [--input-log FILE] [--web DIR] [--no-open]")
         exit(0)
     default:
         if flag.hasPrefix("-psn") { continue }  // Finder adds this when launching an .app
