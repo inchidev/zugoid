@@ -57,6 +57,8 @@ export const TOOL_RULES: Readonly<Record<string, ToolRule>> = {
   invoke_app: { actions: [A.readRecords, A.writeRecords], anyOf: [A.useGadgets, A.manageGadgets] },
   list_app_drafts: { actions: [A.manageGadgets] }, get_app_draft: { actions: [A.manageGadgets] },
   create_app_draft: { actions: [A.manageGadgets] }, update_app_draft: { actions: [A.manageGadgets] },
+  // A paired computer (desktop tools through cua-driver).
+  computer_use: computer,
   // The web.
   open_browser_page: { actions: [A.browseWeb] },
   control_browser: { actions: [A.browseWeb] },

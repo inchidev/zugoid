@@ -1,3 +1,4 @@
+mod device;
 mod portal;
 mod portal_host;
 mod share;
@@ -482,7 +483,11 @@ pub fn run() {
         )
         .manage(share::SharedFile::default())
         .manage(ServerPool::default())
-        .setup(|app| Ok(open_window(app)?))
+        .setup(|app| {
+            open_window(app)?;
+            device::spawn(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             allow_server,
             open_server,
