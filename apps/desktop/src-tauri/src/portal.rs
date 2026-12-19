@@ -112,6 +112,39 @@ fn server_label(name: Option<&str>, portal: &Url) -> String {
     }
 }
 
+/// Accepts a `zugoid://portal?url=…&key=…&t=…` link opened from outside the app. The page has no origin
+/// here, so the Portal's own origin is checked for shape and the caller checks it belongs to a listed Server.
+pub fn check_deep_link(link: &str) -> Result<PortalLink, String> {
+    let parsed = Url::parse(link).map_err(|_| "This is not a Portal link.".to_string())?;
+    let page = parsed.query_pairs().find_map(|(name, value)| (name == "url").then_some(value.into_owned()))
+        .ok_or_else(|| "This is not a Portal link.".to_string())?;
+    let portal = Url::parse(&page).map_err(|_| "This is not a Portal link.".to_string())?;
+    check_link(link, &portal.origin().ascii_serialization())
+}
+
+/// Handles a Portal link the app received from macOS (`zugoid://portal?…`).
+pub async fn open_link(app: &tauri::AppHandle, link: String) -> Result<(), String> {
+    let checked = check_deep_link(&link)?;
+    let origin = checked.portal.origin().ascii_serialization();
+    if crate::share::server_name(app, &origin).is_none() {
+        return Err("Add this Server in Zugoid before opening its Portal.".into());
+    }
+    if ASKING.swap(true, Ordering::SeqCst) {
+        return Err("Zugoid is already asking about a Portal.".into());
+    }
+    let result = ask_and_start(app, &checked).await;
+    ASKING.store(false, Ordering::SeqCst);
+    result.map(|_| ())
+}
+
+/// Shows an error the person can see when a link could not be handled.
+pub fn report_error(app: &tauri::AppHandle, message: &str) {
+    #[cfg(target_os = "macos")]
+    mac::tell(app, message);
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, message);
+}
+
 /// Asks the person, then starts hosting the Portal in this app. `Ok(false)` when they said no.
 #[tauri::command]
 pub async fn portal_share(app: tauri::AppHandle, webview: Webview, link: String) -> Result<bool, String> {
@@ -164,6 +197,20 @@ mod mac {
         .map_err(|error| error.to_string())?;
         answered.recv().await.ok_or_else(|| "Zugoid could not ask about the Portal.".to_string())
     }
+
+    /// A short alert for an error after a link arrives when no window is waiting for it.
+    pub fn tell(app: &tauri::AppHandle, message: &str) {
+        let message = message.to_string();
+        let _ = app.run_on_main_thread(move || {
+            let Some(main) = MainThreadMarker::new() else { return };
+            let alert = NSAlert::new(main);
+            alert.setAlertStyle(NSAlertStyle::Warning);
+            alert.setMessageText(&NSString::from_str("Zugoid could not open this Portal"));
+            alert.setInformativeText(&NSString::from_str(&message));
+            alert.addButtonWithTitle(&NSString::from_str("OK"));
+            alert.runModal();
+        });
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -171,6 +218,7 @@ mod mac {
     pub async fn confirm(_app: &tauri::AppHandle, _server: &str) -> Result<bool, String> {
         Err(super::UNAVAILABLE.into())
     }
+    pub fn tell(_app: &tauri::AppHandle, _message: &str) {}
 }
 
 #[cfg(test)]

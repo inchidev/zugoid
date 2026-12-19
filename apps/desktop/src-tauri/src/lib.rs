@@ -512,7 +512,24 @@ pub fn run() {
         .run(|app, event| {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = event {
-                share::receive(app, urls);
+                let mut files = Vec::new();
+                for url in urls {
+                    if url.scheme() == "zugoid" && url.host_str() == Some("portal") {
+                        let app = app.clone();
+                        let link = url.to_string();
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(message) = portal::open_link(&app, link).await {
+                                portal::report_error(&app, &message);
+                            }
+                        });
+                    }
+                    else {
+                        files.push(url);
+                    }
+                }
+                if !files.is_empty() {
+                    share::receive(app, files);
+                }
             }
             #[cfg(not(target_os = "macos"))]
             let _ = (app, event);

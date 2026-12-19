@@ -61,3 +61,5 @@ wrangler.celld.local.jsonc
 
 # Private Compute Node default state
 compute-node-state/
+
+apps/desktop/portal-host/.build

@@ -46,4 +46,15 @@ if (process.platform === 'darwin') {
   run('codesign', '--force', '--sign', process.env.APPLE_SIGNING_IDENTITY || '-', '--options', 'runtime', '--entitlements', resolve(extension, 'ZugoidShare.entitlements'), appex)
 
   console.log(`Built Share extension at ${appex}`)
+
+  // The Portal host is a Swift helper shipped inside Zugoid.app: it captures the shared window and
+  // sends the guest's input. Built once here and copied next to the dev binary; tauri bundles it in
+  // release (src-tauri/tauri.conf.json).
+  const portalHost = resolve(root, 'portal-host')
+  run('swift', 'build', '-c', 'release', '--package-path', portalHost)
+  const hostBinary = resolve(portalHost, '.build/release/zugoid-portal-host')
+  const debugDir = resolve(root, 'src-tauri/target/debug')
+  mkdirSync(debugDir, { recursive: true })
+  cpSync(hostBinary, resolve(debugDir, 'zugoid-portal-host'))
+  console.log(`Built Portal host at ${hostBinary}`)
 }

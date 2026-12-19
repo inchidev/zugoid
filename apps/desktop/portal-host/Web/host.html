@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zugoid — host panel</title>
+<style>
+  /* Same palette as the guest page (Discord-like), always dark: the app's window is dark too. */
+  :root { color-scheme: dark; --bg: #313338; --card: #2b2d31; --head: #1e1f22; --line: #3f4147; --text: #f2f3f5; --dim: #b5bac1; --accent: #5865f2; --accent-hover: #4752c4; --ok: #23a55a; --warn: #f0b232; --bad: #f23f43; --bad-bg: #da373c; --chip: #383a40; --chip-hover: #4e5058; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.4 "gg sans", "Noto Sans", "Helvetica Neue", Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+  /* A sidebar and one page at a time, the way Discord lays out its settings. */
+  html, body { height: 100%; }
+  body { display: grid; grid-template-columns: 232px minmax(0, 1fr); overflow: hidden; }
+  #side { background: var(--card); display: flex; flex-direction: column; gap: 14px; padding: 16px 8px 12px; overflow: auto; user-select: none; }
+  #side .brand { display: flex; align-items: center; gap: 10px; padding: 0 10px; font-size: 17px; }
+  #side .brand svg { width: 30px; height: 30px; flex: none; }
+  #side .links { display: grid; gap: 2px; }
+  #side a { display: flex; align-items: center; gap: 12px; height: 36px; padding: 0 10px; border-radius: 8px; color: var(--dim); font-weight: 600; cursor: pointer; }
+  #side a svg { width: 20px; height: 20px; flex: none; fill: currentColor; }
+  #side a:hover { background: #35373c; color: var(--text); }
+  #side a.active { background: #404249; color: #fff; }
+  #side .foot { margin-top: auto; display: grid; gap: 8px; padding: 0 2px; }
+  #side .foot .pill { justify-content: center; height: 32px; border-radius: 8px; }
+  button.quiet { background: none; color: var(--dim); font-weight: 500; }
+  button.quiet:hover { background: #35373c; color: var(--text); }
+  main { overflow: auto; padding: 24px 28px 56px; display: grid; gap: 16px; align-content: start; }
+  .page { display: grid; gap: 16px; max-width: 880px; min-width: 0; }
+  .page > h1 { font-size: 22px; font-weight: 700; margin: 0; }
+  main > .banner { max-width: 880px; }
+  main a { color: #00a8fc; cursor: pointer; }
+  main a:hover { text-decoration: underline; }
+  .grow { flex: 1; }
+  #previewMini { display: block; max-width: 100%; max-height: 300px; border-radius: 8px; background: #000; }
+  #previewMini:not([src]) { display: none; }
+  @media (max-width: 720px) {
+    body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    #side { flex-direction: row; align-items: center; gap: 8px; padding: 8px 10px; overflow-x: auto; }
+    #side .brand b, #side .foot .quiet, #side a span { display: none; }
+    #side .links { display: flex; }
+    #side a { width: 40px; height: 32px; justify-content: center; padding: 0; }
+    #side .foot { margin: 0 0 0 auto; display: flex; }
+    main { padding: 16px 14px 40px; }
+  }
+  section { background: var(--card); border-radius: 8px; padding: 16px; min-width: 0; }
+  h2 { font-size: 12px; margin: 0 0 10px; text-transform: uppercase; letter-spacing: .02em; color: var(--dim); font-weight: 700; }
+  p { margin: 6px 0; }
+  .dim { color: var(--dim); }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  /* One height for everything that sits in a row: 32 px (24 for the small ones). */
+  button { font: inherit; font-weight: 600; color: var(--text); background: var(--chip); border: 0; border-radius: 8px; height: 32px; padding: 0 14px; cursor: pointer; white-space: nowrap; transition: background .12s; }
+  button:hover { background: var(--chip-hover); }
+  button.primary { background: var(--accent); color: #fff; }
+  button.primary:hover { background: var(--accent-hover); }
+  button.danger { background: var(--bad-bg); color: #fff; }
+  button.danger:hover { background: #a12828; }
+  button.small { height: 24px; padding: 0 8px; font-size: 13px; border-radius: 6px; }
+  input[type=text], select { font: inherit; color: var(--text); background: var(--head); border: 0; border-radius: 8px; height: 32px; padding: 0 10px; min-width: 0; }
+  label.check { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; cursor: pointer; }
+  label.check input { margin-top: 3px; }
+  .pill { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 12px; font-size: 13px; font-weight: 600; background: var(--chip); }
+  #viewers { margin-top: 12px; display: grid; gap: 8px; }
+  .pill.ok { color: var(--ok); } .pill.warn { color: var(--warn); } .pill.bad { color: var(--bad); }
+  .banner { background: color-mix(in srgb, var(--warn) 14%, var(--card)); border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+  #windows { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+  .win { border-radius: 8px; padding: 8px; cursor: pointer; background: var(--bg); text-align: left; display: block; width: 100%; height: auto; font-weight: 400; outline: 2px solid transparent; }
+  .win:hover { background: var(--chip); outline-color: var(--accent); }
+  .win img { width: 100%; aspect-ratio: 16 / 10; object-fit: contain; background: #0003; border-radius: 6px; display: block; }
+  .win b, .win span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .win span { color: var(--dim); font-size: 12.5px; }
+  #stage { position: relative; user-select: none; background: #000; border-radius: 8px; overflow: hidden; line-height: 0; touch-action: none; }
+  #stage img { width: 100%; display: block; pointer-events: none; min-height: 120px; }
+  #overlay { position: absolute; inset: 0; cursor: crosshair; }
+  .mask { position: absolute; border: 2px solid #fff9; cursor: move; line-height: 1.2; }
+  .mask.hide { background: repeating-linear-gradient(45deg, #000c 0 8px, #222c 8px 16px); }
+  .mask.block { border: 2px dashed #ff5d5d; }
+  .mask.hide.block { border-style: solid; border-color: #ff5d5d; }
+  .mask.sel { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .mask i { position: absolute; left: 4px; top: 3px; font-style: normal; font-size: 11.5px; color: #fff; text-shadow: 0 1px 2px #000; white-space: nowrap; pointer-events: none; }
+  .mask u { position: absolute; right: -6px; bottom: -6px; width: 14px; height: 14px; background: #fff; border: 2px solid var(--accent); border-radius: 50%; cursor: nwse-resize; }
+  .zone { position: absolute; border: 1px dashed #f5a623; background: #f5a62322; pointer-events: none; }
+  .maskrow { display: grid; grid-template-columns: minmax(80px, 1fr) auto auto auto; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+  .maskrow.sel { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  .maskrow label { display: flex; gap: 5px; align-items: center; white-space: nowrap; cursor: pointer; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+  .chip { background: var(--chip); border-radius: 8px; padding: 2px 4px 2px 9px; font-variant-numeric: tabular-nums; display: inline-flex; gap: 4px; align-items: center; }
+  .chip button { background: none; height: auto; padding: 0 5px; color: var(--dim); }
+  .link { display: flex; gap: 6px; margin: 6px 0; }
+  .link input { flex: 1; font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
+  #log { font-size: 14px; }
+  #log div { padding: 6px 0; border-top: 1px solid var(--line); display: flex; gap: 12px; }
+  #log div:first-child { border-top: 0; }
+  #log time { color: var(--dim); font-variant-numeric: tabular-nums; flex: none; }
+  #log .block { color: var(--bad); } #log .warn { color: var(--warn); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<nav id="side">
+  <div class="brand">
+    <svg viewBox="0 0 64 64" aria-hidden="true">
+      <clipPath id="pp-clip"><path d="M0 0H64V47H57A25 9.5 0 0 1 7 47H0Z"/></clipPath>
+      <ellipse cx="32" cy="47" rx="25" ry="9.5" fill="#111214"/>
+      <path d="M7 47a25 9.5 0 0 1 50 0" fill="none" stroke="#5865f2" stroke-width="6" stroke-linecap="round"/>
+      <g clip-path="url(#pp-clip)"><g transform="rotate(-11 32 47)"><path d="M32 9 52.9 60H11.1Z" fill="#ffcf24"/><path d="M26.7 22h10.6l2.1 5H24.6Z" fill="#111214"/><path d="M21.7 34h20.6l2 5H19.7Z" fill="#111214"/></g></g>
+      <circle cx="27.3" cy="9.7" r="5.5" fill="#5865f2"/>
+      <path d="M7 47a25 9.5 0 0 0 50 0" fill="none" stroke="#5865f2" stroke-width="6" stroke-linecap="round"/>
+    </svg>
+    <b>Zugoid</b>
+  </div>
+  <div class="links">
+    <a data-go="share"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6v2h3a1 1 0 1 1 0 2H8a1 1 0 1 1 0-2h3v-2H5a2 2 0 0 1-2-2Zm2 0v10h14V5Z"/></svg><span>Share</span></a>
+    <a data-go="masks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4a1 1 0 0 1 1-1h4a1 1 0 0 1 0 2H5v3a1 1 0 0 1-2 0Zm12-1h5a1 1 0 0 1 1 1v4a1 1 0 1 1-2 0V5h-4a1 1 0 1 1 0-2ZM4 15a1 1 0 0 1 1 1v3h3a1 1 0 1 1 0 2H4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1Zm16 0a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-5a1 1 0 1 1 0-2h4v-3a1 1 0 0 1 1-1ZM8 8h8v8H8Z"/></svg><span>Masks</span></a>
+    <a data-go="control"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.6 2.9a1 1 0 0 1 1.1-.2l13 6.4a1 1 0 0 1-.1 1.9l-5.2 1.6 3.4 5.9a1 1 0 0 1-.4 1.4l-1.6.9a1 1 0 0 1-1.4-.4l-3.4-5.9-3.7 4a1 1 0 0 1-1.7-.7V3.6a1 1 0 0 1 0-.7Z"/></svg><span>Control</span></a>
+    <a data-go="quality"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h7.2a3 3 0 0 1 5.6 0H20a1 1 0 1 1 0 2h-3.2a3 3 0 0 1-5.6 0H4a1 1 0 0 1 0-2Zm10 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2ZM4 16h3.2a3 3 0 0 1 5.6 0H20a1 1 0 1 1 0 2h-7.2a3 3 0 0 1-5.6 0H4a1 1 0 1 1 0-2Zm6 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z"/></svg><span>Quality</span></a>
+    <a data-go="journal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm2 4a1 1 0 0 0 0 2h10a1 1 0 1 0 0-2Zm0 4a1 1 0 1 0 0 2h10a1 1 0 1 0 0-2Zm0 4a1 1 0 1 0 0 2h6a1 1 0 1 0 0-2Z"/></svg><span>Journal</span></a>
+  </div>
+  <div class="foot">
+    <span id="headGuest" class="pill">no guest</span>
+    <button id="stopAll" class="danger" hidden>Stop sharing</button>
+    <button id="quit" class="quiet">Quit Zugoid</button>
+  </div>
+</nav>
+<main>
+  <section id="modeBanner" class="banner" hidden></section>
+  <section id="permBanner" class="banner" hidden>
+    <h2>macOS permissions needed</h2>
+    <div id="perms"></div>
+    <p class="dim">After you grant Screen Recording, macOS will ask to restart Zugoid — let it.</p>
+  </section>
+
+  <!-- Share: the one thing most visits are for — a window, and a link to it. -->
+  <div class="page" data-page="share">
+    <h1>Share a window</h1>
+    <section id="pickCard">
+      <h2>Pick a window</h2>
+      <div class="row" style="margin-bottom:12px">
+        <button id="refresh">Refresh list</button>
+        <button id="testwin" hidden>Open test window</button>
+        <span id="pickNote" class="dim"></span>
+      </div>
+      <div id="windows"></div>
+    </section>
+
+    <section id="shareCard" hidden>
+      <h2>What the guest sees</h2>
+      <div class="row" style="margin-bottom:12px">
+        <b id="shareTitle"></b><span id="shareStats" class="dim"></span><span class="grow"></span>
+        <button id="focus">Bring window to front</button>
+        <button id="change">Another window</button>
+      </div>
+      <img id="previewMini" alt="">
+      <p class="dim">Hide parts of it or block clicks on <a data-go="masks">Masks</a>.</p>
+    </section>
+
+    <section>
+      <h2>Link for your guest</h2>
+      <div id="viaBox" hidden>
+        <label class="check"><input type="radio" name="via" value="rendezvous"><span><b>Link through <span id="viaHost">llll.gg</span></b> <span class="dim">— no account and nothing to install; the link lasts 12 hours</span></span></label>
+        <label class="check"><input type="radio" name="via" value="tunnel"><span><b>Through a tunnel</b> <span class="dim">— cloudflared on this Mac; the link lives while Zugoid runs</span></span></label>
+      </div>
+      <div id="publicBox"></div>
+      <p id="guestLine" class="dim" style="margin-top:12px">Nobody is connected.</p>
+      <!-- Several viewers through a portal that speaks v2: who watches, who asks for control, who has it. -->
+      <div id="viewers" hidden></div>
+      <div class="row"><button id="kick" class="danger" hidden>Kick and replace link</button></div>
+    </section>
+
+    <section>
+      <h2>On this Mac</h2>
+      <p class="dim">The same page without the internet, to try it yourself:</p>
+      <div class="link"><input id="localLink" type="text" readonly><button data-copy="localLink">Copy</button></div>
+      <div class="row"><button id="newToken">Replace link</button><span class="dim">the old one stops working</span></div>
+    </section>
+  </div>
+
+  <!-- Masks: what the guest must not see or touch inside the window. -->
+  <div class="page" data-page="masks" hidden>
+    <h1>Masks</h1>
+    <section id="maskEmpty"><p class="dim">Masks are drawn on the shared window. <a data-go="share">Share a window</a> first.</p></section>
+    <section id="maskCard" hidden>
+      <h2>Draw on the picture</h2>
+      <div id="stage"><img id="preview" alt=""><div id="overlay"></div></div>
+      <p class="dim">Drag on the picture to draw a mask. A mask can be moved, and resized by its round handle. Yellow dashes mark places the guest cannot click because of the locks on <a data-go="control">Control</a>.</p>
+      <div id="masklist"></div>
+    </section>
+  </div>
+
+  <!-- Control: how the guest's input reaches the window and what it may do there. -->
+  <div class="page" data-page="control" hidden>
+    <h1>Control</h1>
+    <section>
+      <h2>How the guest gets in</h2>
+      <label class="check"><input type="radio" name="bgMode" value="background"><span><b>In the background</b> <span class="dim">— your pointer and the app you are using stay yours; the guest's clicks, scrolling and keys go straight to the shared window</span></span></label>
+      <label class="check"><input type="radio" name="bgMode" value="takeover"><span><b>With my pointer</b> <span class="dim">— works in every app, but the shared window has to stay in front and you cannot use the Mac meanwhile</span></span></label>
+      <label class="check" style="margin-top:6px"><input type="checkbox" id="bgPark"><span>Keep the window on a virtual display while it is shared <span class="dim">— some apps stop drawing when they are covered; you get the window back when sharing stops</span></span></label>
+      <p id="bgNote" class="dim"></p>
+      <div class="row"><button id="bgGive" class="small" hidden>Give the guest my pointer for now</button></div>
+    </section>
+
+    <section>
+      <h2>What the guest may do</h2>
+      <label class="check"><input type="checkbox" data-lock="viewOnly"><span>View only <span class="dim">— the guest cannot click or type</span></span></label>
+      <label class="check"><input type="checkbox" data-lock="keyboard"><span>Keyboard allowed</span></label>
+      <label class="check"><input type="checkbox" data-lock="titleButtons"><span>Block the window buttons <span class="dim">— close, minimize, zoom</span></span></label>
+      <label class="check"><input type="checkbox" data-lock="edges"><span>Block dragging the window edges</span></label>
+      <label class="check"><input type="checkbox" data-lock="frameGuard"><span>Put the window back if the guest moved or resized it</span></label>
+      <label class="check"><input type="checkbox" data-lock="autoFocus"><span>Bring the window to the front when the guest clicks the picture</span></label>
+    </section>
+
+    <section>
+      <h2>Keyboard shortcuts</h2>
+      <select id="cmdMode">
+        <option value="list">Block the shortcuts in the list</option>
+        <option value="all">Block every ⌘ shortcut</option>
+        <option value="none">Block nothing (except system ones)</option>
+      </select>
+      <div id="shortcuts" class="chips"></div>
+      <div class="row">
+        <button id="addShortcut" class="small">Add shortcut</button>
+        <button id="resetShortcuts" class="small">Reset</button>
+      </div>
+      <p class="dim">System shortcuts (⌘Tab, ⌘Space, Mission Control, screenshots) are always blocked.</p>
+    </section>
+  </div>
+
+  <!-- Quality: picture, sound and the path they take. -->
+  <div class="page" data-page="quality" hidden>
+    <h1>Quality</h1>
+    <section>
+      <h2>Picture</h2>
+      <div class="row">
+        <select id="vDim"><option value="1280">up to 1280 px</option><option value="1600">up to 1600 px</option><option value="1920">up to 1920 px</option><option value="2560">up to 2560 px</option></select>
+        <select id="vFps"><option value="30">30 fps</option><option value="60">60 fps</option></select>
+        <select id="vKbps"><option value="3000">3 Mbps</option><option value="6000">6 Mbps</option><option value="8000">8 Mbps</option><option value="12000">12 Mbps</option><option value="20000">20 Mbps</option></select>
+      </div>
+    </section>
+    <section>
+      <h2>Sound and connection</h2>
+      <label class="check"><input type="checkbox" id="vAudio"><span>Send sound <span class="dim">— the guest hears the whole app that owns the window, not just this window</span></span></label>
+      <label class="check"><input type="checkbox" id="vDirect"><span>Direct connection <span class="dim">— video goes between the two computers over UDP instead of a relay; if that fails, Zugoid falls back to the relay by itself</span></span></label>
+    </section>
+  </div>
+
+  <!-- Journal: what happened, newest first. -->
+  <div class="page" data-page="journal" hidden>
+    <h1>Journal</h1>
+    <section><div id="log"></div></section>
+  </div>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id)
+  const api = async (path, body) => {
+    const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    const j = await r.json().catch(() => ({}))
+    if (!r.ok) throw new Error(j.error || 'Error ' + r.status)
+    return j
+  }
+  const DEFAULT_SHORTCUTS = ['Meta+KeyQ', 'Meta+KeyW', 'Meta+KeyH', 'Meta+KeyM', 'Meta+KeyN', 'Meta+KeyT', 'Meta+KeyO', 'Meta+KeyS', 'Meta+KeyP', 'Meta+KeyV', 'Meta+Comma', 'Control+Meta+KeyF']
+  const SIGNS = { Control: '⌃', Alt: '⌥', Shift: '⇧', Meta: '⌘' }
+  const pretty = s => { const p = s.split('+'), code = p.pop(); return ['Control', 'Alt', 'Shift', 'Meta'].filter(m => p.includes(m)).map(m => SIGNS[m]).join('') + code.replace(/^(Key|Digit|Arrow)(?=.)/, '') }
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+
+  let state = null, masks = [], masksSaved = '[]', selected = null, drag = null, choosing = false, capturing = false, lastWindows = ''
+  const cache = {}
+  // Keys sorted: the host's JSON comes from Swift dictionaries, whose order changes from one answer to the next.
+  const stable = v => Array.isArray(v) ? v.map(stable) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, stable(v[k])])) : v
+  const once = (key, value, fn) => { const s = JSON.stringify(stable(value)); if (cache[key] !== s) { cache[key] = s; fn() } }
+
+  // ---- state ----
+  async function poll() {
+    try { apply(await api('/api/state')) } catch { $('headGuest').textContent = 'Zugoid is not responding'; $('headGuest').className = 'pill bad' }
+  }
+  function apply(s) {
+    state = s
+    const sharing = s.sharing
+    $('stopAll').hidden = !sharing
+    $('shareCard').hidden = !sharing
+    $('maskCard').hidden = !sharing
+    $('maskEmpty').hidden = !!sharing
+    if (!sharing) $('previewMini').removeAttribute('src')
+    $('pickCard').hidden = !!sharing && !choosing
+    $('testwin').hidden = !s.testwin || s.fake
+
+    once('mode', [s.fake, s.dryInput], () => {
+      const b = $('modeBanner')
+      b.hidden = !s.dryInput
+      b.innerHTML = s.fake
+        ? '<b>Test mode.</b> A test picture stands in for a window, and the guest input is only written to a log. No macOS permissions needed.'
+        : '<b>Guest input is only logged</b> (started with --dry-input): the window is real, but the mouse and keyboard are left alone.'
+    })
+    once('perms', s.permissions, () => {
+      const need = !s.fake && (!s.permissions.screen || (!s.permissions.accessibility && !s.dryInput))
+      $('permBanner').hidden = !need
+      $('perms').innerHTML = [['screen', 'Screen Recording', 'to show the window'], ['accessibility', 'Accessibility', 'so the guest can use the mouse and keyboard']]
+        .map(([k, name, why]) => `<p class="row"><span class="pill ${s.permissions[k] ? 'ok' : 'bad'}">${s.permissions[k] ? 'granted' : 'missing'}</span><b>${name}</b><span class="dim">— ${why}</span>${s.permissions[k] ? '' : `<button class="small" data-perm="${k}">Grant</button>`}</p>`).join('')
+    })
+    once('viewers', [s.viewers, s.sfu, s.sharing && s.sharing.paused, s.settings.locks.viewOnly, !!s.sharing], () => {
+      const list = s.viewers || [], box = $('viewers')
+      box.hidden = !s.sfu
+      if (!s.sfu) return
+      const sfu = s.sfu
+      const how = sfu.p2p ? 'peer to peer through a stand-in without an SFU' : sfu.up ? `published to the portal's SFU${sfu.simulcast ? ' in three sizes' : ' in one size'}${sfu.audio ? ' with sound' : ', without sound'}` : 'not published yet'
+      const rows = list.map(v => {
+        const what = v.control ? '<span class="pill ok">in control</span>' : v.asked ? '<span class="pill warn">asks for control</span>' : '<span class="pill">watching</span>'
+        const give = v.control ? `<button class="small" data-revoke="1">Take control back</button>`
+          : `<button class="small${v.asked ? ' primary' : ''}" data-grant="${esc(v.g)}" ${!s.sharing || s.settings.locks.viewOnly ? 'disabled' : ''}>Give control</button>`
+        return `<div class="row"><b>${esc(v.name)}</b>${what}<span class="dim">${v.fps >= 0 ? v.fps + ' fps' : ''}${v.late > 250 ? ', ' + v.late + ' ms late' : ''}</span><span class="grow"></span>${give}<button class="small danger" data-kickv="${esc(v.g)}">Remove</button></div>`
+      }).join('')
+      box.innerHTML = `<p class="dim">Several viewers can watch through this portal; one at a time controls, when you give it. The picture is ${esc(how)}.</p>` + (rows || '<p class="dim">No viewers yet.</p>')
+    })
+    once('guest', [s.guest, s.viewers, s.sharing && s.sharing.paused, s.settings.locks.viewOnly], () => {
+      const g = s.guest, head = $('headGuest'), viewers = s.viewers || []
+      $('kick').hidden = !g && !viewers.length
+      if (!g && viewers.length) {
+        const c = viewers.find(v => v.control), asks = viewers.filter(v => v.asked).length
+        head.textContent = `${viewers.length} viewer${viewers.length > 1 ? 's' : ''}` + (c ? ` · ${c.name} in control` : asks ? ' · asks for control' : '')
+        head.className = 'pill ' + (c ? 'ok' : asks ? 'warn' : '')
+        $('guestLine').textContent = ''
+        $('kick').textContent = viewers.length > 1 ? 'Remove everyone' : 'Remove the viewer'
+        return
+      }
+      if (!g) { head.textContent = 'no guest'; head.className = 'pill'; $('guestLine').textContent = 'Nobody is connected.'; return }
+      const paused = s.sharing && s.sharing.paused
+      const PAUSE = { unfocused: 'paused: window is not in front', hidden: 'paused: window is minimized', locked: 'paused: screen is locked', noaccess: 'Accessibility permission is missing' }
+      const what = !g.control ? 'watching' : paused ? PAUSE[paused] || 'paused' : 'in control'
+      head.textContent = 'guest: ' + what
+      head.className = 'pill ' + (g.control && !paused ? 'ok' : 'warn')
+      $('guestLine').textContent = `Connected since ${new Date(g.since * 1000).toLocaleTimeString(undefined)} (${g.addr}), now ${what}. ` + (g.direct ? `Video goes direct${g.path ? ' (' + g.path + ')' : ''}.` : 'Video goes via relay.') + (g.fps >= 0 ? ` Their screen shows ${g.fps} fps${g.late > 250 ? ', frames arrive ' + g.late + ' ms late' : ''}.` : '')
+    })
+    once('link', [s.link, s.tunnel, s.portal, s.share], () => {
+      $('localLink').value = s.link.local
+      const box = $('publicBox'), t = s.tunnel, p = s.portal, sh = s.share, rv = sh.via === 'rendezvous'
+      $('newToken').hidden = !!p
+      if (!(s.viewers || []).length) $('kick').textContent = p ? 'Kick' : 'Kick and replace link'
+      // The choice of how to make a link, while there is none (a stopped portal from the rendezvous counts as none).
+      $('viaBox').hidden = !!(p && !(p.rendezvous && p.status === 'stopped')) || !!s.link.public && !p || t.running || sh.busy
+      $('viaHost').textContent = sh.rendezvous
+      document.querySelectorAll('[name=via]').forEach(el => { el.checked = el.value === sh.via })
+      if (sh.busy) box.innerHTML = `<p class="dim">Opening a portal on ${esc(sh.rendezvous)}…</p>`
+      else if (p) {
+        const where = p.status === 'ready' ? 'Zugoid is connected to the portal.' : p.status === 'connecting' ? 'Connecting to the portal…' : 'Not connected to the portal.'
+        const until = p.expiresAt ? ` The link works until ${new Date(p.expiresAt * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}.` : ''
+        const again = p.rendezvous && p.status === 'stopped' ? '<button id="tunnelOn" class="primary">Open a new link</button>' : ''
+        const about = p.rendezvous ? `${esc(sh.rendezvous)} serves the page and passes the connection on; the picture goes straight to the guest when their network allows.${until}` : 'The page and the connection go through your portal; this Mac dials out to it.'
+        box.innerHTML = `<div class="link"><input id="publicLink" type="text" readonly value="${esc(s.link.public)}"><button data-copy="publicLink" class="primary">Copy</button></div><div class="row"><span class="pill ${p.status === 'ready' ? 'ok' : p.status === 'connecting' ? 'warn' : 'bad'}">${esc(p.status)}</span><span class="dim">${esc(where)}${p.error ? ' ' + esc(p.error) : ''}</span><span class="grow"></span>${again}<button id="portalOff">${p.rendezvous ? 'Close public access' : 'Leave the portal'}</button></div><p class="dim">${about} Whoever has the link is the guest.</p>`
+      } else if (rv) box.innerHTML = `<div class="row"><button id="tunnelOn" class="primary">Open public access</button></div>${sh.error ? `<p class="dim">That did not work: ${esc(sh.error)}</p>` : '<p class="dim">No public link yet: the window is only reachable from this Mac.</p>'}`
+      else if (s.link.public) box.innerHTML = `<div class="link"><input id="publicLink" type="text" readonly value="${esc(s.link.public)}"><button data-copy="publicLink" class="primary">Copy</button></div><div class="row"><button id="tunnelOff">Close public access</button></div><p class="dim">The link goes through Cloudflare and lives while Zugoid is running. Whoever has the link is the guest.</p>`
+      else if (t.running) box.innerHTML = '<p class="dim">Opening public access, this takes a few seconds…</p>'
+      else if (!t.available) box.innerHTML = '<p class="dim">A public link needs cloudflared, and it is not on this Mac. Install Zugoid again with the command from zugoid-portal.inchi.dev, or run <code>brew install cloudflared</code> in Terminal, then restart Zugoid.</p>'
+      else box.innerHTML = `<div class="row"><button id="tunnelOn" class="primary">Open public access</button></div>${t.error ? `<p class="dim">That did not work: ${esc(t.error)}</p>` : '<p class="dim">No public link yet: the window is only reachable from this Mac.</p>'}`
+    })
+    once('locks', s.settings.locks, () => {
+      const l = s.settings.locks
+      document.querySelectorAll('[data-lock]').forEach(el => { el.checked = !!l[el.dataset.lock] })
+      $('cmdMode').value = l.cmdMode
+      $('shortcuts').hidden = l.cmdMode !== 'list'
+      $('shortcuts').innerHTML = l.blockedShortcuts.map(x => `<span class="chip">${esc(pretty(x))}<button data-unblock="${esc(x)}" title="Allow">×</button></span>`).join('') || '<span class="dim">the list is empty</span>'
+    })
+    once('background', [s.settings.background, s.background, !!s.sharing, s.dryInput], () => {
+      const b = s.settings.background, live = s.background, background = b.mode !== 'takeover'
+      document.querySelectorAll('[name=bgMode]').forEach(el => { el.checked = el.value === b.mode; el.disabled = s.dryInput })
+      $('bgPark').checked = b.park
+      $('bgPark').disabled = !background || s.dryInput
+      const keyboardOnly = background && live.available && !!live.engine
+      $('bgGive').hidden = !keyboardOnly
+      $('bgNote').textContent = s.dryInput ? 'Not used in test mode.'
+        : background && !live.available ? 'This macOS lacks what background mode needs, so the guest uses your pointer.'
+        : keyboardOnly ? `This app is built on ${live.engine}, which reads the pointer from the system: in the background the guest's keyboard works in it, the mouse does not.`
+        : background && live.parked ? 'The shared window is on a virtual display now; stop sharing to get it back.'
+        : ''
+    })
+    once('video', s.settings.video, () => {
+      const v = s.settings.video
+      for (const [id, val] of [['vDim', v.maxDim], ['vFps', v.fps], ['vKbps', v.kbps]]) {
+        const el = $(id)
+        if (![...el.options].some(o => +o.value === val)) el.add(new Option(String(val), val))
+        el.value = val
+      }
+      $('vAudio').checked = v.audio !== false
+      $('vDirect').checked = v.direct !== false
+    })
+    once('log', s.log.length ? s.log[s.log.length - 1].t + ':' + s.log.length : 0, () => {
+      $('log').innerHTML = s.log.slice().reverse().map(e => `<div class="${esc(e.kind)}"><time>${new Date(e.t).toLocaleTimeString(undefined)}</time><span>${esc(e.text)}</span></div>`).join('')
+    })
+    if (sharing && choosing && s.permissions.screen) loadWindows(false)
+    if (sharing) {
+      $('shareTitle').textContent = sharing.window.title || sharing.window.app
+      $('shareStats').textContent = sharing.width ? `${sharing.width}×${sharing.height} · ${sharing.fps} fps · ${(sharing.kbps / 1000).toFixed(1)} Mbps` : 'the guest is not watching yet'
+      const incoming = JSON.stringify(sharing.masks)
+      if (!drag && incoming !== masksSaved && document.activeElement?.dataset?.maskName === undefined) { masks = sharing.masks; masksSaved = incoming; drawMasks() }
+      once('zones', sharing.zones, drawMasks)
+    } else if (!s.fake && !s.permissions.screen) {
+      $('pickNote').textContent = 'Grant Screen Recording first — the button is above.'
+    } else if (!s.fake || choosing) {
+      loadWindows(false)
+    }
+    if (!sharing && s.fake) { $('pickNote').textContent = 'Test mode: there is only one window.'; loadWindows(false) }
+  }
+
+  // ---- windows ----
+  async function loadWindows(force) {
+    if (!force && lastWindows && Date.now() - loadWindows.at < 4000) return
+    loadWindows.at = Date.now()
+    try {
+      const { windows } = await api('/api/windows')
+      const sig = JSON.stringify(windows.map(w => [w.id, w.title]))
+      if (sig === lastWindows && !force) return
+      lastWindows = sig
+      $('pickNote').textContent = windows.length ? '' : 'No suitable windows. Minimized windows are not listed.'
+      $('windows').innerHTML = windows.map(w => `<button class="win" data-win="${w.id}"><img loading="lazy" src="/api/thumb?id=${w.id}&v=${Date.now()}" alt=""><b>${esc(w.title || w.app)}</b><span>${esc(w.app)} · ${w.w}×${w.h}</span></button>`).join('')
+    } catch (e) { $('pickNote').textContent = e.message }
+  }
+  loadWindows.at = 0
+
+  // ---- masks ----
+  const saveMasks = async () => { masksSaved = JSON.stringify(masks); try { apply(await api('/api/settings', { masks })) } catch (e) { alert(e.message) } }
+  function drawMasks() {
+    const zones = (state && state.sharing && state.sharing.zones) || []
+    $('overlay').innerHTML = zones.map(z => `<div class="zone" style="left:${z.x * 100}%;top:${z.y * 100}%;width:${z.w * 100}%;height:${z.h * 100}%"></div>`).join('') +
+      masks.map(m => `<div class="mask ${m.hide ? 'hide' : ''} ${m.block ? 'block' : ''} ${m.id === selected ? 'sel' : ''}" data-id="${esc(m.id)}" style="left:${m.x * 100}%;top:${m.y * 100}%;width:${m.w * 100}%;height:${m.h * 100}%"><i>${esc(m.name)}</i><u></u></div>`).join('')
+    $('masklist').innerHTML = masks.map(m => `<div class="maskrow ${m.id === selected ? 'sel' : ''}" data-id="${esc(m.id)}"><input type="text" data-mask-name value="${esc(m.name)}" maxlength="40"><label><input type="checkbox" data-mask-flag="hide" ${m.hide ? 'checked' : ''}>hide from guest</label><label><input type="checkbox" data-mask-flag="block" ${m.block ? 'checked' : ''}>block clicks</label><button class="small" data-mask-del>Delete</button></div>`).join('')
+  }
+  const rel = e => { const r = $('overlay').getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) } }
+  $('overlay').addEventListener('pointerdown', e => {
+    e.preventDefault()
+    const p = rel(e), el = e.target.closest('.mask')
+    if (el) {
+      const m = masks.find(x => x.id === el.dataset.id)
+      selected = m.id
+      drag = { kind: e.target.tagName === 'U' ? 'size' : 'move', m, start: p, orig: { ...m } }
+    } else {
+      const m = { id: Math.random().toString(36).slice(2, 10), name: 'Mask ' + (masks.length + 1), x: p.x, y: p.y, w: 0, h: 0, hide: true, block: true }
+      masks = [...masks, m]
+      selected = m.id
+      drag = { kind: 'new', m, start: p }
+    }
+    drawMasks()
+  })
+  addEventListener('pointermove', e => {
+    if (!drag) return
+    const p = rel(e), m = drag.m
+    if (drag.kind === 'new') { m.x = Math.min(p.x, drag.start.x); m.y = Math.min(p.y, drag.start.y); m.w = Math.abs(p.x - drag.start.x); m.h = Math.abs(p.y - drag.start.y) }
+    else if (drag.kind === 'move') { m.x = Math.min(1 - m.w, Math.max(0, drag.orig.x + p.x - drag.start.x)); m.y = Math.min(1 - m.h, Math.max(0, drag.orig.y + p.y - drag.start.y)) }
+    else { m.w = Math.max(0.01, Math.min(1 - m.x, drag.orig.w + p.x - drag.start.x)); m.h = Math.max(0.01, Math.min(1 - m.y, drag.orig.h + p.y - drag.start.y)) }
+    drawMasks()
+  })
+  addEventListener('pointerup', () => {
+    if (!drag) return
+    const d = drag
+    drag = null
+    if (d.kind === 'new' && (d.m.w < 0.01 || d.m.h < 0.01)) { masks = masks.filter(x => x !== d.m); selected = null; drawMasks(); return }
+    saveMasks()
+  })
+  $('masklist').addEventListener('change', e => {
+    const row = e.target.closest('.maskrow'); if (!row) return
+    const m = masks.find(x => x.id === row.dataset.id); if (!m) return
+    if (e.target.dataset.maskFlag) m[e.target.dataset.maskFlag] = e.target.checked
+    if (e.target.dataset.maskName !== undefined) m.name = e.target.value.trim() || 'Mask'
+    drawMasks(); saveMasks()
+  })
+  $('masklist').addEventListener('click', e => {
+    const row = e.target.closest('.maskrow'); if (!row) return
+    if (e.target.dataset.maskDel !== undefined) { masks = masks.filter(x => x.id !== row.dataset.id); drawMasks(); saveMasks(); return }
+    if (selected !== row.dataset.id && e.target.tagName !== 'INPUT') { selected = row.dataset.id; drawMasks() }
+  })
+
+  // ---- preview ----
+  let previewBusy = false
+  setInterval(async () => {
+    if (!state || !state.sharing || previewBusy || document.hidden) return
+    previewBusy = true
+    try {
+      const r = await fetch('/api/preview.jpg')
+      if (r.ok) { const url = URL.createObjectURL(await r.blob()), img = $('preview'), old = img.src; img.src = url; $('previewMini').src = url; if (old.startsWith('blob:')) setTimeout(() => URL.revokeObjectURL(old), 1000) }
+    } catch {}
+    previewBusy = false
+  }, 900)
+
+  // ---- pages ----
+  const PAGES = ['share', 'masks', 'control', 'quality', 'journal']
+  function go(name) {
+    const page = PAGES.includes(name) ? name : 'share'
+    document.querySelectorAll('.page').forEach(el => { el.hidden = el.dataset.page !== page })
+    document.querySelectorAll('#side a').forEach(el => el.classList.toggle('active', el.dataset.go === page))
+    if (location.hash !== '#' + page) history.replaceState(null, '', '#' + page)
+    document.querySelector('main').scrollTop = 0
+  }
+  document.addEventListener('click', e => { const link = e.target.closest('[data-go]'); if (link) go(link.dataset.go) })
+  addEventListener('hashchange', () => go(location.hash.slice(1)))
+  go(location.hash.slice(1))
+
+  // ---- actions ----
+  // In the app's own window the pasteboard is the app's job; in a browser tab, the browser's.
+  const native = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.pp
+  const copyText = async text => { if (native) native.postMessage({ copy: text }); else await navigator.clipboard.writeText(text) }
+  const act = (path, body = {}) => api(path, body).then(r => { if (r && r.settings) apply(r); else poll() }).catch(e => alert(e.message))
+  const saveLocks = patch => act('/api/settings', { locks: { ...state.settings.locks, ...patch } })
+  document.addEventListener('click', e => {
+    const t = e.target
+    if (t.dataset.win) { choosing = false; $('pickNote').textContent = 'Connecting to the window…'; act('/api/share', { id: +t.dataset.win || +t.closest('[data-win]').dataset.win }) }
+    else if (t.closest('[data-win]')) { choosing = false; act('/api/share', { id: +t.closest('[data-win]').dataset.win }) }
+    else if (t.dataset.copy) { const el = $(t.dataset.copy); copyText(el.value).then(() => { const old = t.textContent; t.textContent = 'Copied'; setTimeout(() => t.textContent = old, 1200) }) }
+    else if (t.dataset.perm) act('/api/permission', { kind: t.dataset.perm })
+    else if (t.dataset.unblock) saveLocks({ blockedShortcuts: state.settings.locks.blockedShortcuts.filter(x => x !== t.dataset.unblock) })
+    else if (t.id === 'tunnelOn') act('/api/tunnel', { on: true })
+    else if (t.id === 'tunnelOff') act('/api/tunnel', { on: false })
+    else if (t.id === 'portalOff') { if (confirm('The guest’s link will stop reaching this Mac. Close it?')) act('/api/portal', { off: true }) }
+    else if (t.dataset.grant) act('/api/control', { g: t.dataset.grant, on: true })
+    else if (t.dataset.revoke) act('/api/control', { on: false })
+    else if (t.dataset.kickv) act('/api/kick', { g: t.dataset.kickv })
+  })
+  document.querySelectorAll('[data-lock]').forEach(el => el.addEventListener('change', () => saveLocks({ [el.dataset.lock]: el.checked })))
+  $('cmdMode').onchange = e => saveLocks({ cmdMode: e.target.value })
+  $('resetShortcuts').onclick = () => saveLocks({ blockedShortcuts: DEFAULT_SHORTCUTS, cmdMode: 'list' })
+  $('addShortcut').onclick = () => { capturing = true; $('addShortcut').textContent = 'Press the shortcut… (Esc to cancel)' }
+  addEventListener('keydown', e => {
+    if (!capturing) return
+    e.preventDefault()
+    if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return
+    capturing = false
+    $('addShortcut').textContent = 'Add shortcut'
+    if (e.code === 'Escape' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) return
+    const combo = [e.ctrlKey && 'Control', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Meta'].filter(Boolean).concat(e.code).join('+')
+    const list = state.settings.locks.blockedShortcuts
+    if (!list.includes(combo)) saveLocks({ blockedShortcuts: [...list, combo], cmdMode: 'list' })
+  }, true)
+  const saveBackground = mode => act('/api/settings', { background: { mode: mode || document.querySelector('[name=bgMode]:checked').value, park: $('bgPark').checked } })
+  document.querySelectorAll('[name=bgMode]').forEach(el => { el.onchange = () => saveBackground() })
+  document.querySelectorAll('[name=via]').forEach(el => { el.onchange = () => act('/api/settings', { share: { via: el.value } }) })
+  $('bgPark').onchange = () => saveBackground()
+  $('bgGive').onclick = () => saveBackground('takeover')
+  const saveVideo = () => act('/api/settings', { video: { maxDim: +$('vDim').value, fps: +$('vFps').value, kbps: +$('vKbps').value, audio: $('vAudio').checked, direct: $('vDirect').checked } })
+  $('vDim').onchange = $('vFps').onchange = $('vKbps').onchange = $('vAudio').onchange = $('vDirect').onchange = saveVideo
+  $('refresh').onclick = () => loadWindows(true)
+  $('stopAll').onclick = () => { choosing = false; lastWindows = ''; act('/api/stop') }
+  $('change').onclick = () => { choosing = true; $('pickCard').hidden = false; loadWindows(true); document.querySelector('main').scrollTop = 0 }
+  $('focus').onclick = () => act('/api/focus')
+  $('kick').onclick = () => act('/api/kick')
+  $('newToken').onclick = () => { if (confirm('The old link will stop working. Replace it?')) act('/api/token') }
+  $('testwin').onclick = () => act('/api/testwin').then(() => setTimeout(() => loadWindows(true), 1200))
+  $('quit').onclick = () => { if (confirm('Quit Zugoid? Sharing will stop.')) api('/api/quit', {}).then(() => { document.body.innerHTML = '<p style="padding:40px">Zugoid has quit. You can close this tab.</p>' }) }
+
+  poll()
+  setInterval(poll, 1000)
+})()
+</script>
+</body>
+</html>
