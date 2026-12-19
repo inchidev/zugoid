@@ -19,10 +19,10 @@ const resource = z.object({
 }).strict()
 
 /** The four source files accepted by the Unot multiplayer SDK. No credentials or guest links. */
-const moduleText = z.string().min(1).max(180000)
+const moduleText = z.string().min(1).max(850000)
 export const matchSchema = z.object({
   format: z.literal('multiplayer'), title: z.string().trim().min(1).max(48),
-  files: z.object({ 'client/main.ts': moduleText, 'client/style.css': z.string().max(180000), 'server.ts': moduleText, 'shared.ts': moduleText }).strict(),
+  files: z.object({ 'client/main.ts': moduleText, 'client/style.css': z.string().max(850000), 'server.ts': moduleText, 'shared.ts': moduleText }).strict(),
 }).strict()
 const unique = (values: string[]) => new Set(values).size === values.length
 export const packageSchema = z.object({
@@ -52,7 +52,7 @@ export const packageSchema = z.object({
     }
   }
   const bytes = (data: unknown) => new TextEncoder().encode(JSON.stringify(data)).length
-  if (value.unot && bytes(value.unot.files) > 180000) issue('Game sources exceed 180 KB')
+  if (value.unot && bytes(value.unot.files) > 850000) issue('Game sources exceed 850 KB')
   if (bytes(value) > 900000) issue('Package exceeds 900 KB')
 })
 export type AppPackage = z.infer<typeof packageSchema>

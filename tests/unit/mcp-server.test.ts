@@ -78,6 +78,25 @@ async function call(handler: ReturnType<typeof createHandler>, message: Record<s
 }
 
 describe('Zugoid MCP server', () => {
+  it('accepts a private game only with explicit owner consent on a hosted Studio', async () => {
+    const principal = ownerPrincipal()
+    const put = vi.fn()
+    const env = { ...dataEnv(sqlite), FILES: { put }, PUBLIC_ORIGIN: 'https://' + principal.serverId + '-studio-dev.unot.app' } as unknown as ZugoidEnv
+    const handler = { fetch: (request: Request) => serveMcpRequest(request, { env, principal, schedule: () => {} }) }
+    const list = async () => (await call(handler, { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} })).payload.result.tools?.map(t => t.name)
+    principal.authorization.credential.scopes = ['data:manage']
+    expect(await list()).not.toContain('stage_unot_game')
+    principal.authorization.credential.scopes.push('games:write')
+    expect(await list()).toContain('stage_unot_game')
+    const files = { 'client/main.ts': 'export {}', 'client/style.css': '', 'shared.ts': 'export {}', 'server.ts': 'export default {}' }
+    const { payload } = await call(handler, { jsonrpc: '2.0', id: 2, method: 'tools/call',
+      params: { name: 'stage_unot_game', arguments: { title: 'Island', files } } })
+    expect(JSON.parse(payload.result.content![0]!.text)).toMatchObject({ published: false, revision: 2 })
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(put.mock.calls[0]![1]).unot.files).toEqual(files)
+    expect(sqlite.prepare('SELECT published_version FROM gadgets').get()).toMatchObject({ published_version: null })
+  })
+
   it('creates sibling tables and reads typed updates through scoped MCP tools', async () => {
     const principal = ownerPrincipal()
     const scopes = ['data:manage', 'data:read', 'data:write'] as const

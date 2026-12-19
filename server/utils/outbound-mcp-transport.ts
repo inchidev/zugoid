@@ -71,7 +71,7 @@ export function mcpBoundedFetch(endpoint: string, auth: McpAuth, signal: AbortSi
           if (item.done) { controller.close(); return }
           bytes += item.value.byteLength
           // Multiplayer sources can appear twice, as structuredContent and escaped text.
-          if (bytes > (!custom && gameEndpoint ? 640000 : 256000)) { await reader.cancel(); controller.error(new Error('MCP response limit')); return }
+          if (bytes > (!custom && gameEndpoint ? 2800000 : 256000)) { await reader.cancel(); controller.error(new Error('MCP response limit')); return }
           controller.enqueue(item.value)
         } catch { controller.error(new Error('MCP response unavailable')) }
       },

@@ -52,6 +52,7 @@ export const TOOL_RULES: Readonly<Record<string, ToolRule>> = {
   search_data: { anyOf: [A.readRecords, A.readDocuments, A.readTasks] },
   list_data_trash: { actions: [A.manageData] }, trash_data: { actions: [A.manageData] }, restore_data: { actions: [A.manageData] },
   // Apps.
+  stage_unot_game: { scope: 'games:write', actions: [A.manageGadgets, A.manageData], principal: 'human' },
   list_apps: { actions: [A.readRecords], anyOf: [A.useGadgets, A.manageGadgets] },
   read_app: { actions: [A.readRecords], anyOf: [A.useGadgets, A.manageGadgets] },
   invoke_app: { actions: [A.readRecords, A.writeRecords], anyOf: [A.useGadgets, A.manageGadgets] },

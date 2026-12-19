@@ -1,3 +1,4 @@
+import { unotDraftOrigin } from '../../shared/outbound-mcp'
 import { APIError } from 'better-auth/api'
 import type { ZugoidEnv } from '../../workers/env'
 import { MCP_SCOPES, type McpConnectionDTO, type McpScope } from '../../shared/mcp'
@@ -38,7 +39,7 @@ export async function mcpConsentSubjects(env: ZugoidEnv, actorId: string) {
     // Reading chats needs membership; send permission may come from a channel
     // override or DM participation even when the global role cannot send.
     // Mail scopes follow the email policy; each Mailbox grant is checked on every call.
-    scopes: MCP_SCOPES.filter(scope => scope.startsWith('messages:') || hasPermission(row.id === actor.ownerId ? ALL_PERMISSIONS : row.permissions,
+    scopes: MCP_SCOPES.filter(scope => scope === 'games:write' ? row.id === actor.ownerId && unotDraftOrigin(env.PUBLIC_ORIGIN) : scope.startsWith('messages:') || hasPermission(row.id === actor.ownerId ? ALL_PERMISSIONS : row.permissions,
       scope === 'data:manage' ? Permission.manageDatabases : scope.startsWith('mail:') ? (scope.endsWith(':read') ? Permission.readMail : Permission.sendMail)
         : scope.startsWith('tasks:') ? (scope.endsWith(':read') ? Permission.readTasks : Permission.writeTasks) : (scope.endsWith(':read') ? Permission.readData : Permission.writeData))),
   }))

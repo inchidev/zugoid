@@ -2,13 +2,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useClipboard } from '@vueuse/core'
 import { pausedMcpScopes } from '~~/shared/features'
-import { MCP_DEFAULT_TOKEN_SCOPES, type CreatedMcpAccessTokenDTO, type McpAccessTokenDTO, type McpScope } from '~~/shared/mcp'
+import { unotDraftOrigin } from '~~/shared/outbound-mcp'
+import { MCP_SCOPES, MCP_SCOPE_LABELS, MCP_DEFAULT_TOKEN_SCOPES, type CreatedMcpAccessTokenDTO, type McpAccessTokenDTO, type McpScope } from '~~/shared/mcp'
 import type { MemberDTO } from '~~/shared/types'
 import { Permission } from '~~/shared/permissions'
 import { formatDateTime } from '~~/shared/format'
 
 const props = defineProps<{ serverId: string }>()
-const { api, serverUrl } = useApi()
+const { api, serverUrl, serverOrigin } = useApi()
 const session = useSessionStore()
 const toast = useToast()
 const queryClient = useQueryClient()
@@ -39,14 +40,10 @@ const subjectOptions = computed(() => (membersQ.data.value?.members ?? []).filte
 }))
 watch(subjectOptions, (options) => { if (!subjectId.value && options[0]) subjectId.value = options.find(option => option.value === session.user?.id)?.value ?? options.find(option => !option.disabled)?.value }, { immediate: true })
 
-const scopeOptions: Array<{ value: McpScope; label: string }> = [
-  { value: 'tasks:read', label: 'Read tasks' },
-  { value: 'tasks:write', label: 'Write tasks' },
-  { value: 'messages:read', label: 'Read accessible chats and messages' },
-  { value: 'messages:write', label: 'Send messages and mentions' },
-  { value: 'mail:read', label: 'Read and search shared Mailboxes' },
-  { value: 'mail:write', label: 'Mark email read and move conversations' },
-]
+const gameOwner = computed(() => unotDraftOrigin(serverOrigin.value || (import.meta.client ? location.origin : undefined)) && subjectId.value === session.user?.id)
+watch(gameOwner, enabled => { if (!enabled) scopes.value = scopes.value.filter(scope => scope !== 'games:write') })
+const scopeOptions = computed(() => MCP_SCOPES.filter(scope => !pausedMcpScopes.has(scope) && (scope !== 'games:write' || gameOwner.value))
+  .map(value => ({ value, label: MCP_SCOPE_LABELS[value] })))
 
 const createToken = useMutation({
   mutationFn: (input: { name: string; subjectId: string; scopes: McpScope[] }) => api<{ token: CreatedMcpAccessTokenDTO }>(`/api/servers/${props.serverId}/mcp-tokens`, {
