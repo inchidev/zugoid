@@ -126,7 +126,7 @@ async function stage(fromVersion?: number) {
         <span v-if="release?.match" class="text-muted">{{ release.match.id }} · v{{ release.match.version }}</span>
       </div>
       <p v-if="!connected" class="text-sm text-muted">Publish from Apps as the owner of the connected Unot studio.</p>
-      <p v-else class="text-sm text-muted">Publish sends the title and four game files to Unot. Anyone with the invite can play for seven days.</p>
+      <p v-else class="text-sm text-muted">Publish sends the title and four game files to Unot. Anyone with the invite can play. The creator can replace the invite in Unot.</p>
       <div v-if="connected" class="flex flex-wrap items-center gap-2">
         <UButton v-if="!release" label="Start from SDK" :disabled="dirty || busy" @click="loadGame()" />
         <UInput v-if="!release?.match" v-model.trim="remoteId" aria-label="Unot draft ID" placeholder="Unot draft ID" />

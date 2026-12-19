@@ -140,6 +140,12 @@ The full reference is in [docs/mcp.md](https://github.com/inchidev/zugoid/blob/m
 
 Agents on your Server can call outside MCP servers from **Server settings → Tools**. Public documentation sources and Owner-configured HTTPS endpoints offer read-only tools. Unot development studios can also connect a personal Unot draft account.
 
+### Import a game into Unot Studio
+
+In a hosted Unot Studio, the Owner can connect a coding assistant to the Studio MCP endpoint. Choose your own account and explicitly grant `games:write` and `data:manage`. Manage Data also allows database changes. Grant these permissions only to a trusted assistant.
+
+Ask the assistant to read the SDK link in `stage_unot_game`, adapt your game to the supplied touch controls and multiplayer room, and submit the title and four source files. The combined UTF-8 JSON limit is 850,000 bytes. The tool creates a private App draft. Review it in **Apps** and choose **Publish to Unot** to make it playable by invitation. Public catalog review is separate.
+
 ### Connect Unot development drafts
 
 In a hosted Unot development studio, select **Unot dev game drafts** in **Tools**. Enter the bearer access token and its expiry from the author's Unot dev MCP connection. Choose an Agent and allow the tools it needs. The author starts the Run with that connection and names the draft. The Agent can open it, save against the current version, play that exact new version, and return its private preview link. Turn on **Use external tools** for the Agent's Role and the Run initiator.

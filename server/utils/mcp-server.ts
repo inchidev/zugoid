@@ -1,3 +1,7 @@
+import { studioGameOrigin } from '../../shared/outbound-mcp'
+import { matchSchema, packageSchema } from '../../shared/app-package'
+import { createGadget, type GadgetActor } from './gadget-catalog'
+import { stagePackage } from './app-releases'
 import { appReadSchema, appWriteSchema, callApp, listInstalledApps } from './app-operations'
 import { createItemSchema, updateItemSchema, moveItemSchema } from '../../shared/data-items'
 import { DataTrashTypes } from '../../shared/data-trash'
@@ -151,6 +155,25 @@ export function createZugoidMcpServer({ env, principal, schedule, origin = '' }:
       tool(name, { ...researchTools[name], annotations: { readOnlyHint: true, openWorldHint: true } },
         async input => dataResult(() => executeRunTool(env, research.runId, { callId: newId(), name, arguments: input }, schedule, research.signal)))
     }
+  }
+
+  const site = studioGameOrigin(env.PUBLIC_ORIGIN)
+  const auth = principal.authorization
+  if (site && auth.principal.isOwner && auth.principal.kind === 'human' && !auth.delegation && auth.credential.kind === 'mcp'
+    && auth.credential.scopes?.includes('games:write') && auth.credential.scopes.includes('data:manage')) {
+    tool('stage_unot_game', {
+      description: 'Import a new private game into this Unot Studio. Read ' + site + '/sdk/game.json first. Adapt the game to its touch controls and multiplayer SDK. Send all four files, under 850000 UTF-8 JSON bytes. The owner reviews and confirms Publish to Unot in Apps to play. This tool cannot publish or invite anyone.',
+      inputSchema: { title: matchSchema.shape.title, files: matchSchema.shape.files },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    }, async ({ title, files }) => dataResult(async () => {
+      const actor: GadgetActor = { user: { id: auth.principal.id }, serverId: auth.serverId, roleId: auth.principal.roleId, authorization: auth }
+      const pkg = packageSchema.parse({ format: 'zugoid-app-v2', id: 'game.' + newId(), version: 'draft-1',
+        resources: [], unot: { format: 'multiplayer', title, files } })
+      const app = await createGadget(env, actor, { name: title, roleIds: [] })
+      const draft = await stagePackage(env, actor, app.id, { revision: app.draftRevision, package: pkg })
+      return { appId: draft.id, title: draft.name, revision: draft.draftRevision, published: false,
+        next: 'Open the draft in Studio Apps and confirm Publish to Unot to play privately.' }
+    }))
   }
 
   tool('list_apps', { description: 'List published package Apps with deployment numbers.', inputSchema: {}, annotations: { readOnlyHint: true } },

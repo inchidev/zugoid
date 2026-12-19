@@ -12,14 +12,16 @@ export const MCP_SCOPES = [
   'messages:write',
   'mail:read',
   'mail:write',
+  'games:write',
 ] as const
 
 export type McpScope = typeof MCP_SCOPES[number]
 
-/** Mail is opt-in: a token created without explicit scopes keeps the set it had before Mail scopes existed. */
-export const MCP_DEFAULT_TOKEN_SCOPES: McpScope[] = MCP_SCOPES.filter(scope => !scope.startsWith('mail:'))
+/** Mail and private game imports require explicit consent. */
+export const MCP_DEFAULT_TOKEN_SCOPES: McpScope[] = MCP_SCOPES.filter(scope => !scope.startsWith('mail:') && scope !== 'games:write')
 
 export const MCP_SCOPE_LABELS: Record<McpScope, string> = {
+  'games:write': 'Upload private game drafts to Unot Studio (requires Manage Data)',
   'data:manage': 'Manage Data, including Trash and restore',
   'data:read': 'Read tables and records',
   'data:write': 'Create and update records',
