@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { AuthorizationContext } from '../../shared/authorization'
+import { authorize, ServerAction, type AuthorizationContext } from '../../shared/authorization'
 import { artifactsRepositoryName, type RunEnvironment } from '../../shared/code-environments'
 import { inspectReceivePack, type ExpectedPush } from '../../shared/git-pktline'
 import { newId, nowIso } from '../../shared/ids'
@@ -12,13 +12,13 @@ import type { ZugoidEnv } from '../../workers/env'
 import { fail } from './cf'
 import { saveCodeEnvironment } from './code-environment-service'
 import type { PullReceipt } from './factory-github'
-import { advertisedRefs, blob, commit, objectId, pushRefs, tag, tree, ZERO_SHA, type GitIdentity, type GitObject } from './git-pack'
+import { advertisedRefs, blob, commit, objectId, pushRefs, tag, tree, ZERO_SHA, type GitIdentity, type GitObject, type TreeEntry } from './git-pack'
 import { writeAudit } from './messages'
 import { addProjectRepository, requireProject } from './project-service'
 import { enabledCompute, requireConnectAuthority } from './repository-connect'
 import { spaceOfResource } from './space-access'
 import { parseBody } from './validate'
-import { afterArtifactChange } from './factory-builds'
+import { afterArtifactChange, buildDestination } from './factory-builds'
 
 /**
  * Artifacts as a Git provider: one repository per Project inside the Server's own namespace, the one
@@ -322,4 +322,161 @@ export async function artifactsTransport(env: ZugoidEnv, item: Pick<RunEnvironme
     for (const name of ['content-type', 'content-encoding']) { const value = response.headers.get(name); if (value) out.set(name, value) }
     return new Response(response.body, { status: response.status, headers: out })
   } finally { await grant.revoke() }
+}
+
+const safeRelPath = (path: string) => {
+  const clean = path.replace(/^\/+/u, '')
+  if (!clean || clean.length > 200 || clean.endsWith('/') || !/^[a-zA-Z0-9._/-]+$/u.test(clean)) return null
+  const parts = clean.split('/')
+  if (parts.some(p => !p || p === '.' || p === '..' || p === '.git')) return null
+  return clean
+}
+
+const safeBranch = z.string().trim().min(1).max(120)
+  .regex(/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/u)
+  .refine(value => !value.includes('..') && !value.includes('//') && !value.endsWith('/') && !value.endsWith('.lock'))
+
+const commitFilesSchema = z.object({
+  message: z.string().trim().min(1).max(300),
+  files: z.record(z.string().min(1).max(200), z.string().max(512_000).nullable()),
+  branch: safeBranch.optional(),
+}).strict()
+
+async function collectTreeEntries(repo: Repository, treeHash: string, prefix = '', out = new Map<string, { mode: '100644' | '100755'; id: string }>(), limit = 500) {
+  const entries = await repo.readTree(treeHash)
+  if (!entries) return out
+  for (const entry of entries) {
+    if (out.size >= limit) break
+    const full = prefix ? `${prefix}/${entry.name}` : entry.name
+    if (entry.type === 'tree') {
+      await collectTreeEntries(repo, entry.hash, full, out, limit)
+    } else if (entry.type === 'blob' || entry.type === 'exec') {
+      out.set(full, { mode: entry.type === 'exec' ? '100755' : '100644', id: entry.hash })
+    }
+  }
+  return out
+}
+
+type TreeNode = { dirs: Map<string, TreeNode>; files: Map<string, { mode: '100644' | '100755'; id: string }> }
+
+async function buildNestedTree(files: Map<string, { mode: '100644' | '100755'; id: string }>, objects: GitObject[]) {
+  const root: TreeNode = { dirs: new Map(), files: new Map() }
+  for (const [path, meta] of files) {
+    const parts = path.split('/')
+    let node = root
+    for (let i = 0; i < parts.length - 1; i++) {
+      let next = node.dirs.get(parts[i]!)
+      if (!next) { next = { dirs: new Map(), files: new Map() }; node.dirs.set(parts[i]!, next) }
+      node = next
+    }
+    node.files.set(parts[parts.length - 1]!, meta)
+  }
+  async function writeNode(node: TreeNode): Promise<string> {
+    const entries: TreeEntry[] = []
+    for (const [name, meta] of node.files) entries.push({ mode: meta.mode, name, id: meta.id })
+    for (const [name, child] of node.dirs) entries.push({ mode: '040000', name, id: await writeNode(child) })
+    const obj = tree(entries)
+    objects.push(obj)
+    return objectId(obj)
+  }
+  return writeNode(root)
+}
+
+/** Lists repository file paths in a Project's Artifacts repository. */
+export async function listArtifactsFiles(env: ZugoidEnv, auth: AuthorizationContext, projectId: string, ref?: string) {
+  await requireProject(env, auth, projectId)
+  const row = await projectArtifactsRepository(env, projectId)
+  if (!row) fail(404, 'artifacts_missing', 'This Project has no repository in Zugoid')
+  const targetRef = ref?.trim() || row.baseBranch
+  return withRepository(env, row.name, async repo => {
+    const [head] = await repo.log({ ref: targetRef, limit: 1 })
+    if (!head || !SHA.test(head.treeHash)) return { repository: row.name, ref: targetRef, sha: null, files: [] as string[] }
+    const entries = await collectTreeEntries(repo, head.treeHash)
+    return { repository: row.name, ref: targetRef, sha: head.hash, files: [...entries.keys()].sort() }
+  })
+}
+
+/** Reads a single text file from a Project's Artifacts repository. */
+export async function readArtifactsFile(env: ZugoidEnv, auth: AuthorizationContext, projectId: string, path: string, ref?: string) {
+  await requireProject(env, auth, projectId)
+  const clean = safeRelPath(path)
+  if (!clean) fail(400, 'invalid_path', 'Provide a relative file path without .. or .git')
+  const row = await projectArtifactsRepository(env, projectId)
+  if (!row) fail(404, 'artifacts_missing', 'This Project has no repository in Zugoid')
+  const targetRef = ref?.trim() || row.baseBranch
+  return withRepository(env, row.name, async repo => {
+    const file = await repo.readFile({ ref: targetRef, path: clean })
+    if (!file) fail(404, 'file_not_found', `File ${clean} was not found on ${targetRef}`)
+    if (file.size > 512_000) fail(413, 'file_too_large', 'File exceeds the 512 KB read limit')
+    return { repository: row.name, ref: targetRef, path: clean, content: await file.text() }
+  })
+}
+
+/** Commits text file additions, updates or deletions directly into a Project's Artifacts repository and enqueues a Lizard build. */
+export async function commitArtifactsFiles(env: ZugoidEnv, auth: AuthorizationContext, projectId: string, request: unknown) {
+  const project = await requireProject(env, auth, projectId, auth.principal.kind !== 'agent')
+  if (auth.principal.kind === 'agent') {
+    authorize(auth, ServerAction.proposeCode)
+    if (!projectPermissionAllowed(auth, projectId, Permission.proposeCode)) fail(403, 'project_denied', 'Propose code changes permission is required in this project')
+  }
+  if (project.archivedAt) fail(409, 'project_archived', 'Restore the project before committing files')
+  const input = parseBody(commitFilesSchema, request)
+  const fileEntries = Object.entries(input.files)
+  if (!fileEntries.length || fileEntries.length > 40) fail(400, 'invalid_files', 'Commit between 1 and 40 files at a time')
+  let totalBytes = 0
+  const normalized: Array<[string, string | null]> = []
+  for (const [rawPath, content] of fileEntries) {
+    const clean = safeRelPath(rawPath)
+    if (!clean) fail(400, 'invalid_path', `Invalid file path: ${rawPath}`)
+    if (content !== null) {
+      totalBytes += new TextEncoder().encode(content).byteLength
+      if (totalBytes > 1_500_000) fail(413, 'commit_too_large', 'Total commit size exceeds 1.5 MB')
+    }
+    normalized.push([clean, content])
+  }
+  const row = await projectArtifactsRepository(env, projectId)
+  if (!row) fail(404, 'artifacts_missing', 'This Project has no repository in Zugoid')
+  const branch = input.branch ?? row.baseBranch
+  const ref = `refs/heads/${branch}`
+  const author = await memberIdentity(env, auth.principal.id)
+  const committer = serverIdentity(env)
+
+  const sha = await withRepository(env, row.name, async repo => {
+    const info = await repo.info()
+    const token = await repo.createToken('write', 120)
+    try {
+      const refs = await advertisedRefs(info.remote, token.plaintext, 'git-receive-pack')
+      const head = refs.get(ref) ?? refs.get(`refs/heads/${row.baseBranch}`)
+      if (!head) fail(409, 'artifacts_ref', `${branch} has no base commit yet`)
+      const headCommit = await repo.readCommit(head)
+      if (!headCommit) fail(409, 'artifacts_ref', `Base commit ${head} could not be read`)
+      const treeFiles = await collectTreeEntries(repo, headCommit.treeHash)
+      const objects: GitObject[] = []
+      for (const [path, content] of normalized) {
+        if (content === null) {
+          treeFiles.delete(path)
+        } else {
+          const fileObj = blob(content)
+          const id = await objectId(fileObj)
+          objects.push(fileObj)
+          const mode: '100644' | '100755' = path.endsWith('.sh') ? '100755' : (treeFiles.get(path)?.mode ?? '100644')
+          treeFiles.set(path, { mode, id })
+        }
+      }
+      const rootTree = await buildNestedTree(treeFiles, objects)
+      const commitObj = commit({ tree: rootTree, parents: [head], author, committer, message: input.message })
+      const nextSha = await objectId(commitObj)
+      objects.push(commitObj)
+      const old = refs.get(ref) ?? ZERO_SHA
+      const pushed = await pushRefs(info.remote, token.plaintext, [{ old, new: nextSha, ref }], objects)
+      if (!pushed.ok) fail(409, 'artifacts_push_refused', `The repository refused the commit: ${pushed.reason}`)
+      return nextSha
+    } finally {
+      await repo.revokeToken(token.id).catch(() => undefined)
+    }
+  })
+
+  await writeAudit(env, { serverId: auth.serverId, actorId: auth.principal.id, action: 'project.artifacts.commit', targetType: 'project', targetId: projectId, authorization: auth, meta: { repository: row.name, ref, sha, files: normalized.length } })
+  await afterArtifactChange(env, { repositoryId: row.id }, ref, sha)
+  return { repository: row.name, branch, ref, sha, files: normalized.map(([path]) => path), buildQueued: Boolean(await buildDestination(env, projectId)) }
 }

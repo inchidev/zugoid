@@ -5,13 +5,24 @@ import type { ArtifactsGrant } from './factory-artifacts'
 
 const ticket = z.object({ sandboxId: z.string().regex(/^[a-zA-Z0-9_-]+$/) })
 const outcome = z.object({ exitCode: z.number(), stdout: z.string().default(''), stderr: z.string().default('') })
-const root = 'https://lizard.build/api/sandboxes'
+const DEFAULT_LIZARD_API = 'https://lizard.build/api'
 export const BUILD_LIMIT = 6 * 1024 * 1024
 export const BUILD_LIFETIME = 16 * 60 * 1000
 
+export function lizardApiBase(env: Pick<ZugoidEnv, 'FACTORY_LIZARD_BASE_URL'>) {
+  const raw = env.FACTORY_LIZARD_BASE_URL?.trim()
+  if (!raw) return DEFAULT_LIZARD_API
+  let url: URL
+  try { url = new URL(raw) } catch { fail(409, 'build_runner_invalid', 'Lizard API URL is invalid') }
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+    fail(409, 'build_runner_invalid', 'Lizard API URL must be a plain https URL')
+  }
+  return url.href.replace(/\/+$/u, '')
+}
+
 async function request(env: ZugoidEnv, path: string, method: string, body?: object) {
   if (!env.FACTORY_LIZARD_KEY) fail(409, 'build_runner_missing', 'Connect a Lizard project first')
-  return fetch(root + path, {
+  return fetch(lizardApiBase(env) + '/sandboxes' + path, {
     method, redirect: 'manual',
     headers: { Authorization: 'Bearer ' + env.FACTORY_LIZARD_KEY, 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,

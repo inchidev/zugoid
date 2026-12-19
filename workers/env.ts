@@ -14,6 +14,7 @@ export type ZugoidEnv = {
   FACTORY_CODE?: Artifacts
   FACTORY_IMAGE?: string
   FACTORY_POLICY?: string
+  FACTORY_LIZARD_BASE_URL?: string
   FACTORY_LIZARD_KEY?: string
   FACTORY_LIZARD_PROJECT?: string
   FACTORY_PIPELINE_PROJECTS?: string

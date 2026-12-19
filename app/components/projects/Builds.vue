@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useIntervalFn } from '@vueuse/core'
 import { useQuery } from '@tanstack/vue-query'
-import type { ProjectBuild } from '~~/shared/factory-builds'
+import type { PipelineTarget, ProjectBuild } from '~~/shared/factory-builds'
 import type { ProjectRepository } from '~~/shared/projects'
 
 const props = defineProps<{ projectId: string; repositories: ProjectRepository[]; canManage: boolean }>()
@@ -10,14 +10,18 @@ const toast = useToast()
 const root = computed(() => `/api/projects/${props.projectId}/builds`)
 const repoId = ref('')
 const gitRef = ref('refs/heads/main')
+const gameSlug = ref('')
 const busy = ref('')
 const selected = ref<ProjectBuild | null>(null)
 const repositories = computed(() => props.repositories.filter(repo => repo.provider === 'artifacts'))
 const query = useQuery({
   queryKey: computed(() => ['project-builds', props.projectId]),
-  queryFn: () => api<{ configured: boolean; builds: ProjectBuild[] }>(root.value),
+  queryFn: () => api<{ configured: boolean; runnerConfigured?: boolean; target?: PipelineTarget | null; builds: ProjectBuild[] }>(root.value),
   enabled: computed(() => repositories.value.length > 0),
 })
+watch(() => query.data.value?.target, target => {
+  if (target?.kind === 'unot') gameSlug.value = target.game
+}, { immediate: true })
 watch(repositories, value => {
   if (!value.some(repo => repo.id === repoId.value)) repoId.value = value[0]?.id || ''
 }, { immediate: true })
@@ -37,6 +41,18 @@ useIntervalFn(async () => {
     if (selected.value) toast.add({ title: errorMessage(error), color: 'error' })
   } finally { polling = false }
 }, 7000)
+
+async function saveTarget() {
+  const game = gameSlug.value.trim().toLowerCase()
+  if (!game) return
+  busy.value = 'target'
+  try {
+    await api(`${root.value}/target`, { method: 'PUT', body: { target: { kind: 'unot', game } } })
+    toast.add({ title: 'Build destination saved', color: 'success' })
+    await query.refetch()
+  } catch (error) { toast.add({ title: errorMessage(error), color: 'error' }) }
+  finally { busy.value = '' }
+}
 
 async function start() {
   busy.value = 'start'
@@ -73,7 +89,15 @@ function openPreview(event: MouseEvent, url: string) {
       <UButton v-if="mainPreview?.previewUrl" :to="mainPreview.previewUrl" :target="mainPreview.previewUrl.startsWith('https:') ? '_blank' : undefined" color="neutral" variant="outline" label="Open main preview" @click="openPreview($event, mainPreview.previewUrl)" />
     </div>
     <LayoutLoadError v-if="query.error.value" message="Builds did not load." :retry="query.refetch" />
-    <p v-else-if="query.data.value && !query.data.value.configured" class="text-sm text-muted">A Server operator can connect a Lizard runner, private storage and a destination for this project.</p>
+    <div v-else-if="query.data.value && !query.data.value.configured" class="space-y-2">
+      <p class="text-sm text-muted">
+        {{ query.data.value.runnerConfigured ? 'Set a game slug to build and preview this project in Unot.' : 'A Server operator can connect a Lizard runner, private storage and a destination for this project.' }}
+      </p>
+      <form v-if="query.data.value.runnerConfigured && canManage" class="flex flex-wrap items-center gap-2" @submit.prevent="saveTarget">
+        <UInput v-model="gameSlug" aria-label="Game slug" placeholder="e.g. skyrace" />
+        <UButton type="submit" label="Save destination" :disabled="!gameSlug.trim() || !!busy" :loading="busy === 'target'" />
+      </form>
+    </div>
     <template v-else-if="query.data.value?.configured">
       <form v-if="canManage" class="flex flex-wrap items-center gap-2" @submit.prevent="start">
         <USelect v-if="repositories.length > 1" v-model="repoId" :items="repositories.map(repo => ({ label: repo.slug, value: repo.id }))" aria-label="Repository" />
