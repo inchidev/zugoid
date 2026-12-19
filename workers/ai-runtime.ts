@@ -13,7 +13,7 @@ import { workersAiRestModel } from './workers-ai-rest-model'
  * Workers AI keeps the model id string for the Server gateway’s `AI` binding.
  * REST and OpenAI-compatible endpoints must be a LanguageModel: a string would be sent to `env.AI`.
  */
-export function modelForAgent(env: ZugoidEnv, profileModel?: string | null): LanguageModel | string {
+export function modelForAgent(env: ZugoidEnv, profileModel?: string | null, operationId?: string): LanguageModel | string {
   const modelId = resolveAgentModelId(env, profileModel)
   const provider = aiProvider(env)
   if (provider === 'workers-ai-rest') return workersAiRestModel(env, modelId)
@@ -22,6 +22,8 @@ export function modelForAgent(env: ZugoidEnv, profileModel?: string | null): Lan
   return createOpenAI({
     baseURL,
     apiKey: env.AI_API_KEY!.trim(),
+    // Retries of this step reuse the model. Background calls never receive a Run identifier.
+    ...(operationId && env.AI_IDEMPOTENCY === '1' ? { headers: { 'Idempotency-Key': operationId } } : {}),
   }).chat(modelId)
 }
 
@@ -42,7 +44,7 @@ export async function modelForRun(env: ZugoidEnv, reference: string, _sessionId:
   const saved = await resolveSavedAgentModel(env, reference, actorId)
   if (!saved) {
     if (reference.startsWith('@cf/') && aiProvider(env) === 'openai-compatible') throw createError({ statusCode: 409, statusMessage: 'The selected Workers AI model is unavailable under the current provider configuration' })
-    return modelForAgent(env, reference)
+    return modelForAgent(env, reference, env.AI_IDEMPOTENCY === '1' ? crypto.randomUUID() : undefined)
   }
   if (saved.id === 'chatgpt') return createOpenAI({ apiKey: await chatGPTAccessToken(env, saved.connectionId, actorId!), fetch: chatGPTFetch }).responses(saved.model.id)
   if (saved.id === 'google') return createGoogle({ apiKey: saved.apiKey })(saved.model.id)

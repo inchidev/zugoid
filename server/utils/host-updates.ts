@@ -13,13 +13,13 @@ export const HOST_UPDATER_SEEN = 'host_updater_seen'
 /** The updater asks every half minute; after this long without a word, Settings stops offering updates from here. */
 export const HOST_UPDATER_FRESH_MS = 3 * 60 * 1000
 
-export function hostUpdaterToken(env: Pick<ZugoidEnv, 'ZUGOID_RUNTIME' | 'ZUGOID_HOST_TOKEN'>): string | null {
+export function hostUpdaterToken(env: Pick<ZugoidEnv, 'ZUGOID_RUNTIME' | 'ZUGOID_HOST_TOKEN' | 'ZUGOID_HOST_MAINTENANCE'>): string | null {
   const token = env.ZUGOID_HOST_TOKEN?.trim() ?? ''
-  return isOperatorManaged(env) && token.length >= 32 ? token : null
+  return (isOperatorManaged(env) || env.ZUGOID_HOST_MAINTENANCE === '1') && token.length >= 32 ? token : null
 }
 
 /** Whether this Server's host updater asked recently, so an update requested now is picked up. */
-export async function hostUpdaterAlive(env: Pick<ZugoidEnv, 'ZUGOID_RUNTIME' | 'ZUGOID_HOST_TOKEN' | 'DB'>, now = Date.now()) {
+export async function hostUpdaterAlive(env: Pick<ZugoidEnv, 'ZUGOID_RUNTIME' | 'ZUGOID_HOST_TOKEN' | 'ZUGOID_HOST_MAINTENANCE' | 'DB'>, now = Date.now()) {
   if (!hostUpdaterToken(env)) return false
   const seen = Number(await readServerSetting(env.DB, HOST_UPDATER_SEEN).catch(() => null))
   return Number.isFinite(seen) && now - seen < HOST_UPDATER_FRESH_MS

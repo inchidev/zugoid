@@ -66,3 +66,15 @@ it('hands the host the queued update, notes that it asked, and moves the update 
   await expect(call({ action: 'report', id: '22222222-2222-4222-8222-222222222222', stage: 'complete' })).rejects.toMatchObject({ statusCode: 409 })
   await expect(call({ action: 'report', id: 'nope', stage: 'complete' })).rejects.toMatchObject({ statusCode: 400 })
 })
+
+it('requires explicit opt-in for a Worker host and never accepts a caller-supplied backup destination', async () => {
+  context.env.ZUGOID_RUNTIME = 'cloudflare'
+  const backup = (await import('../../server/api/host/backup.post')).default
+  await expect(backup({} as H3Event)).rejects.toMatchObject({ statusCode: 403 })
+  context.env.ZUGOID_HOST_MAINTENANCE = '1'
+  expect(await call({ action: 'poll' })).toMatchObject({ job: null })
+  context.body = { bucket: 'untrusted' }
+  await expect(backup({} as H3Event)).rejects.toMatchObject({ statusCode: 409 })
+  context.authorization = undefined
+  await expect(backup({} as H3Event)).rejects.toMatchObject({ statusCode: 403 })
+})

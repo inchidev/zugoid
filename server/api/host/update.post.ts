@@ -26,7 +26,7 @@ export default defineEventHandler(async (event) => {
   setHeader(event, 'Cache-Control', 'no-store')
   const { env } = cf(event)
   const token = hostUpdaterToken(env)
-  if (!token || !await hostTokenMatches(token, getHeader(event, 'authorization'))) fail(403, 'host_update_denied', 'Only this Server\'s VPS host can ask this')
+  if (!token || !await hostTokenMatches(token, getHeader(event, 'authorization'))) fail(403, 'host_update_denied', 'Only this Server\'s host host can ask this')
   const body = input.safeParse(await readBody(event).catch(() => null))
   if (!body.success) fail(400, 'host_update_invalid', 'Send poll or report')
   await noteHostUpdater(env.DB)

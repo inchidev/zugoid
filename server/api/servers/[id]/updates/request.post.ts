@@ -19,7 +19,7 @@ export default defineEventHandler(async (event) => {
     return { job: value.job, launchUrl: await serverUpdateLaunchUrl(env, value.job, getRequestURL(event).origin) }
   }
   // On a VPS the host runs the update; a request nobody would pick up is refused.
-  if (hostUpdaterToken(env) && !await hostUpdaterAlive(env)) fail(409, 'host_updater_missing', 'The updater on this Server\'s VPS is not answering, so nothing would run this update.')
+  if (hostUpdaterToken(env) && !await hostUpdaterAlive(env)) fail(409, 'host_updater_missing', 'The updater on this Server\'s host is not answering, so nothing would run this update.')
   const installed = serverVersion(env)
   if (compareVersions(body.release.slice(1), installed) <= 0) fail(400, 'release_not_newer', 'Choose a release newer than the installed version')
   const coverage = await updateCoverage(env, serverId, getRequestURL(event).origin)

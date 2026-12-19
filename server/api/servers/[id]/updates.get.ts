@@ -23,7 +23,7 @@ export default defineEventHandler(async (event): Promise<UpdateStatusDTO> => {
       status.updateControl = { available: true, configured: true, mode: 'host', backupDestination: 'host', source: null, job: config.value.job, buildUrl: null, launchUrl: null, reason: null }
     } else {
       status.updateControl!.reason = hostUpdaterToken(env)
-        ? 'The updater on this Server\'s VPS has not answered for a few minutes. Check that the host is running; updates from here resume when it answers.'
+        ? 'The updater on this Server\'s host has not answered for a few minutes. Check that the host is running; updates from here resume when it answers.'
         : 'This Server runs from a Docker image, so it is updated where it is deployed: in Coolify or Docker Compose, redeploy with a newer ghcr.io/inchidev/zugoid image. A Server from the Zugoid VPS installer updates from here once its host has the updater, which comes with release 0.3.0: update to it once with sudo zugoid upgrade.'
     }
   } else if (isOperatorManaged(env)) {
