@@ -1,15 +1,14 @@
 //! Portal: a Server's page asks to share a window of this Mac. The page only asks. The app checks
-//! that the Portal is on the page's own Server, asks the person in a dialog it draws itself, and hands the
-//! `partyportal://` link to macOS, which opens PartyPortal; PartyPortal asks again which window. The link's keys
-//! go nowhere else.
+//! that the Portal is on the page's own Server, asks the person in a dialog it draws itself, and then
+//! hosts the shared window itself. The link's keys go nowhere else.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::{Url, Webview};
 
-const SCHEME: &str = "partyportal";
+const SCHEME: &str = "zugoid";
 const LONGEST_LINK: usize = 2048;
-const NOT_INSTALLED: &str = "Install PartyPortal for Mac to share a window.";
+pub(crate) const UNAVAILABLE: &str = "Sharing a window from Zugoid for Mac is not available in this build yet.";
 
 /// One question at a time: a page cannot stack dialogs.
 static ASKING: AtomicBool = AtomicBool::new(false);
@@ -18,8 +17,8 @@ static ASKING: AtomicBool = AtomicBool::new(false);
 #[derive(Debug, PartialEq, Eq)]
 pub struct PortalLink {
     pub portal: Url,
-    host_key: String,
-    guest_key: String,
+    pub(crate) host_key: String,
+    pub(crate) guest_key: String,
 }
 
 impl PortalLink {
@@ -54,7 +53,7 @@ fn is_server_address(url: &Url) -> bool {
     url.scheme() == "https" || (url.scheme() == "http" && local)
 }
 
-/// Accepts only `partyportal://portal?url=…&key=…&t=…` whose Portal is on `page_origin`, the page asking.
+/// Accepts only `zugoid://portal?url=…&key=…&t=…` whose Portal is on `page_origin`, the page asking.
 pub fn check_link(link: &str, page_origin: &str) -> Result<PortalLink, String> {
     const NOT_A_PORTAL: &str = "This is not a Portal link.";
     if link.len() > LONGEST_LINK {
@@ -113,7 +112,7 @@ fn server_label(name: Option<&str>, portal: &Url) -> String {
     }
 }
 
-/// Asks the person, then opens PartyPortal with the link. `Ok(false)` when they said no.
+/// Asks the person, then starts hosting the Portal in this app. `Ok(false)` when they said no.
 #[tauri::command]
 pub async fn portal_share(app: tauri::AppHandle, webview: Webview, link: String) -> Result<bool, String> {
     if webview.label() != "main" && !webview.label().starts_with("server-") {
@@ -124,48 +123,28 @@ pub async fn portal_share(app: tauri::AppHandle, webview: Webview, link: String)
     if ASKING.swap(true, Ordering::SeqCst) {
         return Err("Zugoid is already asking about a Portal.".into());
     }
-    let result = ask_and_open(&app, &checked).await;
+    let result = ask_and_start(&app, &checked).await;
     ASKING.store(false, Ordering::SeqCst);
     result
 }
 
-async fn ask_and_open(app: &tauri::AppHandle, checked: &PortalLink) -> Result<bool, String> {
+async fn ask_and_start(app: &tauri::AppHandle, checked: &PortalLink) -> Result<bool, String> {
     let origin = checked.portal.origin().ascii_serialization();
     let name = crate::share::server_name(app, &origin);
     let label = server_label(name.as_deref(), &checked.portal);
-    let opener = mac::opener(app).ok_or(NOT_INSTALLED)?;
     if !mac::confirm(app, &label).await? {
         return Ok(false);
     }
-    mac::open(&opener, &checked.link()).await?;
+    crate::portal_host::start(app, checked).await?;
     Ok(true)
 }
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use std::path::{Path, PathBuf};
-
-    use block2::RcBlock;
     use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSRunningApplication, NSWorkspace, NSWorkspaceOpenConfiguration};
-    use objc2_foundation::{NSArray, NSError, NSString, NSURL};
+    use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSAlertStyle};
+    use objc2_foundation::NSString;
     use tauri::async_runtime::channel;
-
-    /// PartyPortal built into this app, if the build carried one (`PARTYPORTAL_APP`).
-    fn bundled() -> Option<PathBuf> {
-        let contents = std::env::current_exe().ok()?.parent()?.parent()?.to_path_buf();
-        let helper = contents.join("Helpers/PartyPortal.app");
-        helper.join("Contents/Info.plist").is_file().then_some(helper)
-    }
-
-    /// The app that will open the link: our own copy first, else whatever macOS has for `partyportal://`.
-    pub fn opener(_app: &tauri::AppHandle) -> Option<PathBuf> {
-        if let Some(helper) = bundled() {
-            return Some(helper);
-        }
-        let probe = NSURL::URLWithString(&NSString::from_str("partyportal://portal"))?;
-        NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&probe)?.to_file_path()
-    }
 
     /// The app's own alert: a Server's page cannot draw or answer it.
     pub async fn confirm(app: &tauri::AppHandle, server: &str) -> Result<bool, String> {
@@ -176,47 +155,21 @@ mod mac {
             let alert = NSAlert::new(main);
             alert.setAlertStyle(NSAlertStyle::Informational);
             alert.setMessageText(&NSString::from_str(&message));
-            alert.setInformativeText(&NSString::from_str("PartyPortal will ask which window."));
+            alert.setInformativeText(&NSString::from_str("Zugoid asks which window to share and connects it to this Portal."));
             // The first button answers Return; one titled Cancel answers Escape.
-            alert.addButtonWithTitle(&NSString::from_str("Open PartyPortal"));
+            alert.addButtonWithTitle(&NSString::from_str("Share a window"));
             alert.addButtonWithTitle(&NSString::from_str("Cancel"));
             let _ = answer.try_send(alert.runModal() == NSAlertFirstButtonReturn);
         })
         .map_err(|error| error.to_string())?;
         answered.recv().await.ok_or_else(|| "Zugoid could not ask about the Portal.".to_string())
     }
-
-    /// Hands the link to that app through Launch Services: the keys are in no command line.
-    pub async fn open(app_path: &Path, link: &str) -> Result<(), String> {
-        let (done, mut finished) = channel::<bool>(1);
-        {
-            let link = NSURL::URLWithString(&NSString::from_str(link)).ok_or("This is not a Portal link.")?;
-            let app = NSURL::from_file_path(app_path).ok_or(super::NOT_INSTALLED)?;
-            let handler = RcBlock::new(move |_: *mut NSRunningApplication, error: *mut NSError| {
-                let _ = done.try_send(error.is_null());
-            });
-            let urls = NSArray::from_retained_slice(&[link]);
-            NSWorkspace::sharedWorkspace().openURLs_withApplicationAtURL_configuration_completionHandler(&urls, &app, &NSWorkspaceOpenConfiguration::configuration(), Some(&handler));
-        }
-        match finished.recv().await {
-            Some(true) => Ok(()),
-            _ => Err("PartyPortal did not open. Install PartyPortal for Mac to share a window.".into()),
-        }
-    }
 }
 
 #[cfg(not(target_os = "macos"))]
 mod mac {
-    use std::path::{Path, PathBuf};
-
-    pub fn opener(_app: &tauri::AppHandle) -> Option<PathBuf> {
-        None
-    }
     pub async fn confirm(_app: &tauri::AppHandle, _server: &str) -> Result<bool, String> {
-        Err(super::NOT_INSTALLED.into())
-    }
-    pub async fn open(_app: &Path, _link: &str) -> Result<(), String> {
-        Err(super::NOT_INSTALLED.into())
+        Err(super::UNAVAILABLE.into())
     }
 }
 
@@ -229,7 +182,7 @@ mod tests {
     const GUEST_KEY: &str = "zY8_xW6-vU4tS2rQ0pO8nM6lK4jI2hG0fE8dC6bA4zY";
 
     fn link(portal: &str) -> String {
-        format!("partyportal://portal?{}", url_encoded(&[("url", portal), ("key", HOST_KEY), ("t", GUEST_KEY)]))
+        format!("zugoid://portal?{}", url_encoded(&[("url", portal), ("key", HOST_KEY), ("t", GUEST_KEY)]))
     }
 
     #[test]
@@ -244,7 +197,7 @@ mod tests {
     #[test]
     fn the_link_handed_to_macos_is_rebuilt_from_what_was_checked() {
         let portal = format!("https://team.example.com/portal/{ID}");
-        let reordered = format!("partyportal://portal/?t={GUEST_KEY}&key={HOST_KEY}&url={}", url_encoded(&[("u", &portal)]).trim_start_matches("u="));
+        let reordered = format!("zugoid://portal/?t={GUEST_KEY}&key={HOST_KEY}&url={}", url_encoded(&[("u", &portal)]).trim_start_matches("u="));
         assert_eq!(check_link(&reordered, "https://team.example.com").unwrap().link(), link(&portal));
     }
 
@@ -273,14 +226,13 @@ mod tests {
             format!("javascript:alert(1)//?{query}"),
             "javascript://portal?url=x".to_string(),
             format!("https://team.example.com/portal?{query}"),
-            format!("file:///Applications/PartyPortal.app?{query}"),
-            format!("zugoid://portal?{query}"),
-            format!("PartyPortal-x://portal?{query}"),
-            format!("partyportal://share?{query}"),
-            format!("partyportal://portal/extra?{query}"),
-            format!("partyportal://user@portal?{query}"),
-            format!("partyportal://portal:1?{query}"),
-            format!("partyportal://portal?{query}#more"),
+            format!("file:///Applications/Zugoid.app?{query}"),
+            format!("other://portal?{query}"),
+            format!("zugoid://portal/extra?{query}"),
+            format!("zugoid://share?{query}"),
+            format!("zugoid://user@portal?{query}"),
+            format!("zugoid://portal:1?{query}"),
+            format!("zugoid://portal?{query}#more"),
             "".to_string(),
             "not a link".to_string(),
         ] {
@@ -303,10 +255,10 @@ mod tests {
             vec![("url", portal.as_str()), ("url", portal.as_str()), ("key", HOST_KEY), ("t", GUEST_KEY)],
             vec![("url", portal.as_str()), ("key", HOST_KEY), ("t", GUEST_KEY), ("control", "1")],
         ] {
-            let bad = format!("partyportal://portal?{}", url_encoded(&pairs));
+            let bad = format!("zugoid://portal?{}", url_encoded(&pairs));
             assert!(check_link(&bad, page).is_err(), "{bad}");
         }
-        assert!(check_link(&format!("partyportal://portal?url={portal}&key={HOST_KEY}&t={}", "x".repeat(LONGEST_LINK)), page).is_err());
+        assert!(check_link(&format!("zugoid://portal?url={portal}&key={HOST_KEY}&t={}", "x".repeat(LONGEST_LINK)), page).is_err());
     }
 
     #[test]

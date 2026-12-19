@@ -51,7 +51,7 @@ const SUBSCRIBE_ATTEMPTS = 4
 const SESSIONS_KEPT = 500
 
 /**
- * Check a socket's first frame. The host sends `{ t: 'host', key, v }`, the guest PartyPortal's own
+ * Check a socket's first frame. The host sends `{ t: 'host', key, v }`, the guest's own
  * `{ t: 'auth', token }`. Keys are compared by hash; the record holds no key.
  */
 export async function portalAuthVerdict(record: PortalRecord | null, role: PortalRole, raw: string | ArrayBuffer, now = Date.now()): Promise<PortalAuthVerdict> {

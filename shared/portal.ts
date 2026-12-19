@@ -59,7 +59,7 @@ export function portalMessageType(raw: string): string | null {
   catch { return null }
 }
 
-/** What a replaced guest's page reads, in PartyPortal's own words, so two pages do not keep pushing each other out. */
+/** What a replaced guest's page reads, in the Portal's own words, so two pages do not keep pushing each other out. */
 export const PORTAL_REPLACED_BYE = JSON.stringify({ type: 'bye', final: true, reason: 'This link was opened somewhere else.' })
 
 /** What a guest beyond the last seat reads before its socket closes. */
@@ -89,7 +89,7 @@ export type OpenedPortal = {
   url: string
   /** The page with the guest key in its fragment: what the host sends to a guest. */
   guestUrl: string
-  /** Opens the PartyPortal app on the host's Mac and connects it to this Portal. */
+  /** Opens the Portal host in Zugoid for Mac and connects it to this Portal. */
   hostLink: string
   expiresAt: string
 }
@@ -102,5 +102,5 @@ export function portalLive(record: PortalRecord | null, now = Date.now()): recor
 export function portalLinks(origin: string, portalId: string, keys: { host: string, guest: string }) {
   const url = `${origin.replace(/\/$/u, '')}/portal/${portalId}`
   const query = new URLSearchParams({ url, key: keys.host, t: keys.guest })
-  return { url, guestUrl: `${url}#t=${keys.guest}`, hostLink: `partyportal://portal?${query.toString()}` }
+  return { url, guestUrl: `${url}#t=${keys.guest}`, hostLink: `zugoid://portal?${query.toString()}` }
 }

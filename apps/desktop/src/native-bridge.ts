@@ -131,7 +131,7 @@ if (location.protocol === 'https:' || location.protocol === 'http:') {
 
 if (location.protocol === 'https:' || location.protocol === 'http:') {
   // Portal: the page only asks. The app checks that the Portal is on this Server, asks the person in
-  // its own dialog and opens PartyPortal; false means they said no.
+  // its own dialog and hosts the shared window; false means they said no.
   window.__ZUGOID_NATIVE_PORTAL__ = {
     share: link => invoke<boolean>('portal_share', { link }),
   }

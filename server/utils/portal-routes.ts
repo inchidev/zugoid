@@ -16,7 +16,7 @@ const ENDED_PAGE = '<!doctype html><meta charset="utf-8"><meta name="viewport" c
   + '<body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#1e1f22;color:#dbdee1;font:16px system-ui,sans-serif">'
   + '<p>This Portal has ended. Ask the host for a new link.</p></body>'
 
-/** PartyPortal's guest page, served by the Server; a Portal that has ended answers a short page instead. */
+/** The Portal guest page, served by the Server; a Portal that has ended answers a short page instead. */
 export async function portalPage(event: H3Event) {
   const id = portalId(event)
   const record = await portalRoom(cf(event).env, id).record()

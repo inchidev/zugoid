@@ -1,4 +1,5 @@
 mod portal;
+mod portal_host;
 mod share;
 
 use std::sync::Mutex;
