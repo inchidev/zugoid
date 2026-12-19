@@ -93,9 +93,18 @@ fn allow_origin<R: Runtime>(app: &AppHandle<R>, origin: &str) -> Result<String, 
     Ok(origin)
 }
 
+/// A page bundled in the app itself. wry uses `tauri://localhost` or its `http://tauri.localhost`
+/// workaround, and `tauri dev` serves the same files from a loopback dev server.
+pub fn is_app_url(url: &Url) -> bool {
+    if url.scheme() == "tauri" || (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost")) {
+        return true;
+    }
+    cfg!(debug_assertions) && url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "localhost"))
+}
+
 fn is_trusted_chrome<R: Runtime>(webview: &Webview<R>) -> bool {
     matches!(webview.label(), "main" | "rail" | "switcher")
-        && webview.url().map(|url| url.scheme() == "tauri").unwrap_or(false)
+        && webview.url().map(|url| is_app_url(&url)).unwrap_or(false)
 }
 
 /// Grants the injected bridge's permissions to one Server's origin. Only the
@@ -207,8 +216,17 @@ pub fn show_list_page<R: Runtime>(app: &AppHandle<R>, target: &str) {
     }
     if let Some(list_view) = app.get_webview("main") {
         let current = list_view.url().ok().map(|url| url.to_string());
-        if current.as_deref() != Some(target) {
-            if let Ok(url) = Url::parse(target) {
+        let target = if let (Ok(wanted), Ok(now)) = (Url::parse(target), list_view.url()) {
+            if is_app_url(&now) && now.scheme() != "tauri" && wanted.scheme() == "tauri" {
+                let mut rewritten = now.clone();
+                rewritten.set_path(wanted.path());
+                rewritten.set_query(wanted.query());
+                rewritten.set_fragment(wanted.fragment());
+                rewritten.to_string()
+            } else { target.to_string() }
+        } else { target.to_string() };
+        if current.as_deref() != Some(target.as_str()) {
+            if let Ok(url) = Url::parse(&target) {
                 let _ = list_view.navigate(url);
             }
         }
