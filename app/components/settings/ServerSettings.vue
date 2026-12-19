@@ -122,6 +122,7 @@ const agentNav = computed(() => [
   ...(can(Permission.manageAgents) ? [{ id: 'agents' as const, label: 'Agents', icon: 'i-ph-robot', keywords: ['bots', 'grok', 'external agents', 'automation', 'tasks', 'execution', 'limits', 'audit'] }] : []),
   ...(can(Permission.manageServer) ? [{ id: 'environments' as const, label: 'Git', icon: 'i-ph-git-branch', keywords: ['agents', 'code', 'github', 'fork', 'repositories'] }] : []),
   ...(can(Permission.manageServer) ? [{ id: 'compute' as const, label: 'Compute', icon: 'i-ph-cpu', keywords: ['nodes', 'execution', 'containers', 'vps', 'cloud'] }] : []),
+  ...(isOwner.value || can(Permission.useComputer) ? [{ id: 'devices' as const, label: 'Devices', icon: 'i-ph-desktop', keywords: ['computers', 'mac', 'cua', 'computer use', 'pair', 'remote'] }] : []),
   ...(can(Permission.useAgents) || can(Permission.manageAgents) || can(Permission.useExternalTools) ? [{ id: 'tools' as const, label: 'Tools', icon: 'i-ph-wrench', keywords: ['mcp', 'connections', 'capabilities', 'permissions', 'approvals'] }] : []),
 ])
 const accessNav = computed(() => [
@@ -783,6 +784,11 @@ v-if="rolesListVisible || section === 'project-policies'"
       <SettingsHeader title="Compute"><template #actions><UButton label="Add compute" icon="i-ph-plus" @click="computeNodes?.openCreate()" /></template></SettingsHeader>
       <SettingsComputeNodes ref="computeNodes" class="mt-6" @open-server="localComputeOpen = true" />
       <SettingsEditor v-model:open="localComputeOpen" back="Compute" title="Server compute setup"><template #body><SettingsFactorySetup /></template></SettingsEditor>
+    </template>
+
+    <template v-else-if="section === 'devices'">
+      <SettingsHeader title="Devices" />
+      <SettingsDevices class="mt-6" />
     </template>
 
     <SettingsAgentSetup v-else-if="open && section === 'agent-setup' && canSetUpAgents" :server-id="serverId" @close="open = false" @section="section = $event" />

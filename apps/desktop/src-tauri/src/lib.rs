@@ -86,7 +86,8 @@ fn allow_origin<R: Runtime>(app: &AppHandle<R>, origin: &str) -> Result<String, 
             .permission("allow-rail-visible")
             .permission("allow-open-server-index")
             // Ask to share a window of this Mac: the app checks the link and asks the person.
-            .permission("allow-portal-share"),
+            .permission("allow-portal-share")
+            .permission("allow-device-pair"),
     )
     .map_err(|error| error.to_string())?;
     Ok(origin)
@@ -511,6 +512,7 @@ pub fn run() {
             share::transcribe,
             share::send_marked,
             portal::portal_share,
+            device::device_pair,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Zugoid")

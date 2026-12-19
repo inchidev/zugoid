@@ -1,6 +1,6 @@
 import { build } from 'esbuild'
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdirSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -57,4 +57,28 @@ if (process.platform === 'darwin') {
   mkdirSync(debugDir, { recursive: true })
   cpSync(hostBinary, resolve(debugDir, 'zugoid-portal-host'))
   console.log(`Built Portal host at ${hostBinary}`)
+
+  // cua-driver is the embedded computer-use engine for paired computers (MIT). Bring the binary
+  // into the app bundle and beside the dev binary; set CUA_DRIVER_BIN to override its source.
+  // The signed CuaDriver.app stays a whole bundle: copying its bare binary loses the signature.
+  const driverCandidates = [
+    process.env.CUA_DRIVER_APP,
+    '/Applications/CuaDriver.app',
+    resolve(process.env.HOME || '', 'Applications/CuaDriver.app'),
+  ].filter(Boolean)
+  const driverSource = driverCandidates.find(candidate => existsSync(resolve(candidate, 'Contents/MacOS/cua-driver')))
+  const staging = resolve(root, '.staging')
+  if (driverSource) {
+    rmSync(staging, { recursive: true, force: true })
+    mkdirSync(staging, { recursive: true })
+    const targetApp = resolve(staging, 'CuaDriver.app')
+    cpSync(driverSource, targetApp, { recursive: true })
+    rmSync(resolve(debugDir, 'CuaDriver.app'), { recursive: true, force: true })
+    rmSync(resolve(debugDir, 'cua-driver'), { force: true })
+    cpSync(driverSource, resolve(debugDir, 'CuaDriver.app'), { recursive: true })
+    console.log(`Bundled CuaDriver.app from ${driverSource}`)
+  }
+  else {
+    console.warn('CuaDriver.app was not found; install Cua Driver or set CUA_DRIVER_APP to bundle computer use.')
+  }
 }

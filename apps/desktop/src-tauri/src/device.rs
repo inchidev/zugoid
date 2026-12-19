@@ -6,9 +6,10 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
+use base64::Engine;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use tauri::{AppHandle, Manager};
+use serde_json::{json, Value};
+use tauri::{AppHandle, Manager, Url, Webview};
 
 #[derive(Clone, Deserialize)]
 struct DeviceConfig {
@@ -58,9 +59,10 @@ fn driver_path() -> Option<PathBuf> {
     }
     if let Ok(current) = std::env::current_exe() {
         if let Some(dir) = current.parent() {
-            let beside = dir.join("cua-driver");
-            if beside.is_file() {
-                return Some(beside);
+            for candidate in [dir.join("CuaDriver.app/Contents/MacOS/cua-driver"), dir.join("../Helpers/CuaDriver.app/Contents/MacOS/cua-driver"), dir.join("cua-driver")] {
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
             }
         }
     }
@@ -72,21 +74,82 @@ fn driver_path() -> Option<PathBuf> {
     std::env::split_paths(&path_var).map(|dir| dir.join("cua-driver")).find(|candidate| candidate.is_file())
 }
 
-/// Drop large base64 screenshots from a driver result for now; the Run ledger stays small.
+fn image_dims(jpeg_path: &std::path::Path) -> (u32, u32) {
+    let Ok(output) = Command::new("sips").args(["-g", "pixelWidth", "-g", "pixelHeight"]).arg(jpeg_path).output() else { return (0, 0) };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut width = 0u32;
+    let mut height = 0u32;
+    for line in text.lines() {
+        if let Some(value) = line.trim().strip_prefix("pixelWidth:") {
+            width = value.trim().parse().unwrap_or(0);
+        }
+        if let Some(value) = line.trim().strip_prefix("pixelHeight:") {
+            height = value.trim().parse().unwrap_or(0);
+        }
+    }
+    (width, height)
+}
+
+fn compact_screenshot(value: Value) -> Value {
+    let Value::Object(mut map) = value else { return value };
+    let png = map.remove("screenshot_png_b64").and_then(|v| v.as_str().map(str::to_string));
+    let jpeg = map.remove("screenshot_jpeg_b64").and_then(|v| v.as_str().map(str::to_string));
+    // Drop any other large screenshot fields the driver may add.
+    let mut other_b64 = None;
+    for key in ["screenshot_b64", "image_png_b64", "image_jpeg_b64"] {
+        if let Some(v) = map.remove(key).and_then(|v| v.as_str().map(str::to_string)) { other_b64 = Some(v); }
+    }
+    let source = png.as_deref().map(|s| (s, true)).or(jpeg.as_deref().map(|s| (s, false))).or(other_b64.as_deref().map(|s| (s, false)));
+    if let Some((encoded, is_png)) = source {
+        let decoded = base64::engine::general_purpose::STANDARD.decode(encoded).ok();
+        let converted = decoded.as_deref().map(|bytes| compact_image_checked(bytes, is_png, &mut map));
+        if let Some(Err(error)) = converted {
+            map.insert("screenshot_error".into(), json!(error));
+        }
+    }
+    Value::Object(map)
+}
+
+fn compact_image_checked(bytes: &[u8], is_png: bool, map: &mut serde_json::Map<String, Value>) -> Result<(), String> {
+    let dir = std::env::temp_dir();
+    let id = format!("{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+    let input = dir.join(format!("zugoid-device-{id}.{}", if is_png { "png" } else { "jpg" }));
+    let output = dir.join(format!("zugoid-device-{id}.out.jpg"));
+    std::fs::write(&input, bytes).map_err(|error| error.to_string())?;
+    let result = Command::new("sips")
+        .args(["-s", "format", "jpeg", "-s", "formatOptions", "52", "-Z", "1200"])
+        .arg(&input).arg("--out").arg(&output).output();
+    let _ = std::fs::remove_file(&input);
+    let result = result.map_err(|error| format!("sips: {error}"))?;
+    if !result.status.success() {
+        let _ = std::fs::remove_file(&output);
+        return Err("sips could not encode the screenshot".into());
+    }
+    let jpeg = std::fs::read(&output).map_err(|error| error.to_string())?;
+    let (width, height) = image_dims(&output);
+    let _ = std::fs::remove_file(&output);
+    if jpeg.len() > 360_000 {
+        return Err("screenshot is still too large".into());
+    }
+    map.insert("screenshot_jpeg_b64".into(), json!(base64::engine::general_purpose::STANDARD.encode(&jpeg)));
+    map.insert("screenshot_mime_type".into(), json!("image/jpeg"));
+    if width > 0 && height > 0 {
+        map.insert("screenshot_width".into(), json!(width));
+        map.insert("screenshot_height".into(), json!(height));
+    }
+    Ok(())
+}
+
+/// Keep only JSON-safe fields; screenshots were handled by `compact_screenshot`.
 fn sanitize(value: Value) -> Value {
     match value {
         Value::Object(map) => {
             let mut out = serde_json::Map::new();
-            let mut omitted = false;
             for (key, item) in map {
-                if key.ends_with("_png_b64") || key.ends_with("_jpeg_b64") || key == "screenshot_png_b64" || key == "screenshot_jpeg_b64" {
-                    omitted = true;
+                if (key.ends_with("_png_b64") && key != "screenshot_png_b64") || key == "screenshot_b64" {
                     continue;
                 }
                 out.insert(key, sanitize(item));
-            }
-            if omitted {
-                out.insert("screenshot_omitted".into(), Value::Bool(true));
             }
             Value::Object(out)
         }
@@ -95,8 +158,25 @@ fn sanitize(value: Value) -> Value {
     }
 }
 
+fn prepare_args(tool: &str, args: Value) -> Value {
+    let Value::Object(mut map) = args else { return args };
+    let screenshot_tool = tool == "get_window_state" || tool == "get_desktop_state";
+    if screenshot_tool {
+        let current = map.get("max_image_dimension").and_then(Value::as_u64);
+        if current.is_none() || current.unwrap_or(0) == 0 || current.unwrap_or(0) > 1280 {
+            map.insert("max_image_dimension".into(), json!(1280));
+        }
+    }
+    if tool == "get_window_state" && map.get("include_screenshot").and_then(Value::as_bool) != Some(false) {
+        if !map.contains_key("screenshot_format") { map.insert("screenshot_format".into(), json!("jpeg")); }
+        if !map.contains_key("screenshot_quality") { map.insert("screenshot_quality".into(), json!(60)); }
+    }
+    Value::Object(map)
+}
+
 async fn run_tool(tool: String, args: Value) -> Result<Value, String> {
     let driver = driver_path().ok_or_else(|| "cua-driver is not installed on this Mac".to_string())?;
+    let args = prepare_args(&tool, args);
     let args_json = serde_json::to_string(&args).map_err(|error| error.to_string())?;
     let output = tauri::async_runtime::spawn_blocking(move || {
         Command::new(driver).arg("call").arg(&tool).arg(&args_json).output()
@@ -110,7 +190,10 @@ async fn run_tool(tool: String, args: Value) -> Result<Value, String> {
         return Err(if stderr.is_empty() { format!("cua-driver failed with {}", output.status) } else { stderr.chars().take(1800).collect() });
     }
     match serde_json::from_str::<Value>(&stdout) {
-        Ok(value) => Ok(sanitize(value)),
+        Ok(value) => {
+            let compact = compact_screenshot(value);
+            Ok(sanitize(compact))
+        }
         Err(_) => Ok(Value::String(stdout.chars().take(4000).collect())),
     }
 }
@@ -158,4 +241,63 @@ pub fn spawn(app: AppHandle) {
         .build();
     let Ok(client) = client else { return };
     tauri::async_runtime::spawn(run(app, client));
+}
+
+
+#[derive(Serialize)]
+pub struct PairResult {
+    #[serde(rename = "deviceId")]
+    device_id: String,
+    name: String,
+    platform: String,
+}
+
+#[derive(Deserialize)]
+struct PairResponse {
+    #[serde(rename = "deviceId")]
+    device_id: String,
+    token: String,
+    name: String,
+    platform: String,
+}
+
+/// Pair this Mac through the Server settings page in Zugoid for Mac: the page asks for a one-use
+/// code, then hands it here with the Server's own origin. Writes `device.json` for the poll loop.
+#[tauri::command]
+pub async fn device_pair(app: AppHandle, webview: Webview, server: String, code: String) -> Result<PairResult, String> {
+    if webview.label() != "main" && !webview.label().starts_with("server-") {
+        return Err("Only a Server's page can pair this Mac.".into());
+    }
+    let page = webview.url().map_err(|error| error.to_string())?;
+    let given = Url::parse(&server).map_err(|_| "This is not a Server address.".to_string())?;
+    let local = matches!(given.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    let valid = given.scheme() == "https" || (given.scheme() == "http" && local);
+    if !valid || given.origin() != page.origin() {
+        return Err("A Server can only pair its own address.".into());
+    }
+    let base = given.origin().ascii_serialization();
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(20)).build().map_err(|error| error.to_string())?;
+    let response = client.post(format!("{base}/api/device/pair"))
+        .json(&serde_json::json!({ "code": code, "platform": "macos" }))
+        .send().await.map_err(|error| format!("Could not reach this Server: {error}"))?;
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    if !status.is_success() {
+        let message = serde_json::from_str::<Value>(&body).ok()
+            .and_then(|value| value.pointer("/error/message").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_else(|| "Pairing did not work. Ask for a new code.".to_string());
+        return Err(message);
+    }
+    let paired: PairResponse = serde_json::from_str(&body).map_err(|_| "The Server answered with no device token.".to_string())?;
+    let path = config_path(&app).ok_or_else(|| "Zugoid has no data folder for this Mac.".to_string())?;
+    if let Some(dir) = path.parent() { std::fs::create_dir_all(dir).map_err(|error| error.to_string())?; }
+    let config = serde_json::json!({ "server": base, "deviceId": paired.device_id, "token": paired.token });
+    let bytes = serde_json::to_vec_pretty(&config).map_err(|error| error.to_string())?;
+    std::fs::write(&path, bytes).map_err(|error| error.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(PairResult { device_id: paired.device_id, name: paired.name, platform: paired.platform })
 }

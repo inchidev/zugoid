@@ -63,3 +63,5 @@ wrangler.celld.local.jsonc
 compute-node-state/
 
 apps/desktop/portal-host/.build
+
+apps/desktop/.staging

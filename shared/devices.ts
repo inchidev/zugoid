@@ -29,3 +29,11 @@ export type DeviceDTO = {
   lastSeen: string | null
   createdAt: string
 }
+
+export const DEVICE_FRAME_MAX_B64 = 420_000
+
+export const deviceFrame = z.object({
+  id: z.uuid(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+})
