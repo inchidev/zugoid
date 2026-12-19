@@ -17,6 +17,10 @@ interface Window {
   __ZUGOID_NATIVE_PORTAL__?: {
     share: (link: string) => Promise<boolean>
   }
+  /** Pair this Mac as a computer an Agent may use through Server settings → Devices. */
+  __ZUGOID_NATIVE_DEVICE__?: {
+    pair: (input: { server: string; code: string }) => Promise<{ deviceId: string; name: string; platform: string }>
+  }
   __ZUGOID_NATIVE_NOTIFICATIONS__?: {
     status: () => Promise<ZugoidNativeNotificationStatus>
     enable: () => Promise<ZugoidNativeNotificationStatus>

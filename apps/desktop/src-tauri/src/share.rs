@@ -66,7 +66,7 @@ fn write_saved(app: &AppHandle, saved: &Saved) -> Result<(), String> {
 }
 
 fn is_bundled_list(webview: &Webview) -> bool {
-    webview.url().map(|url| url.scheme() == "tauri").unwrap_or(false)
+    webview.url().map(|url| crate::is_app_url(&url)).unwrap_or(false)
 }
 
 fn page_origin(webview: &Webview) -> Result<String, String> {

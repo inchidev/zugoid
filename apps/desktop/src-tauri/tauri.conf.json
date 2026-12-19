@@ -37,7 +37,12 @@
     "macOS": {
       "minimumSystemVersion": "12.0",
       "files": {
-        "PlugIns/ZugoidShare.appex": "../share-extension/build/ZugoidShare.appex"
+        "PlugIns/ZugoidShare.appex": "../share-extension/build/ZugoidShare.appex",
+        "MacOS/zugoid-portal-host": "../portal-host/.build/release/zugoid-portal-host",
+        "Helpers/CuaDriver.app": "../.staging/CuaDriver.app",
+        "Resources/portal-web/host.html": "../portal-host/Web/host.html",
+        "Resources/portal-web/bridge.html": "../portal-host/Web/bridge.html",
+        "Resources/portal-web/guest.html": "../portal-host/Web/guest.html"
       },
       "signingIdentity": "-"
     }

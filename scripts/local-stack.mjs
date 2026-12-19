@@ -107,7 +107,7 @@ function createGateway(frontend, backend) {
       destination.end()
     } else destination?.destroy()
   })
-  const backendPath = /^\/(?:api(?:\/|$)|ws\/|\.well-known\/|\.zugoid\/|mcp(?:\/|$)|widget\/|telegram\/)/u
+  const backendPath = /^\/(?:api(?:\/|$)|ws\/|portal\/|\.well-known\/|\.zugoid\/|mcp(?:\/|$)|widget\/|telegram\/)/u
   const pathname = request => request.url.split('?')[0]
   const target = request => backendPath.test(pathname(request)) ? (backendReady ? backend : null) : frontend
   // Each Nuxt frame subscribes to the same dev overlay. Leave HTTP/1

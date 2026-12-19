@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PartyPortal</title>
+<title>Portal</title>
 <style>
   /* The look follows Discord's call screen: near-black stage, a quiet title strip above, round controls below. */
   :root { color-scheme: dark; --bg0: #111214; --bg1: #1e1f22; --bg2: #2b2d31; --bg3: #313338; --bg4: #383a40; --bg5: #4e5058; --line: #3f4147;
@@ -83,7 +83,7 @@
     <circle cx="27.3" cy="9.7" r="5.5" fill="#5865f2"/>
     <path d="M7 47a25 9.5 0 0 0 50 0" fill="none" stroke="#5865f2" stroke-width="6" stroke-linecap="round"/>
   </svg>
-  <div id="who"><span id="title">PartyPortal</span><span id="state"><span id="dot"></span><span id="status">connecting…</span></span></div>
+  <div id="who"><span id="title">Portal</span><span id="state"><span id="dot"></span><span id="status">connecting…</span></span></div>
   <button id="conn" hidden aria-label="Connection details">
     <svg id="bars" viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="11" width="4" height="6" rx="1"/><rect x="7" y="6" width="4" height="11" rx="1"/><rect x="13" y="1" width="4" height="16" rx="1"/></svg>
     <span id="stats"></span>
@@ -119,7 +119,7 @@
     unfocused: ['Paused: the window is not in front on the host', 'Click the picture to bring it back to the front.'],
     hidden: ['Paused: the window is minimized', 'The host has to restore it.'],
     locked: ['Paused: the host screen is locked', ''],
-    noaccess: ['Control is off for now', 'The host has not yet allowed PartyPortal to control the mouse and keyboard.'],
+    noaccess: ['Control is off for now', 'The host has not yet allowed Portal to control the mouse and keyboard.'],
   }
 
   // hostAway: the page is served by a portal (a Zugoid Server) and the host's Mac is not connected to it right now.
@@ -173,11 +173,11 @@
     // With several viewers control is asked for and given by the host; with one guest it is simply taken.
     $('takeLabel').textContent = state.control ? 'Release control' : state.ask ? (state.asked ? 'Asked — cancel' : 'Ask for control') : 'Take control'
     $('take').className = 'act ' + (state.control || state.asked ? 'on' : 'primary')
-    $('title').textContent = state.title || 'PartyPortal'
+    $('title').textContent = state.title || 'Portal'
     $('lockMouse').hidden = !state.control
     canvas.classList.toggle('live', state.control)
     if (!ws || ws.readyState !== 1) { dot.className = 'bad'; st.textContent = final ? 'disconnected' : 'no connection, reconnecting…'; return }
-    if (hostAway) { dot.className = 'warn'; st.textContent = 'waiting for the host'; veil('Waiting for the host', 'The host’s PartyPortal is not connected yet.'); return }
+    if (hostAway) { dot.className = 'warn'; st.textContent = 'waiting for the host'; veil('Waiting for the host', 'The host’s Portal is not connected yet.'); return }
     if (!state.sharing) { dot.className = 'warn'; st.textContent = 'the host is not sharing anything yet'; veil('The host is not sharing anything yet', 'The window will appear here as soon as they pick one.'); return }
     if (!gotFrame) { dot.className = 'warn'; st.textContent = 'waiting for the picture…'; veil('Waiting for the picture…'); return }
     if (state.control && state.paused) {

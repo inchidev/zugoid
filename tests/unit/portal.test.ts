@@ -102,7 +102,7 @@ describe('portal links', () => {
     expect(links.url).toBe('https://acme.example/portal/abc')
     expect(links.guestUrl).toBe('https://acme.example/portal/abc#t=G')
     const host = new URL(links.hostLink)
-    expect(host.protocol).toBe('partyportal:')
+    expect(host.protocol).toBe('zugoid:')
     expect(host.searchParams.get('url')).toBe(links.url)
     expect(host.searchParams.get('key')).toBe('H')
     expect(host.searchParams.get('t')).toBe('G')

@@ -1915,6 +1915,46 @@ export const computeNodes = sqliteTable('compute_nodes', {
   createdAt: text('created_at').notNull(),
 })
 
+/** A Mac or other computer paired to this Server whose tools an Agent may use. */
+export const devices = sqliteTable('devices', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  platform: text('platform').notNull().default('macos'),
+  tokenHash: text('token_hash').notNull(),
+  ownerUserId: text('owner_user_id').notNull().references(() => users.id),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  lastSeen: text('last_seen'),
+  createdAt: text('created_at').notNull(),
+}, table => [
+  index('devices_owner').on(table.ownerUserId),
+])
+
+/** A one-use pairing code for a device. */
+export const devicePairings = sqliteTable('device_pairings', {
+  tokenHash: text('token_hash').primaryKey(),
+  name: text('name').notNull(),
+  createdBy: text('created_by').notNull().references(() => users.id),
+  expiresAt: text('expires_at').notNull(),
+})
+
+/** One computer_use call waiting for its device and the result the device reported. */
+export const deviceCommands = sqliteTable('device_commands', {
+  id: text('id').primaryKey(),
+  deviceId: text('device_id').notNull().references(() => devices.id),
+  tool: text('tool').notNull(),
+  argsJson: text('args_json').notNull().default('{}'),
+  status: text('status').notNull().default('queued'),
+  resultJson: text('result_json'),
+  error: text('error'),
+  createdBy: text('created_by').notNull().references(() => users.id),
+  createdAt: text('created_at').notNull(),
+  expiresAt: text('expires_at').notNull(),
+  claimedAt: text('claimed_at'),
+  completedAt: text('completed_at'),
+}, table => [
+  index('device_commands_device').on(table.deviceId, table.status, table.createdAt),
+])
+
 /** A one-use pairing code for a Compute Node. */
 export const computePairings = sqliteTable('compute_pairings', {
   tokenHash: text('token_hash').primaryKey(),
@@ -2162,6 +2202,9 @@ export const schema = {
   agentWebhooks,
   computeNodes,
   computePairings,
+  devices,
+  devicePairings,
+  deviceCommands,
   fileObjects,
   fileUploads,
   gitConnections,

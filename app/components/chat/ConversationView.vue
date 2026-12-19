@@ -381,7 +381,7 @@ async function onThread(msg: MessageDTO) {
 
 const privateMembersOpen = ref(false)
 const portalOpen = ref(false)
-// Portal shares a Mac window through the PartyPortal app; whoever may start Live here may open one.
+// Portal shares a Mac window through the Zugoid app; whoever may start Live here may open one.
 const canOpenPortal = computed(() => canStartLive.value && !archived.value)
 watch(channelId, () => { privateMembersOpen.value = false })
 const liveMembers = computed<MemberDTO[]>(() => {

@@ -2,8 +2,8 @@
 import type { OpenedPortal } from '~~/shared/portal'
 
 /**
- * Open a Portal in this conversation: a window of the caller's Mac, shared through the PartyPortal
- * app, with a link for one guest. The links are given out once; ending the Portal makes them stop working.
+ * Open a Portal in this conversation: a window of the caller's Mac, shared through the Zugoid app,
+ * with a link for one guest. The links are given out once; ending the Portal makes them stop working.
  */
 const props = defineProps<{ channelId: string }>()
 const open = defineModel<boolean>('open', { required: true })
@@ -13,7 +13,7 @@ const toast = useToast()
 const portal = ref<OpenedPortal | null>(null)
 const busy = ref(false)
 const failed = ref('')
-/** Inside the Zugoid Mac app the app opens PartyPortal itself, after its own question; in a browser it is a link. */
+/** Inside the Zugoid Mac app the app hosts the Portal itself, after its own question; in a browser it is a link. */
 const nativePortal = window.__ZUGOID_NATIVE_PORTAL__
 const opening = ref(false)
 const openFailed = ref('')
@@ -44,7 +44,7 @@ async function openOnThisMac() {
     await nativePortal.share(portal.value.hostLink)
   }
   catch (error) {
-    openFailed.value = typeof error === 'string' ? error : (error as Error)?.message || 'PartyPortal could not be opened.'
+    openFailed.value = typeof error === 'string' ? error : (error as Error)?.message || 'The Portal could not be opened on this Mac.'
   }
   finally {
     opening.value = false
@@ -88,13 +88,13 @@ async function end() {
         <p v-else-if="failed" class="text-error">{{ failed }}</p>
         <template v-else-if="portal">
           <div class="space-y-1.5">
-            <p class="font-medium">1. Open PartyPortal on this Mac</p>
-            <p class="text-muted">It asks which window to share and connects it to this Portal.</p>
+            <p class="font-medium">{{ nativePortal ? '1. Share a window on this Mac' : '1. Open Zugoid for Mac' }}</p>
+            <p class="text-muted">Zugoid asks which window to share and connects it to this Portal.</p>
             <template v-if="nativePortal">
-              <UButton icon="i-ph-app-window" label="Open PartyPortal" :loading="opening" @click="openOnThisMac" />
+              <UButton icon="i-ph-app-window" label="Share a window" :loading="opening" @click="openOnThisMac" />
               <p v-if="openFailed" class="text-error">{{ openFailed }}</p>
             </template>
-            <UButton v-else :to="portal.hostLink" external icon="i-ph-app-window" label="Open PartyPortal" />
+            <UButton v-else :to="portal.hostLink" external icon="i-ph-app-window" label="Open Zugoid for Mac" />
           </div>
           <div class="space-y-1.5">
             <p class="font-medium">2. Send this link to your guest</p>

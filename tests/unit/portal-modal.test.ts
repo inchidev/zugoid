@@ -8,7 +8,7 @@ const opened = {
   portalId: '0194f3a2-7c1d-7e2f-8a3b-4c5d6e7f8091',
   url: 'https://team.example.com/portal/0194f3a2-7c1d-7e2f-8a3b-4c5d6e7f8091',
   guestUrl: 'https://team.example.com/portal/0194f3a2-7c1d-7e2f-8a3b-4c5d6e7f8091#t=guest',
-  hostLink: 'partyportal://portal?url=https%3A%2F%2Fteam.example.com%2Fportal%2F0194f3a2-7c1d-7e2f-8a3b-4c5d6e7f8091&key=host&t=guest',
+  hostLink: 'zugoid://portal?url=https%3A%2F%2Fteam.example.com%2Fportal%2F0194f3a2-7c1d-7e2f-8a3b-4c5d6e7f8091&key=host&t=guest',
   expiresAt: '2026-11-13T00:00:00.000Z',
 }
 
@@ -35,37 +35,38 @@ async function render() {
   return view
 }
 
-const openButton = (view: ReturnType<typeof mount>) => view.findAll('a, button').find(element => element.text() === 'Open PartyPortal')!
+const openLink = (view: ReturnType<typeof mount>) => view.findAll('a, button').find(element => element.text() === 'Open Zugoid for Mac')!
+const shareButton = (view: ReturnType<typeof mount>) => view.findAll('a, button').find(element => element.text() === 'Share a window')!
 
-it('stays a link to PartyPortal in a browser', async () => {
+it('stays a link to Zugoid for Mac in a browser', async () => {
   const view = await render()
-  expect(openButton(view).element.tagName).toBe('A')
-  expect(openButton(view).attributes('href')).toBe(opened.hostLink)
+  expect(openLink(view).element.tagName).toBe('A')
+  expect(openLink(view).attributes('href')).toBe(opened.hostLink)
 })
 
 it('asks the Mac app instead inside it, with the host link and nothing else', async () => {
   const share = vi.fn(async () => true)
   window.__ZUGOID_NATIVE_PORTAL__ = { share }
   const view = await render()
-  expect(view.find(`a[href^="partyportal:"]`).exists()).toBe(false)
-  await openButton(view).trigger('click')
+  expect(view.find(`a[href^="zugoid:"]`).exists()).toBe(false)
+  await shareButton(view).trigger('click')
   await flushPromises()
   expect(share).toHaveBeenCalledWith(opened.hostLink)
   expect(view.find('.text-error').exists()).toBe(false)
 })
 
-it('shows why the Mac app could not open PartyPortal', async () => {
-  window.__ZUGOID_NATIVE_PORTAL__ = { share: vi.fn(async () => { throw 'Install PartyPortal for Mac to share a window.' }) }
+it('shows why the Mac app could not start the Portal', async () => {
+  window.__ZUGOID_NATIVE_PORTAL__ = { share: vi.fn(async () => { throw 'Sharing a window from Zugoid for Mac is not available in this build yet.' }) }
   const view = await render()
-  await openButton(view).trigger('click')
+  await shareButton(view).trigger('click')
   await flushPromises()
-  expect(view.find('.text-error').text()).toBe('Install PartyPortal for Mac to share a window.')
+  expect(view.find('.text-error').text()).toBe('Sharing a window from Zugoid for Mac is not available in this build yet.')
 })
 
 it('says nothing when the person declines in the app', async () => {
   window.__ZUGOID_NATIVE_PORTAL__ = { share: vi.fn(async () => false) }
   const view = await render()
-  await openButton(view).trigger('click')
+  await shareButton(view).trigger('click')
   await flushPromises()
   expect(view.find('.text-error').exists()).toBe(false)
 })

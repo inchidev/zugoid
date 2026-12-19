@@ -7,7 +7,7 @@ import { primaryServerOrigin } from '../../../utils/server-origins'
 
 /**
  * Open a Portal in this conversation: whoever may start Live here may share a Mac window into it.
- * Answers the guest link and the link that opens PartyPortal on the caller's Mac, each given out once.
+ * Answers the guest link and the link that opens the Portal host in Zugoid for Mac, each given out once.
  */
 export default defineEventHandler(async (event) => {
   const channelId = getRouterParam(event, 'id')!

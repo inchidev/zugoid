@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-// Copies PartyPortal's guest page into the Server and regenerates the module that serves it.
-// Usage: node scripts/sync-portal-guest.mjs [path/to/partyportal/web/guest.html]
-// Without a path it only regenerates the module from server/assets/portal-guest.html.
+// Regenerates the module that serves the Portal guest page from server/assets/portal-guest.html.
+// Usage: node scripts/sync-portal-guest.mjs [path/to/guest.html]
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
