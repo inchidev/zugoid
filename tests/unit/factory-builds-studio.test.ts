@@ -118,17 +118,25 @@ describe('studio factory builds', () => {
       },
     } as unknown as typeof f.env
 
+    // Default Git flow refuses direct pushes to base branch (main) by agents
+    await expect(commitArtifactsFiles(env, agentAuth, project.id, {
+      message: 'Attempt direct push to main',
+      branch: 'main',
+      files: { 'factory.sh': '#!/bin/sh\necho nope\n' },
+    })).rejects.toThrow(/working branch/)
+
     vi.stubGlobal('fetch', vi.fn(async (url: string | URL) => {
       const target = String(url)
       if (target.includes('/info/refs?service=git-receive-pack')) {
         return new Response(pktLine('# service=git-receive-pack\n') + '0000' + pktLine(`${baseSha} refs/heads/main\0report-status\n`) + '0000')
       }
       if (target.endsWith('/git-receive-pack')) {
-        return new Response(pktLine('unpack ok\n') + pktLine('ok refs/heads/main\n') + '0000')
+        return new Response(pktLine('unpack ok\n') + pktLine('ok refs/heads/zugoid-agent/work\n') + '0000')
       }
       throw new Error('Unexpected fetch: ' + target)
     }))
 
+    // Omitted branch defaults to working branch under gitFlow.branchPrefix and still queues a Lizard build
     const committed = await commitArtifactsFiles(env, agentAuth, project.id, {
       message: 'Add Factory game files',
       files: {
@@ -136,7 +144,8 @@ describe('studio factory builds', () => {
         'web/index.html': '<!doctype html><h1>Moon</h1>',
       },
     })
-    expect(committed.branch).toBe('main')
+    expect(committed.branch).toBe('zugoid-agent/work')
+    expect(committed.ref).toBe('refs/heads/zugoid-agent/work')
     expect(committed.files).toEqual(['factory.sh', 'web/index.html'])
     expect(committed.buildQueued).toBe(true)
     expect(revoked).toEqual(['tok-1'])
