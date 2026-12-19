@@ -114,6 +114,23 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' ? value as Record<string, unknown> : null
 }
 
+// Preserve missing counts as unknown, including subcategories a provider did not report.
+export function workersAiUsage(result: unknown) {
+  const usage = asRecord(asRecord(result)?.usage)
+  const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+  const input = count(usage?.prompt_tokens)
+  const output = count(usage?.completion_tokens)
+  if (input === undefined || output === undefined || !Number.isSafeInteger(input + output)
+    || (usage?.total_tokens !== undefined && usage.total_tokens !== input + output)) return EMPTY_USAGE
+  const cached = count(asRecord(usage?.prompt_tokens_details)?.cached_tokens)
+  const reasoning = count(asRecord(usage?.completion_tokens_details)?.reasoning_tokens)
+  if ((cached ?? 0) > input || (reasoning ?? 0) > output) return EMPTY_USAGE
+  return {
+    inputTokens: { total: input, noCache: cached === undefined ? undefined : input - cached, cacheRead: cached, cacheWrite: undefined },
+    outputTokens: { total: output, text: reasoning === undefined ? undefined : output - reasoning, reasoning },
+  }
+}
+
 function argumentString(value: unknown): string {
   if (typeof value === 'string') return value
   return JSON.stringify(value ?? {})
@@ -206,7 +223,7 @@ export function workersAiRestModel(env: CloudflareRestEnv, modelId: string): Lan
     return {
       content,
       finishReason: finishReason(parsed.toolCalls),
-      usage: EMPTY_USAGE,
+      usage: workersAiUsage(payload?.result ?? payload),
       warnings: [],
       request: { body },
       response: { body: payload },

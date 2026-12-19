@@ -192,6 +192,7 @@ try {
               ZUGOID_SERVER_MARKER: 'zugoid.com/server-v1',
               ZUGOID_VERSION: '0.2.0-alpha.8',
               ...(basicStorage ? {} : { BACKUP_BUCKET_NAME: name + '-backups' }),
+              ...(name === 'beta' && !basicStorage && { ZUGOID_HOST_TOKEN: 'h'.repeat(48), ZUGOID_HOST_MAINTENANCE: '1' }),
               AUTH_SECRET: (name + '-server-secret-').repeat(4),
               FACTORY_PIPELINE_PROJECTS: testFactoryTargets,
               FACTORY_UNOT_KEY: 'unot-integration-only',
@@ -809,6 +810,16 @@ try {
   await b.put('same-key', 'beta')
   assert.equal(await (await a.get('same-key')).text(), 'alpha')
   assert.equal(await (await b.get('same-key')).text(), 'beta')
+  // An opted-in host can request an archive without receiving any data or gaining a session.
+  await api('beta', '/api/host/backup', { method: 'POST', actor: 'anonymous', expected: 403 })
+  const hostedBackup = await api('beta', '/api/host/backup', {
+    method: 'POST', actor: 'anonymous', headers: { Authorization: 'Bearer ' + 'h'.repeat(48) },
+  })
+  assert.deepEqual(Object.keys(hostedBackup.payload).sort(), ['createdAt', 'ok', 'sizeBytes'])
+  const copies = await (await runtimes.beta.getR2Bucket('BACKUPS')).list()
+  assert.equal(copies.objects.length, 1)
+  assert.equal(copies.objects[0].size, hostedBackup.payload.sizeBytes)
+  assert.equal(await b.head(copies.objects[0].key), null)
   const backup = await api(
     'alpha',
     `/api/servers/${ids.alpha}/backup-to-bucket`,

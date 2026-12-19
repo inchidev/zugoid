@@ -68,6 +68,8 @@ export type ZugoidEnv = {
   AI_API_KEY?: string
   /** Model id for the OpenAI-compatible provider. */
   AI_MODEL?: string
+  /** Opt-in for compatible endpoints that deduplicate repeated requests in one Run step. */
+  AI_IDEMPOTENCY?: string
   BROWSER?: {
     quickAction: (action: 'markdown' | 'screenshot' | 'links', options: { url: string }) => Promise<Response>
   }
@@ -97,6 +99,8 @@ export type ZugoidEnv = {
   ZUGOID_RUNTIME?: string
   /** A VPS installer Server's host updater proves itself with this (server/utils/host-updates.ts). */
   ZUGOID_HOST_TOKEN?: string
+  /** Explicitly delegate Owner-requested updates and write-only backups to this Worker’s host. */
+  ZUGOID_HOST_MAINTENANCE?: string
   /** The site that sells this Server's subscription: https://zugoid.com, or https://zugoid.ru for a Server bought there. */
   ZUGOID_SITE?: string
   /** Legacy installer binding; the updater removes it after moving to D1. */
