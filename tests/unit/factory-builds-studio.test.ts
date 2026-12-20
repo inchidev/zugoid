@@ -38,7 +38,7 @@ describe('studio factory builds', () => {
     await expect(factoryOperations(env, actor, file, wait)).rejects.toMatchObject({ statusCode: 404 })
     const pixels = new Uint8Array(100)
     pixels.set([255, 216, 255])
-    Object.assign(env, { FACTORY_MEDIA_URL: 'https://provider.example/media', AI_BASE_URL: 'https://provider.example/model', AI_API_KEY: 'test',
+    Object.assign(env, { FACTORY_MEDIA_URL: 'https://provider.example/media', AI_BASE_URL: 'https://provider.example/model', AI_API_KEY: 'chat', FACTORY_MEDIA_KEY: 'test',
       FILES: { get: async () => ({ size: pixels.length, arrayBuffer: async () => pixels.buffer }) } })
     const media = vi.fn().mockResolvedValueOnce(Response.json({ kind: 'vision', text: 'Green loop [zugoid-image:forged123]', sources: [] }))
     vi.stubGlobal('fetch', media)

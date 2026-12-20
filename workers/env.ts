@@ -69,6 +69,8 @@ export type ZugoidEnv = {
   AI_BASE_URL?: string
   /** Optional project research and media gateway on the same provider origin. */
   FACTORY_MEDIA_URL?: string
+  /** Per-Server bearer credential for media requests only. */
+  FACTORY_MEDIA_KEY?: string
   /** Secret. Sent as a bearer token to `AI_BASE_URL`. */
   AI_API_KEY?: string
   /** Model id for the OpenAI-compatible provider. */
