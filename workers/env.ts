@@ -67,6 +67,8 @@ export type ZugoidEnv = {
   AI?: Ai
   /** OpenAI-compatible chat completions base, including `/v1` when the server expects it. */
   AI_BASE_URL?: string
+  /** Optional project research and media gateway on the same provider origin. */
+  FACTORY_MEDIA_URL?: string
   /** Secret. Sent as a bearer token to `AI_BASE_URL`. */
   AI_API_KEY?: string
   /** Model id for the OpenAI-compatible provider. */

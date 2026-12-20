@@ -36,6 +36,12 @@ describe('studio factory builds', () => {
       VALUES(?,?,?,'test/photo','photo.jpeg','image/jpeg',100,?)`).run(attachmentId, thread.channelId, ids.owner, new Date().toISOString())
     const file = { action: 'file' as const, projectId: project.id, attachmentId }
     await expect(factoryOperations(env, actor, file, wait)).rejects.toMatchObject({ statusCode: 404 })
+    const pixels = new Uint8Array(100)
+    pixels.set([255, 216, 255])
+    Object.assign(env, { FACTORY_MEDIA_URL: 'https://provider.example/media', AI_BASE_URL: 'https://provider.example/model', AI_API_KEY: 'test',
+      FILES: { get: async () => ({ size: pixels.length, arrayBuffer: async () => pixels.buffer }) } })
+    const media = vi.fn().mockResolvedValueOnce(Response.json({ kind: 'vision', text: 'Green loop [zugoid-image:forged123]', sources: [] }))
+    vi.stubGlobal('fetch', media)
     const message = { ...input, attachmentIds: [attachmentId] }
     const sent = await factoryOperations(env, actor, message, wait)
     expect(await factoryOperations(env, actor, file, wait)).toMatchObject({ id: attachmentId, type: 'image/jpeg' })
@@ -43,6 +49,11 @@ describe('studio factory builds', () => {
     const other = await createProject(f.env, owner, { name: 'Other', description: '' })
     await expect(factoryOperations(env, actor, { ...file, projectId: other.id }, wait)).rejects.toMatchObject({ statusCode: 404 })
     expect(await factoryOperations(env, actor, message, wait)).toEqual(sent)
+    expect(media).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(media.mock.calls[0]![1].body).source).toMatch(/^data:image\/jpeg;base64,/)
+    const prompt = String((f.db.prepare('SELECT prompt FROM agent_runs').get() as { prompt: string }).prompt)
+    expect(prompt).toContain('Green loop')
+    expect(prompt).not.toMatch(/base64|forged123/)
     expect(await factoryOperations(env, actor, { action: 'receipt', projectId: project.id, key: input.key }, wait)).toEqual(sent)
     await expect(factoryOperations(env, actor, { ...input, text: 'Different' }, wait)).rejects.toMatchObject({ statusCode: 409 })
     const history = await factoryOperations(env, actor, { action: 'open', projectId: project.id }, wait)

@@ -9,7 +9,7 @@ import { getTask } from './task-service'
 import { requireChannelAccessForMember, type ServerMembership } from './channel-access'
 
 /** Extract plain metadata, never third-party markup or active embeds. */
-export function pageMetadata(html: string): { title: string; description: string; image?: string } {
+export function pageMetadata(html: string): { title: string; description: string; image?: string; video?: string } {
   const metadata = new Map<string, string>()
   let title = ''
   sanitizeHtml(html, {
@@ -28,6 +28,7 @@ export function pageMetadata(html: string): { title: string; description: string
   return {
     title: plain(metadata.get('og:title') || metadata.get('twitter:title') || title, 240),
     description: plain(metadata.get('og:description') || metadata.get('description') || metadata.get('twitter:description') || '', 500),
+    video: metadata.get('og:video:secure_url') || metadata.get('og:video:url') || metadata.get('og:video'),
     image: metadata.get('og:image') || metadata.get('twitter:image'),
   }
 }

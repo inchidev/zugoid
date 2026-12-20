@@ -1,3 +1,5 @@
+import { factoryImage, factorySearch, inspectReference, referenceLinks, referencePrompt } from './factory-media'
+import { linkPreview } from './link-previews'
 import { z } from 'zod'
 import { channels } from '../../drizzle/schema'
 import { nowIso } from '../../shared/ids'
@@ -16,6 +18,10 @@ import { factoryTools, factoryRead, factoryFiles } from './factory-tools'
 
 const id = z.uuid()
 export const studioAction = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('search'), projectId: id, requestId: id, query: z.string().trim().min(1).max(500) }).strict(),
+  z.object({ action: z.literal('inspect'), projectId: id, requestId: id, source: z.string().min(1).max(26_666_720), question: z.string().trim().min(1).max(1500).optional() }).strict(),
+  z.object({ action: z.literal('image'), projectId: id, requestId: id, prompt: z.string().trim().min(1).max(2000), aspect: z.enum(['1:1', '9:16', '16:9']), webp: z.object({ side: z.number().int().min(64).max(1024), maxBytes: z.number().int().min(4096).max(1000000), removeBorder: z.boolean() }).strict().optional() }).strict(),
+  z.object({ action: z.literal('preview'), projectId: id, runId: id, index: z.number().int().min(0).max(2) }).strict(),
   z.object({ action: z.literal('list') }).strict(),
   z.object({ action: z.literal('create'), projectId: id, name: z.string().trim().min(1).max(80),
     repository: z.string().min(1).max(64), files: z.record(z.string(), z.string()), target: pipelineTarget }).strict(),
@@ -95,6 +101,21 @@ export async function factoryOperations(env: ZugoidEnv, actor: Membership, input
   const { projectId } = input
   const project = await requireProject(env, auth, projectId)
   if (project.archivedAt) fail(409, 'project_archived', 'Restore this project first')
+  if ('requestId' in input) {
+    const operation = projectId + ':' + actor.user.id + ':' + input.requestId
+    if (input.action === 'search') return factorySearch(env, operation, input.query)
+    if (input.action === 'inspect') return inspectReference(env, operation, input.source, input.question)
+    return factoryImage(env, operation, input.prompt, input.aspect, input.webp)
+  }
+  if (input.action === 'preview') {
+    const row = await env.DB.prepare(`SELECT m.content FROM agent_runs r JOIN messages m ON m.id=r.source_message_id
+      WHERE r.id=? AND r.initiated_by=? AND m.author_id=? AND m.deleted_at IS NULL AND r.idempotency_key LIKE 'project:%'
+      AND json_extract(r.mandate_json,'$.projectId')=?`).bind(input.runId, actor.user.id, actor.user.id, projectId).first<{ content: string }>()
+    const link = row && referenceLinks(env, row.content).links[input.index]
+    if (!link || !env.PUBLIC_ORIGIN) fail(404, 'not_found', 'Link unavailable')
+    const card = await linkPreview(env, actor, link.url, env.PUBLIC_ORIGIN)
+    return card?.kind === 'website' ? { title: card.title, image: card.image } : {}
+  }
   const tools = factoryTools(env, auth, projectId)
   if (input.action === 'read') return tools.read(input)
   if (input.action === 'update') {
@@ -143,7 +164,10 @@ export async function factoryOperations(env: ZugoidEnv, actor: Membership, input
     const key = await stableId('message:' + projectId + ':' + actor.user.id + ':' + input.key)
     const { message } = await sendChannelMessage(env, actor, channelId, { content: input.text, attachmentIds: input.attachmentIds }, wait, key, { notifyAgents: false })
     if (!message || message.content !== input.text || JSON.stringify(message.attachments.map(a => a.id).sort()) !== JSON.stringify([...(input.attachmentIds ?? [])].sort())) fail(409, 'changed_message', 'This request already belongs to a different message')
-    const prompt = input.prompt
+    const previous = await env.DB.prepare('SELECT id AS runId,status FROM agent_runs WHERE initiated_by=? AND idempotency_key=?')
+      .bind(actor.user.id, 'project:' + key).first()
+    if (previous) return { projectId, ...previous }
+    const prompt = await referencePrompt(env, actor.user.id, channelId, key, input.text, input.prompt)
     const run = await createAgentRun(env, auth, { agentId, channelId, toolConnectionIds: [], sourceMessageId: key, idempotencyKey: 'project:' + key, prompt },
       undefined, undefined, projectId)
     return { projectId, runId: run.id, status: run.status }
@@ -158,5 +182,5 @@ export async function factoryOperations(env: ZugoidEnv, actor: Membership, input
       .bind(actor.user.id, actor.user.id, projectId).all(),
     listBuilds(env, actor, projectId),
   ])
-  return { projectId, name: project.name, turns: history.results.reverse().map(row => ({ ...row, files: JSON.parse(String(row.files)) })), builds: builds.builds.map(({ id, sha, state, previewUrl, digest }) => ({ id, sha, state, previewUrl, digest })) }
+  return { projectId, name: project.name, turns: history.results.reverse().map(row => ({ ...row, ...referenceLinks(env, String(row.text)), files: JSON.parse(String(row.files)) })), builds: builds.builds.map(({ id, sha, state, previewUrl, digest }) => ({ id, sha, state, previewUrl, digest })) }
 }
