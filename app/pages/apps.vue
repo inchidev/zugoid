@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { useClipboard } from '@vueuse/core'
 import { navigateTo, errorMessage } from '#imports'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import type { FormSubmitEvent } from '@nuxt/ui'
@@ -7,7 +6,6 @@ import * as z from 'zod'
 import { emptyGadgetSpec, GadgetPresentationKinds, type GadgetBinding, type GadgetDetailDTO, type GadgetListDTO, type GadgetRuntimeDatasetDTO, type GadgetRuntimeDTO, type GadgetSpec } from '~~/shared/gadgets'
 import type { DatabaseValue } from '~~/shared/database'
 import { hasPermission, Permission } from '~~/shared/permissions'
-import { studioGameOrigin } from '~~/shared/outbound-mcp'
 import { appPath } from '~~/shared/paths'
 import type { DataResourcesDTO, DatabaseFieldDTO, DatabaseItemDTO, DatabasePageDTO, RoleDTO } from '~~/shared/types'
 
@@ -84,14 +82,6 @@ const rolesQ = useQuery({
 })
 
 const mobile = useIsMobile()
-const unotOrigin = computed(() => import.meta.client ? studioGameOrigin(location.origin) : null)
-function shareMatch(url: string) {
-  const origin = unotOrigin.value
-  if (!origin || !url.startsWith(origin + '/join#')) return
-  if (window.parent !== window) window.parent.postMessage({ type: 'zugoid:share-game', url }, origin)
-  else if (navigator.share) void navigator.share({ url }).catch(() => {})
-  else void copy(url)
-}
 
 const createSchema = z.object({
   name: z.string().trim().min(1, 'Name is required').max(80),
@@ -277,7 +267,6 @@ async function openPreview() {
   if (draft) await navigateTo(appPath(draft.id) + '&preview=1')
 }
 
-const { copy, copied } = useClipboard()
 const packageBlocked = ref(false)
 const publishing = ref(false)
 async function publish() {
@@ -286,7 +275,7 @@ async function publish() {
     const saved = await saveDraft()
     if (!saved) return
     const result = await api<{ gadget: GadgetDetailDTO }>(`/api/gadgets/${saved.id}/publish`, {
-      method: 'POST', body: { revision: saved.draftRevision, unot: saved.draftSpec.release?.game || undefined },
+      method: 'POST', body: { revision: saved.draftRevision },
     })
     qc.setQueryData(['gadget-detail', saved.id], result)
     await qc.invalidateQueries({ queryKey: ['gadgets', serverId.value] })
@@ -405,8 +394,8 @@ function roleAccessLabel(role: RoleDTO) {
         <template v-if="editing && activeSummary">
           <UButton v-if="activeSummary.publishedVersion && !mobile" color="neutral" variant="ghost" label="Close" @click="navigateTo(appPath(activeSummary.id))" />
           <UButton color="neutral" variant="outline" :label="mobile ? undefined : 'Save draft'" :icon="mobile ? 'i-ph-floppy-disk' : undefined" aria-label="Save draft" :loading="saving && !publishing" @click="saveDraft" />
-          <UButton v-if="!draftSpec.release?.gameOnly" color="neutral" variant="soft" :label="mobile ? undefined : 'Preview'" :icon="mobile ? 'i-ph-eye' : undefined" aria-label="Preview" :disabled="saving || publishing || (!draftSpec.release && !draftSpec.sections.length)" @click="openPreview" />
-          <UButton :label="draftSpec.release?.game && !mobile ? 'Publish to Unot' : 'Publish'" icon="i-ph-paper-plane-tilt" :loading="publishing" :disabled="packageBlocked || (!draftSpec.release && !draftSpec.sections.length)" @click="publish" />
+          <UButton color="neutral" variant="soft" :label="mobile ? undefined : 'Preview'" :icon="mobile ? 'i-ph-eye' : undefined" aria-label="Preview" :disabled="saving || publishing || (!draftSpec.release && !draftSpec.sections.length)" @click="openPreview" />
+          <UButton label="Publish" icon="i-ph-paper-plane-tilt" :loading="publishing" :disabled="packageBlocked || (!draftSpec.release && !draftSpec.sections.length)" @click="publish" />
         </template>
       </template>
     </LayoutPageHeader>
@@ -503,26 +492,9 @@ function roleAccessLabel(role: RoleDTO) {
       </div>
     </main>
 
-    <main v-else-if="webAppEndpoint && runtimeQ.data.value?.spec.release?.gameOnly" class="grid flex-1 place-items-center p-6">
-      <div class="max-w-md space-y-4 text-center">
-        <UIcon name="i-ph-game-controller" class="size-12 text-primary" />
-        <h2 class="text-2xl font-semibold">{{ runtimeQ.data.value.gadget.name }}</h2>
-        <p class="text-sm text-muted">Unot multiplayer<span v-if="runtimeQ.data.value.spec.release.match"> · Build {{ runtimeQ.data.value.spec.release.match.version }}</span></p>
-        <template v-if="runtimeQ.data.value.spec.release.playUrl && Date.parse(runtimeQ.data.value.spec.release.expiresAt || '') > Date.now()">
-          <div class="flex flex-wrap justify-center gap-2">
-            <UButton :to="runtimeQ.data.value.spec.release.playUrl" target="_blank" rel="noopener noreferrer" icon="i-ph-play" label="Join private room" />
-            <UButton v-if="unotOrigin" variant="outline" icon="i-ph-share-network" label="Share" @click="shareMatch(runtimeQ.data.value.spec.release.playUrl)" />
-            <UButton variant="outline" color="neutral" :icon="copied ? 'i-ph-check' : 'i-ph-link'" :label="copied ? 'Copied' : 'Copy invite'" @click="copy(runtimeQ.data.value.spec.release.playUrl)" />
-          </div>
-          <p class="text-sm text-muted">Anyone with the link can join until {{ new Date(runtimeQ.data.value.spec.release.expiresAt!).toLocaleString() }}.</p>
-        </template>
-        <p v-else class="text-muted">Open the App editor and publish to Unot to get a current invitation.</p>
-      </div>
-    </main>
     <main v-else-if="webAppEndpoint && runtimeQ.data.value" class="flex min-h-0 flex-1 flex-col overflow-auto">
-      <div v-if="runtimeQ.data.value.spec.release && (preview || runtimeQ.data.value.spec.release.playUrl)" class="flex items-center gap-3 px-4 py-2">
+      <div v-if="runtimeQ.data.value.spec.release && preview" class="flex items-center gap-3 px-4 py-2">
         <span v-if="preview" class="text-sm text-muted">Preview uses sample records. Changes are disabled.</span>
-        <UButton v-if="runtimeQ.data.value.spec.release.playUrl && Date.parse(runtimeQ.data.value.spec.release.expiresAt || '') > Date.now()" :to="runtimeQ.data.value.spec.release.playUrl" target="_blank" rel="noopener noreferrer" label="Join private Unot room" />
       </div>
       <AppsWebFrame :key="webAppEndpoint" :endpoint="webAppEndpoint" :title="runtimeQ.data.value.gadget.name" />
     </main>

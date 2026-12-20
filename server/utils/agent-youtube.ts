@@ -8,7 +8,7 @@ import { resolveSavedAgentModel } from './agent-providers'
 import { resolveAiFunction } from './ai-functions'
 import { fail } from './cf'
 
-function canonicalYouTubeUrl(input: string): string | null {
+export function canonicalYouTubeUrl(input: string): string | null {
   let url: URL
   try { url = new URL(input) } catch { return null }
   if (url.protocol !== 'https:' || url.username || url.password || url.port) return null

@@ -123,7 +123,7 @@ export async function runAuthorization(env: ZugoidEnv, run: Pick<AgentRun, 'id' 
   return auth
 }
 
-export async function createAgentRun(env: ZugoidEnv, actor: AuthorizationContext, request: RunRequest, ceiling?: RunMandate, scheduledOrigin?: ScheduledRunOrigin): Promise<AgentRun> {
+export async function createAgentRun(env: ZugoidEnv, actor: AuthorizationContext, request: RunRequest, ceiling?: RunMandate, scheduledOrigin?: ScheduledRunOrigin, conversationProjectId?: string): Promise<AgentRun> {
   const { agentExecutionPolicy } = await import('./agent-execution-policy')
   const executionPolicy = await agentExecutionPolicy(env)
   const parsed = runRequestSchema.parse(request)
@@ -140,7 +140,12 @@ export async function createAgentRun(env: ZugoidEnv, actor: AuthorizationContext
   let invoker: AuthorizationContext = agent?.delegation && !actor.principal.isOwner
     ? { ...actor, principal: { ...actor.principal, permissions: agent.delegation.permissions!, projectPolicies: agent.delegation.projectPolicies } } : actor
   const requestedTask = input.taskId ? await getTask(env, invoker, input.taskId) : null
-  const requestedProjectId = requestedTask?.projectId ?? null
+  if (conversationProjectId) {
+    if (input.taskId || ceiling || scheduledOrigin || !input.sourceMessageId || actor.credential.kind !== 'session' || !actor.principal.isOwner)
+      fail(403, 'project_mandate', 'Project conversations require an Owner message')
+    await requireProject(env, actor, conversationProjectId)
+  }
+  const requestedProjectId = requestedTask?.projectId ?? conversationProjectId ?? null
   if (requestedProjectId) {
     actor = { ...actor, projectScope: { id: requestedProjectId } }
     invoker = { ...invoker, projectScope: { id: requestedProjectId } }
@@ -148,6 +153,7 @@ export async function createAgentRun(env: ZugoidEnv, actor: AuthorizationContext
   const pairDm = await env.DB.prepare("SELECT id FROM channels WHERE id=? AND type='dm' AND (SELECT count(*) FROM channel_members WHERE channel_id=channels.id)=2").bind(input.channelId).first()
   if (pairDm) fail(400, 'thread_required', 'Send a message to the agent to start a reply thread')
   const sameRequest = (run: AgentRun) => {
+    if (conversationProjectId && (JSON.parse(run.mandateJson) as RunMandate).projectId !== conversationProjectId) fail(409, 'run_conflict', 'Project changed')
     if (JSON.stringify((JSON.parse(run.mandateJson) as RunMandate).scheduledOrigin ?? null) !== JSON.stringify(scheduledOrigin ?? null)) fail(409, 'run_conflict', 'Request key was already used for different work')
     if ((JSON.parse(run.mandateJson) as RunMandate).browserProfileId !== input.browserProfileId) fail(409, 'run_conflict', 'The Browser profile changed')
     if (input.toolConnectionIds && JSON.stringify([...input.toolConnectionIds].sort()) !== JSON.stringify(((JSON.parse(run.mandateJson) as RunMandate).toolConnections ?? []).map(cap => cap.id).sort())) fail(409, 'call_conflict', 'Run connection selection changed')
@@ -199,7 +205,7 @@ export async function createAgentRun(env: ZugoidEnv, actor: AuthorizationContext
   if (requestedProjectId) agent.projectScope = { id: requestedProjectId }
   const computer = Boolean(input.taskId && (requestedProjectId ? projectPermissionAllowed(agent, requestedProjectId, Permission.useComputer)
     : hasPermission(agent.principal.permissions, Permission.useComputer) && (invoker.principal.isOwner || hasPermission(invoker.principal.permissions, Permission.useComputer))))
-  let projectId: string | null = null
+  let projectId: string | null = conversationProjectId ?? null
   let environmentId = input.environmentId ?? null
   if (input.taskId) {
     if (requestedProjectId ? !projectSubjectPermissionAllowed(agent.principal, requestedProjectId, Permission.executeTasks) : !hasPermission(agent.principal.permissions, Permission.executeTasks)) fail(403, 'agent_task_permission', requestedProjectId

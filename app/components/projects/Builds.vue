@@ -10,7 +10,7 @@ const toast = useToast()
 const root = computed(() => `/api/projects/${props.projectId}/builds`)
 const repoId = ref('')
 const gitRef = ref('refs/heads/main')
-const gameSlug = ref('')
+const deliveryKey = ref('')
 const busy = ref('')
 const selected = ref<ProjectBuild | null>(null)
 const repositories = computed(() => props.repositories.filter(repo => repo.provider === 'artifacts'))
@@ -20,7 +20,7 @@ const query = useQuery({
   enabled: computed(() => repositories.value.length > 0),
 })
 watch(() => query.data.value?.target, target => {
-  if (target?.kind === 'unot') gameSlug.value = target.game
+  if (target?.kind === 'external') deliveryKey.value = target.key
 }, { immediate: true })
 watch(repositories, value => {
   if (!value.some(repo => repo.id === repoId.value)) repoId.value = value[0]?.id || ''
@@ -43,11 +43,11 @@ useIntervalFn(async () => {
 }, 7000)
 
 async function saveTarget() {
-  const game = gameSlug.value.trim().toLowerCase()
-  if (!game) return
+  const key = deliveryKey.value.trim()
+  if (!key) return
   busy.value = 'target'
   try {
-    await api(`${root.value}/target`, { method: 'PUT', body: { target: { kind: 'unot', game } } })
+    await api(`${root.value}/target`, { method: 'PUT', body: { target: { kind: 'external', key } } })
     toast.add({ title: 'Build destination saved', color: 'success' })
     await query.refetch()
   } catch (error) { toast.add({ title: errorMessage(error), color: 'error' }) }
@@ -91,11 +91,11 @@ function openPreview(event: MouseEvent, url: string) {
     <LayoutLoadError v-if="query.error.value" message="Builds did not load." :retry="query.refetch" />
     <div v-else-if="query.data.value && !query.data.value.configured" class="space-y-2">
       <p class="text-sm text-muted">
-        {{ query.data.value.runnerConfigured ? 'Set a game slug to build and preview this project in Unot.' : 'A Server operator can connect a Lizard runner, private storage and a destination for this project.' }}
+        {{ query.data.value.runnerConfigured ? 'Set the destination key to deliver builds to the configured service.' : 'A Server operator can connect a Lizard runner, private storage and a destination for this project.' }}
       </p>
       <form v-if="query.data.value.runnerConfigured && canManage" class="flex flex-wrap items-center gap-2" @submit.prevent="saveTarget">
-        <UInput v-model="gameSlug" aria-label="Game slug" placeholder="e.g. skyrace" />
-        <UButton type="submit" label="Save destination" :disabled="!gameSlug.trim() || !!busy" :loading="busy === 'target'" />
+        <UInput v-model="deliveryKey" aria-label="Destination key" placeholder="e.g. website" />
+        <UButton type="submit" label="Save destination" :disabled="!deliveryKey.trim() || !!busy" :loading="busy === 'target'" />
       </form>
     </div>
     <template v-else-if="query.data.value?.configured">

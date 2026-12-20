@@ -1,6 +1,6 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/client/validators/cf-worker'
-import { CUSTOM_MCP_PROVIDER, mcpCredentialHeaders, mcpEndpointProblem, outboundMcpProviders, reviewedMcpTools, studioGameOrigin, UNOT_DRAFT_PROVIDER, unotDraftWrites, type McpToolSnapshot } from '../../shared/outbound-mcp'
+import { CUSTOM_MCP_PROVIDER, mcpCredentialHeaders, mcpEndpointProblem, outboundMcpProviders, reviewedMcpTools, type McpToolSnapshot } from '../../shared/outbound-mcp'
 import { fail } from './cf'
 
 const baseValidator = new CfWorkerJsonSchemaValidator()
@@ -43,8 +43,7 @@ export const mcpAuthSecrets = (auth: McpAuth): string[] => !auth ? [] : typeof a
 
 /** One exact HTTPS endpoint: reviewed, or the Owner's saved URL. No redirects, OAuth discovery, GET streams or local commands. */
 export function mcpBoundedFetch(endpoint: string, auth: McpAuth, signal: AbortSignal, rejected: () => void = () => {}, custom = false): typeof fetch {
-  const gameEndpoint = endpoint === 'https://unot.app/mcp/games' || endpoint === 'https://dev.unot.app/mcp/games'
-  if (custom ? mcpEndpointProblem(endpoint) : !gameEndpoint && !outboundMcpProviders.some(provider => provider.endpoint === endpoint)) fail(403, 'mcp_destination', 'MCP destination is not permitted')
+  if (custom ? mcpEndpointProblem(endpoint) : !outboundMcpProviders.some(provider => provider.endpoint === endpoint)) fail(403, 'mcp_destination', 'MCP destination is not permitted')
   return async (input, init) => {
     const url = input instanceof Request ? input.url : String(input)
     if (new URL(url).href !== endpoint) fail(403, 'mcp_destination', 'MCP changed its authorized destination')
@@ -71,7 +70,7 @@ export function mcpBoundedFetch(endpoint: string, auth: McpAuth, signal: AbortSi
           if (item.done) { controller.close(); return }
           bytes += item.value.byteLength
           // Multiplayer sources can appear twice, as structuredContent and escaped text.
-          if (bytes > (!custom && gameEndpoint ? 640000 : 256000)) { await reader.cancel(); controller.error(new Error('MCP response limit')); return }
+          if (bytes > 256000) { await reader.cancel(); controller.error(new Error('MCP response limit')); return }
           controller.enqueue(item.value)
         } catch { controller.error(new Error('MCP response unavailable')) }
       },
@@ -81,15 +80,13 @@ export function mcpBoundedFetch(endpoint: string, auth: McpAuth, signal: AbortSi
   }
 }
 
-export type McpTarget = { studioOrigin?: string; providerId: string; endpoint?: string | null }
+export type McpTarget = { providerId: string; endpoint?: string | null }
 export async function withMcpClient<T>(target: string | McpTarget, auth: McpAuth, signal: AbortSignal | undefined, action: (client: Client) => Promise<T>): Promise<T> {
   const { providerId, endpoint: saved } = typeof target === 'string' ? { providerId: target, endpoint: null } : target
   const custom = providerId === CUSTOM_MCP_PROVIDER
-  const studio = providerId === UNOT_DRAFT_PROVIDER && typeof target !== 'string' ? studioGameOrigin(target.studioOrigin) : null
-  if (providerId === UNOT_DRAFT_PROVIDER && !studio) fail(403, 'mcp_denied', 'A linked studio is required')
-  const endpoint = studio ? studio + '/mcp/games' : custom ? saved : outboundMcpProviders.find(provider => provider.id === providerId)?.endpoint
+  const endpoint = custom ? saved : outboundMcpProviders.find(provider => provider.id === providerId)?.endpoint
   if (!endpoint) fail(409, 'mcp_unavailable', 'MCP provider is no longer available')
-  const bounded = AbortSignal.any([AbortSignal.timeout(providerId === UNOT_DRAFT_PROVIDER ? 50000 : 15000), ...(signal ? [signal] : [])])
+  const bounded = AbortSignal.any([AbortSignal.timeout(15000), ...(signal ? [signal] : [])])
   // Each operation owns its client/session/request IDs. No shared transport across users or connections.
   const client = new Client({ name: 'Zugoid tool broker', version: '1' }, { capabilities: {}, jsonSchemaValidator: mcpValidator })
   let credentialsRejected = false
@@ -107,10 +104,8 @@ export async function withMcpClient<T>(target: string | McpTarget, auth: McpAuth
 }
 
 type RemoteTool = Awaited<ReturnType<Client['listTools']>>['tools'][number]
-async function snapshot(remote: RemoteTool, connectionId: string, custom: boolean, unot = false): Promise<McpToolSnapshot> {
-  // Unot validates its identifiers on receipt. The local generic validator never evaluates a remote regex.
-  const schema = unot ? JSON.parse(JSON.stringify(remote.inputSchema), (key, value) => key === 'pattern' ? undefined : value) : remote.inputSchema
-  const parameters = safeMcpSchema(schema)
+async function snapshot(remote: RemoteTool, connectionId: string, custom: boolean): Promise<McpToolSnapshot> {
+  const parameters = safeMcpSchema(remote.inputSchema)
   const description = String(remote.description ?? remote.name).slice(0, 700)
   const outputSchema = remote.outputSchema ? safeMcpSchema(remote.outputSchema) : null
   const declaredReadOnly = remote.annotations?.readOnlyHint === true
@@ -155,15 +150,13 @@ export async function readMcpTools(client: Client, connectionId: string, provide
     return Promise.all(listed.map(remote => snapshot(remote, connectionId, true)))
   }
   const provider = outboundMcpProviders.find(provider => provider.id === providerId)!
-  const unot = providerId === UNOT_DRAFT_PROVIDER
   const listed = await client.listTools({}, { timeout: 10000 })
   if (listed.nextCursor || listed.tools.length > 40 || new Set(listed.tools.map(tool => tool.name)).size !== listed.tools.length) fail(422, 'mcp_catalog_large', 'MCP tool list is too large or ambiguous')
   const result: McpToolSnapshot[] = []
   for (const remote of listed.tools) {
     if (!names.includes(remote.name) || !reviewedMcpTools(provider).includes(remote.name)) continue
-    const reviewedWrite = unot && unotDraftWrites.includes(remote.name)
-    if (remote.annotations?.destructiveHint === true || (!reviewedWrite && remote.annotations?.readOnlyHint === false)) continue
-    result.push(await snapshot(remote, connectionId, false, unot))
+    if (remote.annotations?.destructiveHint === true || remote.annotations?.readOnlyHint === false) continue
+    result.push(await snapshot(remote, connectionId, false))
   }
   if (!result.length) fail(409, 'mcp_no_read_tools', 'MCP exposes none of the explicitly permitted read-only tools')
   return result

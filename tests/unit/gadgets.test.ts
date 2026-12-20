@@ -468,15 +468,6 @@ describe('Agent App drafts', () => {
       const result = await tools.call('invoke_app', op)
       expect(await tools.call('invoke_app', op)).toEqual(result)
       expect(await tools.call('read_app', target)).toMatchObject({ total: 1, records: [{ title: 'Order' }] })
-      const game = await createGadget(env, member, { name: 'Game' })
-      const source = { 'server.ts': 'server', 'shared.ts': 'shared', 'client/main.ts': 'main', 'client/style.css': '' }
-      await stagePackage(env, member, game.id, { revision: 1, package: {
-        format: 'zugoid-app-v2', id: 'arena', version: '1', resources: [], unot: { format: 'multiplayer', title: 'Arena', files: source },
-      } })
-      const change = { appId: game.id, revision: 2, gameFiles: { 'server.ts': 'next' } }
-      expect(await tools.call('update_app_draft', change)).toMatchObject({ revision: 3, publishedVersion: null })
-      await expect(tools.call('update_app_draft', change)).rejects.toThrow()
-      expect(await tools.call('get_app_draft', { appId: game.id, gameFile: 'server.ts' })).toMatchObject({ content: 'next' })
       files.set([...files.keys()][0]!, '{}')
       await expect(tools.call('read_app', target)).rejects.toThrow(/verification/)
     } finally { sqlite.close() }

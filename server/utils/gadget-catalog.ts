@@ -1,4 +1,3 @@
-import { sendMatch, unotSession } from './app-unot'
 import { appMigrations, readAppPackage } from './app-releases'
 import { authorizeResource, authorize, AuthorizationError, ServerAction, type AuthorizationContext } from '../../shared/authorization'
 import { emptyGadgetSpec, type GadgetDetailDTO, type GadgetListDTO, type GadgetSpec, type GadgetSummaryDTO, type GadgetWebBuild } from '../../shared/gadgets'
@@ -165,7 +164,7 @@ export async function updateGadget(
 }
 
 export async function publishGadget(env: ZugoidEnv, actor: GadgetActor, id: string, revision: number,
-  build?: { id: string; spec: GadgetSpec; name?: string; description?: string; web?: GadgetWebBuild }, unotToken?: string): Promise<GadgetDetailDTO> {
+  build?: { id: string; spec: GadgetSpec; name?: string; description?: string; web?: GadgetWebBuild }): Promise<GadgetDetailDTO> {
   if (!canManageGadgets(actor)) fail(403, 'forbidden', 'Managing Apps also requires Manage data')
   const current = await requireGadget(env, id, actor.authorization)
   if (current.draftRevision !== revision) fail(409, 'stale_gadget', 'This App changed elsewhere. Reload and try again.')
@@ -177,14 +176,7 @@ export async function publishGadget(env: ZugoidEnv, actor: GadgetActor, id: stri
   const spec = await validateGadgetSpec(env, build?.spec ?? JSON.parse(current.draftSpecJson), { publish: true, authorization: actor.authorization, spaceId: current.spaceId })
   if (build && (spec.release || JSON.parse(current.draftSpecJson).release)) fail(409, 'incompatible_build', 'Use the package installer for this App')
   if (spec.release) {
-    const pkg = await readAppPackage(env, id, spec)
-    if (pkg.unot) {
-      if (!unotToken) fail(409, 'missing_invite', 'Publish this build to Unot from Apps')
-      const game = pkg.unot
-      const base = spec.release.match
-      const link = await unotSession(env.PUBLIC_ORIGIN, unotToken, call => sendMatch(call, game, base, id))
-      Object.assign(spec.release, link)
-    }
+    await readAppPackage(env, id, spec)
   }
   const version = (current.publishedVersion ?? 0) + 1
   const versionId = newId()
@@ -204,7 +196,7 @@ export async function publishGadget(env: ZugoidEnv, actor: GadgetActor, id: stri
     ).bind(actor.user.id, now, versionId, id),
     env.DB.prepare(`UPDATE gadgets SET published_version=?, updated_at=?, name=?, description=?, draft_spec_json=?, draft_revision=draft_revision+?
       WHERE id=? AND EXISTS (SELECT 1 FROM gadget_versions WHERE id=?)`)
-      .bind(version, now, name, description, JSON.stringify(spec), build || migrations.statements.length || unotToken ? 1 : 0, id, versionId),
+      .bind(version, now, name, description, JSON.stringify(spec), build || migrations.statements.length ? 1 : 0, id, versionId),
     ...migrations.statements,
     ...(build ? [env.DB.prepare(`UPDATE project_builds SET published_version=? WHERE id=?
       AND EXISTS (SELECT 1 FROM gadget_versions WHERE id=?)`).bind(version, build.id, versionId)] : []),

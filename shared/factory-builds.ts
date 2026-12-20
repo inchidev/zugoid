@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 export const pipelineTarget = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('unot'), game: z.string().regex(/^[a-z][a-z0-9]{0,15}$/) }).strict(),
+  z.object({ kind: z.literal('external'), key: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/) }).strict(),
   z.object({ kind: z.literal('app'), app: z.string().min(1).max(80) }).strict(),
 ])
 

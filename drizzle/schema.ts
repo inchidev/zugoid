@@ -2061,7 +2061,27 @@ export const serverDomainRequests = sqliteTable('server_domain_requests', {
   index('server_domain_requests_status_idx').on(table.status, table.createdAt),
 ])
 
+/** One committed Kit receipt per Space revision. Export only the author's manifest. */
+export const kitRevisions = sqliteTable('kit_revisions', {
+  spaceId: text('space_id').notNull().references(() => spaces.id, { onDelete: 'cascade' }),
+  publisher: text('publisher').notNull(),
+  kitId: text('kit_id').notNull(),
+  revision: integer('revision').notNull(),
+  version: text('version').notNull(),
+  digest: text('digest').notNull(),
+  manifest: text('manifest').notNull(),
+  bindings: text('bindings').notNull(),
+  actorId: text('actor_id').notNull(),
+  requestId: text('request_id').notNull().unique(),
+  requestHash: text('request_hash').notNull(),
+  createdAt: text('created_at').notNull(),
+}, table => [
+  primaryKey({ columns: [table.spaceId, table.publisher, table.kitId, table.revision] }),
+  index('kit_release_idx').on(table.publisher, table.kitId, table.version),
+])
+
 export const schema = {
+  kitRevisions,
   authUserRelations,
   authSessionRelations,
   authAccountRelations,

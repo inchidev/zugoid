@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpaceKits from './SpaceKits.vue'
 import SettingsEditor from './SettingsEditor.vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import type { SpaceAdminRow, SpaceDTO, SpaceQuotaField, SpaceQuotas, SpaceRole } from '~~/shared/spaces'
@@ -12,7 +13,7 @@ const props = defineProps<{ serverId: string; isOwner: boolean; canManageServer:
 const { api } = useApi()
 const toast = useToast()
 const qc = useQueryClient()
-const { spacesQ, spaces } = useSpaces(() => props.serverId)
+const { spacesQ, spaces, activeSpace } = useSpaces(() => props.serverId)
 
 /** Without Manage server, a Space admin sees only the Spaces they run. */
 const visible = computed(() => props.isOwner || props.canManageServer ? spaces.value : spaces.value.filter(space => space.role === 'admin'))
@@ -236,6 +237,8 @@ async function deleteSpace() {
             <div class="flex justify-end"><UButton type="submit" label="Save" :loading="busy === 'details'" :disabled="!formChanged" /></div>
           </form>
           <p v-else-if="selected.description" class="text-sm text-default">{{ selected.description }}</p>
+
+          <SpaceKits v-if="isOwner && selected.role && !selected.suspended && selected.id === activeSpace?.id" :key="selected.id" :space-id="selected.id" :server-id="serverId" :name="selected.name" />
 
           <section v-if="canManageMembers" class="space-y-3">
             <h2 class="text-sm font-semibold text-highlighted">Usage</h2>

@@ -36,12 +36,12 @@ export async function ensureFirstBoard(env: ZugoidEnv, spaceId: string, actorId:
   await env.DB.prepare(`INSERT INTO task_boards(id,space_id,name,position,created_by,created_at,updated_at)
     SELECT ?,?,'Tasks',0,?,?,? WHERE NOT EXISTS(SELECT 1 FROM task_boards WHERE space_id=? AND archived_at IS NULL)`).bind(newId(), spaceId, actorId, now, now, spaceId).run()
 }
-export async function createProject(env: ZugoidEnv, auth: AuthorizationContext, request: unknown) {
+export async function createProject(env: ZugoidEnv, auth: AuthorizationContext, request: unknown, id = newId()) {
   projectPermission(auth, true)
   const spaceId = creationSpaceId(auth)
   if (!spaceId) fail(403, 'forbidden', 'Choose a Space first')
   authorizeResource(auth, 'projects', '*')
-  const input = projectSchema.parse(request), id = newId(), now = nowIso()
+  const input = projectSchema.parse(request), now = nowIso()
   await env.DB.prepare('INSERT INTO projects(id,space_id,name,description,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?)').bind(id, spaceId, input.name, input.description, auth.principal.id, now, now).run()
   await writeAudit(env, { serverId: auth.serverId, actorId: auth.principal.id, action: 'project.create', targetType: 'project', targetId: id, authorization: auth })
   return requireProject(env, auth, id)
