@@ -27,7 +27,9 @@ export const studioAction = z.discriminatedUnion('action', [
   z.object({ action: z.literal('open'), projectId: id }).strict(),
   z.object({ action: z.literal('cancel'), projectId: id, runId: id }).strict(),
   z.object({ action: z.literal('receipt'), projectId: id, key: id }).strict(),
-  z.object({ action: z.literal('send'), projectId: id, key: id, text: z.string().trim().min(1).max(2000), prompt: z.string().min(1).max(20000), agentName: z.string().min(1).max(100) }).strict(),
+  z.object({ action: z.literal('thread'), projectId: id, agentName: z.string().min(1).max(100) }).strict(),
+  z.object({ action: z.literal('file'), projectId: id, attachmentId: id }).strict(),
+  z.object({ action: z.literal('send'), projectId: id, attachmentIds: z.array(id).max(8).optional(), key: id, text: z.string().trim().min(1).max(2000), prompt: z.string().min(1).max(20000), agentName: z.string().min(1).max(100) }).strict(),
 ])
 
 async function stableId(key: string) {
@@ -123,23 +125,38 @@ export async function factoryOperations(env: ZugoidEnv, actor: Membership, input
       AND json_extract(mandate_json,'$.projectId')=?`).bind(actor.user.id, 'project:' + key, projectId).first()
     return { projectId, ...receipt }
   }
+  if (input.action === 'thread') {
+    const { channelId } = await projectThread(env, actor, projectId, project.name, input.agentName, wait)
+    return { channelId }
+  }
+  if (input.action === 'file') {
+    const attachment = await env.DB.prepare(`SELECT a.id,a.content_type AS type,a.filename AS name,a.size_bytes AS size
+      FROM attachments a JOIN messages m ON a.message_id=m.id JOIN agent_runs r ON r.source_message_id=m.id
+      WHERE a.id=? AND a.uploader_id=? AND m.author_id=? AND m.deleted_at IS NULL AND r.initiated_by=?
+        AND r.idempotency_key LIKE 'project:%' AND json_extract(r.mandate_json,'$.projectId')=?`)
+      .bind(input.attachmentId, actor.user.id, actor.user.id, actor.user.id, projectId).first()
+    if (!attachment) fail(404, 'not_found', 'Attachment unavailable')
+    return attachment
+  }
   if (input.action === 'send') {
     const { channelId, agentId } = await projectThread(env, actor, projectId, project.name, input.agentName, wait)
     const key = await stableId('message:' + projectId + ':' + actor.user.id + ':' + input.key)
-    const { message } = await sendChannelMessage(env, actor, channelId, { content: input.text }, wait, key, { notifyAgents: false })
-    if (!message || message.content !== input.text) fail(409, 'changed_message', 'This request already belongs to a different message')
+    const { message } = await sendChannelMessage(env, actor, channelId, { content: input.text, attachmentIds: input.attachmentIds }, wait, key, { notifyAgents: false })
+    if (!message || message.content !== input.text || JSON.stringify(message.attachments.map(a => a.id).sort()) !== JSON.stringify([...(input.attachmentIds ?? [])].sort())) fail(409, 'changed_message', 'This request already belongs to a different message')
     const prompt = input.prompt
     const run = await createAgentRun(env, auth, { agentId, channelId, toolConnectionIds: [], sourceMessageId: key, idempotencyKey: 'project:' + key, prompt },
       undefined, undefined, projectId)
     return { projectId, runId: run.id, status: run.status }
   }
   const [history, builds] = await Promise.all([
-    env.DB.prepare(`SELECT r.id,r.status,m.content AS text,r.result_text AS reply,r.created_at AS createdAt
+    env.DB.prepare(`SELECT r.id,r.status,m.content AS text,r.result_text AS reply,r.created_at AS createdAt,
+      (SELECT json_group_array(json_object('id',a.id,'name',a.filename,'type',a.content_type,'size',a.size_bytes))
+        FROM attachments a WHERE a.message_id=m.id AND a.uploader_id=m.author_id ORDER BY a.position) AS files
       FROM agent_runs r JOIN messages m ON m.id=r.source_message_id
       WHERE r.initiated_by=? AND m.author_id=? AND m.deleted_at IS NULL AND r.idempotency_key LIKE 'project:%'
       AND json_extract(r.mandate_json,'$.projectId')=? ORDER BY r.created_at DESC LIMIT 40`)
       .bind(actor.user.id, actor.user.id, projectId).all(),
     listBuilds(env, actor, projectId),
   ])
-  return { projectId, name: project.name, turns: history.results.reverse(), builds: builds.builds.map(({ id, sha, state, previewUrl, digest }) => ({ id, sha, state, previewUrl, digest })) }
+  return { projectId, name: project.name, turns: history.results.reverse().map(row => ({ ...row, files: JSON.parse(String(row.files)) })), builds: builds.builds.map(({ id, sha, state, previewUrl, digest }) => ({ id, sha, state, previewUrl, digest })) }
 }

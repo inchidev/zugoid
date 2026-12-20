@@ -29,12 +29,24 @@ describe('studio factory builds', () => {
     await setBuildTarget(env, actor, project.id, { target: { kind: 'external', key: 'race' } })
     const input = { action: 'send' as const, projectId: project.id, key: crypto.randomUUID(), text: 'Race with friends', agentName: 'Project Agent', prompt: 'Design a race' }
     const wait = (p: Promise<unknown>) => { void p.catch(() => {}) }
-    const sent = await factoryOperations(env, actor, input, wait)
-    expect(await factoryOperations(env, actor, input, wait)).toEqual(sent)
+    const thread = await factoryOperations(env, actor, { action: 'thread', projectId: project.id, agentName: input.agentName }, wait)
+    if (!('channelId' in thread)) throw new Error('Missing thread')
+    const attachmentId = crypto.randomUUID()
+    f.db.prepare(`INSERT INTO attachments(id,channel_id,uploader_id,r2_key,filename,content_type,size_bytes,created_at)
+      VALUES(?,?,?,'test/photo','photo.jpeg','image/jpeg',100,?)`).run(attachmentId, thread.channelId, ids.owner, new Date().toISOString())
+    const file = { action: 'file' as const, projectId: project.id, attachmentId }
+    await expect(factoryOperations(env, actor, file, wait)).rejects.toMatchObject({ statusCode: 404 })
+    const message = { ...input, attachmentIds: [attachmentId] }
+    const sent = await factoryOperations(env, actor, message, wait)
+    expect(await factoryOperations(env, actor, file, wait)).toMatchObject({ id: attachmentId, type: 'image/jpeg' })
+    await expect(factoryOperations(env, actor, input, wait)).rejects.toMatchObject({ statusCode: 409 })
+    const other = await createProject(f.env, owner, { name: 'Other', description: '' })
+    await expect(factoryOperations(env, actor, { ...file, projectId: other.id }, wait)).rejects.toMatchObject({ statusCode: 404 })
+    expect(await factoryOperations(env, actor, message, wait)).toEqual(sent)
     expect(await factoryOperations(env, actor, { action: 'receipt', projectId: project.id, key: input.key }, wait)).toEqual(sent)
     await expect(factoryOperations(env, actor, { ...input, text: 'Different' }, wait)).rejects.toMatchObject({ statusCode: 409 })
     const history = await factoryOperations(env, actor, { action: 'open', projectId: project.id }, wait)
-    expect(history).toMatchObject({ turns: [{ text: input.text }] })
+    expect(history).toMatchObject({ turns: [{ text: input.text, files: [{ id: attachmentId }] }] })
     expect(f.db.prepare("SELECT c.type, p.type AS parent FROM agent_runs r JOIN channels c ON c.id=r.channel_id JOIN channels p ON p.id=c.parent_id").all()).toEqual([{ type: 'thread', parent: 'dm' }])
     await expect(factoryOperations(env, { ...actor, isOwner: false }, input, wait)).rejects.toMatchObject({ statusCode: 403 })
   })

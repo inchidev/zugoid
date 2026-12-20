@@ -219,4 +219,8 @@ ZUGOID_FACTORY_CLOUD_TEST_IMAGE=zugoid-workspace:cloud-test ZUGOID_FACTORY_CLOUD
 
 A signed-in Owner can use `POST /api/factory/operations` to list, create, read and update projects, inspect builds, stage previews and start private conversations with a named Agent. Creation takes a stable projectId, a name, a repository name, a map of text files and a target. Updates use the working branch and require expectedSha. The caller supplies the message and run instructions. The Server limits the Run to the selected project.
 
-Operators migrating a previous external target can set `FACTORY_PREVIOUS_TARGET` to a JSON object with the old kind and keyField. Rebuild any previously checked artifact before staging it with a new target. Released packages and old deployment records remain unchanged.
+Use the thread operation to obtain the Agent DM channel. Upload files through the channel attachments endpoint, then send their IDs with the message. Opening the project returns attachment metadata. The file operation checks that a file belongs to the caller's message in this project's thread before download. These uploads do not become repository files.
+
+## Partner Data
+
+An operator can set PARTNER_DATA_KEY for an integration. POST /api/partner/data accepts this separate Bearer credential and a record key. A read returns the value and its current revision, starting at zero for an absent key. Include write with an expected revision and a JSON object up to 64 KiB to save. A competing write returns saved=false with the latest value. The credential only addresses one dedicated table in the default Space. Members with access to that table can inspect its pages. Keep the credential on the calling backend.

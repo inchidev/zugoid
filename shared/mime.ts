@@ -8,13 +8,16 @@ export const ALLOWED_MIME = new Set([
   'application/pdf',
   'text/plain',
   'application/zip',
+  'video/webm',
+  'video/mp4',
+  'video/quicktime',
   'audio/webm',
   'audio/mp4',
   'audio/ogg',
   'audio/wav',
 ])
 
-export function sniffMime(bytes: Uint8Array, fallbackName: string): string | null {
+export function sniffMime(bytes: Uint8Array, fallbackName: string, declaredType?: string): string | null {
   if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
     return 'image/png'
   }
@@ -44,7 +47,7 @@ export function sniffMime(bytes: Uint8Array, fallbackName: string): string | nul
     return 'application/zip'
   }
   if (bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
-    return 'audio/webm'
+    return declaredType === 'video/webm' ? 'video/webm' : 'audio/webm'
   }
   if (bytes.length >= 4 && bytes[0] === 0x4f && bytes[1] === 0x67 && bytes[2] === 0x67 && bytes[3] === 0x53) {
     return 'audio/ogg'
@@ -63,7 +66,8 @@ export function sniffMime(bytes: Uint8Array, fallbackName: string): string | nul
     return 'audio/wav'
   }
   if (bytes.length >= 12 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
-    return 'audio/mp4'
+    if (declaredType === 'video/quicktime') return 'video/quicktime'
+    return declaredType === 'video/mp4' ? 'video/mp4' : 'audio/mp4'
   }
 
   const lower = fallbackName.toLowerCase()

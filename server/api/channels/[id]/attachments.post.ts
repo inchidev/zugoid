@@ -16,7 +16,10 @@ export default defineEventHandler(async (event) => {
   const form = await readMultipartFormData(event)
   const file = form?.find((p) => p.name === 'file' && p.data)
   if (!file?.data) fail(400, 'bad_request', 'Missing file')
-  if (file.data.byteLength > MAX_ATTACHMENT_BYTES) fail(413, 'too_large', 'File exceeds 10 MB')
+  const mime = sniffMime(file.data, file.filename || 'file', file.type)
+  if (!mime) fail(415, 'unsupported_type', 'File type not allowed')
+  const limit = mime.startsWith('video/') ? 20_000_000 : MAX_ATTACHMENT_BYTES
+  if (file.data.byteLength > limit) fail(413, 'too_large', 'File exceeds the attachment limit')
   await requireRate(env, uploadRate(member.user.id), 'Too many uploads. Try again in a few minutes.')
   const since = new Date(Date.now() - 60 * 60_000).toISOString()
   const recent = await env.DB.prepare('SELECT COALESCE(SUM(size_bytes), 0) AS bytes FROM attachments WHERE uploader_id = ? AND created_at > ?')
@@ -24,9 +27,6 @@ export default defineEventHandler(async (event) => {
   if ((recent?.bytes ?? 0) + file.data.byteLength > UPLOAD_BYTES_PER_HOUR) fail(429, 'rate_limited', 'Upload limit reached. Try again later.')
 
   await requireStorageQuota(env, member.channel.spaceId, file.data.byteLength)
-  const mime = sniffMime(file.data, file.filename || 'file')
-  if (!mime) fail(415, 'unsupported_type', 'File type not allowed')
-
   const id = newId()
   const safeName = (file.filename || 'file').replace(/[^\w.-]+/g, '_').slice(0, 80)
   const key = `${member.serverId}/${channelId}/${id}-${safeName}`
