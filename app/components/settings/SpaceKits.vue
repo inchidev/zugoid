@@ -105,7 +105,7 @@ function submit() {
     const result = await post<{ revision: number }>({ action: 'apply', ...intent, confirmation: plan.value.confirmation, requestId: requestId.value })
     close()
     toast.add({ title: 'Kit installed', description: `Revision ${result.revision} in ${props.name}`, color: 'success' })
-    await qc.invalidateQueries({ predicate: q => ['kits', 'channels', 'agents', 'roles', 'members', 'space-usage'].includes(String(q.queryKey[0])) })
+    await qc.invalidateQueries({ predicate: q => ['kits', 'channels', 'agents', 'roles', 'members', 'space-members', 'spaces', 'space-admin', 'space-usage'].includes(String(q.queryKey[0])) })
   })
 }
 </script>
