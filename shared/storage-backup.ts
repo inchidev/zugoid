@@ -292,6 +292,14 @@ export function createStorageBackup(database: BackupDatabase, files: BackupFiles
 // Alarm-sized pages using the same portable rows, FK ordering and SQL escaping
 // as the streamed TAR. Positions are committed together with their block IDs.
 export type SqlCursor = { table: number; offset: number; rows: number; tables: number; bookmark?: string }
+// Keep the expression tree shallow even for wide tables on D1.
+function rowBytes(columns: string[]): string {
+  if (columns.length === 1) return `coalesce(length(cast(${sqlIdentifier(columns[0]!)} as blob)),0)`
+  if (!columns.length) throw new Error('Missing snapshot columns')
+  const middle = Math.floor(columns.length / 2)
+  return `(${rowBytes(columns.slice(0, middle))} + ${rowBytes(columns.slice(middle))})`
+}
+
 export async function* snapshotSql(db: D1Database, archives: Map<string, string>, cursor: SqlCursor, sameServer = false) {
   const database = db.withSession(cursor.bookmark || 'first-primary')
   const { tables, uniqueIndexes, deferred } = await backupSchema(database)
@@ -306,15 +314,30 @@ export async function* snapshotSql(db: D1Database, archives: Map<string, string>
     const table = tables[cursor.table]!
     const columns = await tableColumns(database, table.name)
     queries++
+    // Cap bytes as well as rows. Always include the first row even if it
+    // alone exceeds the budget. A short byte-limited page is not end of table.
+    // At D1's column limit there is no slot for a running byte count.
+    const wide = columns.length >= 100
+    const limit = wide ? DATABASE_PAGE_ROWS : 64, budget = 512 * 1024
+    const size = rowBytes(columns)
+    let counter = '__snapshot_bytes'
+    while (columns.some(name => name.toLowerCase() === counter)) counter += '_'
+    const names = columns.map(sqlIdentifier).join(', ')
+    const source = `SELECT ${names} FROM ${sqlIdentifier(table.name)} LIMIT ? OFFSET ?`
+    const page = database.prepare(wide ? source : `SELECT * FROM (
+      SELECT *, sum(${size}) OVER (ROWS UNBOUNDED PRECEDING) AS ${counter}
+      FROM (${source})
+    ) WHERE ${counter} - ${size} < ?`)
     while (queries < 90) {
-      const { results } = await database.prepare(`SELECT * FROM ${sqlIdentifier(table.name)} LIMIT ? OFFSET ?`)
-        .bind(DATABASE_PAGE_ROWS, cursor.offset).all<Record<string, unknown>>()
+      const query = wide ? page.bind(limit, cursor.offset) : page.bind(limit, cursor.offset, budget)
+      const { results } = await query.all<Record<string, unknown>>()
       queries++
       cursor.rows += results.length
       cursor.offset += results.length
-      if (results.length < DATABASE_PAGE_ROWS) { cursor.table++; cursor.offset = 0 }
+      const done = results.length < limit && Number(results.at(-1)?.[counter] ?? 0) < budget
+      if (done) { cursor.table++; cursor.offset = 0 }
       if (results.length) yield sqlPage(table.name, columns, results.map(row => portableRow(table.name, row, sameServer, archives)))
-      if (results.length < DATABASE_PAGE_ROWS) break
+      if (done) break
     }
   }
   cursor.bookmark = database.getBookmark?.() ?? undefined

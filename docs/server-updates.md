@@ -26,6 +26,8 @@ A Server can keep Cloudflare access and update itself, with no installer and no 
 - **Renewal.** The weekly cron renews a kept OAuth grant before its backup, so a Server that changes nothing for months still holds a live grant. A failed renewal does not skip the backup; Settings asks to reconnect when access stops working.
 - **Known limits.** The upload runs in one alarm invocation; on the Workers Free plan its subrequest budget is tight for large asset changes. The update checks the committed manifest. It does not scrub every historical block or provide an atomic snapshot across services.
 
+During a backup, Settings shows the current phase and reports remaining files or index parts, Data databases completed, or Server tables and rows copied. Changes during a snapshot can add work. If the snapshot runner is unavailable, Settings still shows the saved update stage. A self-update continues when the Client reloads.
+
 ## Browser update
 
 The official installer performs the update in phases. Each phase is a separate browser request, so reloading or closing the page does not lose the saved operation; reopen the launch URL from Settings to continue.

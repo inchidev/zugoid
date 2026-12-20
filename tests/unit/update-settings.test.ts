@@ -28,7 +28,7 @@ beforeEach(() => {
 })
 afterEach(() => { client.clear(); vi.unstubAllGlobals() })
 function view() {
-  return mount(Updates, { props: { serverId: 'server' }, global: { plugins: [[VueQueryPlugin, { queryClient: client }]], stubs: { UButton: Button, USelect: Select, UCheckbox: Checkbox, UBadge: { props: ['label'], template: '<span>{{ label }}</span>' }, UFormField: { template: '<label><slot /></label>' }, UAlert: { props: ['title', 'description'], template: '<p>{{ title }} {{ description }}</p>' }, LayoutSkeleton: true, UInput: true, SettingsCloudflareAccessCard: true, ChatMarkdownView: true } } })
+  return mount(Updates, { props: { serverId: 'server' }, global: { plugins: [[VueQueryPlugin, { queryClient: client }]], stubs: { UButton: Button, USelect: Select, UCheckbox: Checkbox, UBadge: { props: ['label'], template: '<span>{{ label }}</span>' }, UFormField: { template: '<label><slot /></label>' }, UAlert: { props: ['title', 'description'], template: '<p>{{ title }} {{ description }}</p>' }, LayoutSkeleton: true, UIcon: true, UInput: true, SettingsCloudflareAccessCard: true, ChatMarkdownView: true } } })
 }
 it('selects only newer numeric versions, explicitly includes prereleases, and starts one idempotent backup/update request', async () => {
   const v = view(); await flushPromises()
@@ -86,5 +86,20 @@ it('says until when a Server in its first 30 days gets releases', async () => {
   const v = view(); await flushPromises()
   expect(v.findAll('option').map(o => o.text())).toEqual(['v0.2.600', 'v0.2.2'])
   expect(v.text()).toContain('free for its first 30 days')
+  v.unmount()
+})
+
+it('shows live snapshot progress for a self-update and lets the client reload safely', async () => {
+  savedJob = { id: crypto.randomUUID(), serverId: 'server', requestedBy: 'owner', sourceVersion: '0.2.1', targetVersion: '0.2.2', stage: 'backing_up', buildId: 'server-123', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), backup: null, error: null }
+  const v = view()
+  await flushPromises()
+  client.setQueryData(['update-progress', 'server'], { installedVersion: '0.2.1', job: savedJob, snapshot: { phase: 'files', remaining: 17 } })
+  await flushPromises()
+  expect(v.text()).toContain('17 files remaining')
+  expect(v.attributes('data-update-blocked')).not.toBe('true')
+  client.setQueryData(['update-progress', 'server'], { installedVersion: '0.2.1', job: savedJob, snapshot: { phase: 'catalog', tables: 90, completed: 24, rows: 250 } })
+  await flushPromises()
+  expect(v.text()).toContain('24 of 90 tables')
+  expect(v.text()).not.toContain('17 files remaining')
   v.unmount()
 })

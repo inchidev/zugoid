@@ -2,6 +2,7 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { useIntervalFn, useNow } from '@vueuse/core'
 import { useQuery } from '@tanstack/vue-query'
+import type { SnapshotProgress } from '~~/shared/snapshots'
 import type { UpdateStatusDTO } from '~~/shared/releases'
 import { activeUpdate, type ServerUpdateJob } from '~~/shared/server-updates'
 import { compareVersions } from '~~/shared/release-version'
@@ -24,12 +25,27 @@ const updateQ = useQuery({
 const status = computed(() => updateQ.data.value)
 const progressQ = useQuery({
   queryKey: computed(() => ['update-progress', props.serverId]),
-  queryFn: () => api<{ installedVersion: string; configured: boolean; mode?: 'build' | 'installer' | 'host'; job: ServerUpdateJob | null; buildUrl?: string | null; launchUrl?: string | null }>(`/api/servers/${props.serverId}/updates/progress`),
+  queryFn: () => api<{ installedVersion: string; configured: boolean; mode?: 'build' | 'installer' | 'host'; job: ServerUpdateJob | null; snapshot?: SnapshotProgress | null; buildUrl?: string | null; launchUrl?: string | null }>(`/api/servers/${props.serverId}/updates/progress`),
   enabled: computed(() => status.value?.updateControl?.available === true),
   staleTime: 0,
   refetchInterval: query => activeUpdate(query.state.data?.job ?? null) ? 4000 : false,
 })
 const job = computed(() => progressQ.data.value?.job ?? status.value?.updateControl?.job ?? null)
+const backupProgress = computed(() => {
+  const snapshot = progressQ.data.value?.snapshot
+  if (job.value?.stage !== 'backing_up' || !snapshot) return ''
+  switch (snapshot.phase) {
+    case 'inventory': return 'Listing files'
+    case 'files': return `Copying files · ${snapshot.remaining} ${snapshot.remaining === 1 ? 'file' : 'files'} remaining`
+    case 'index': return `Building the file index · ${snapshot.remaining} ${snapshot.remaining === 1 ? 'part' : 'parts'} remaining`
+    case 'databases': return snapshot.total ? `Backing up Data · ${snapshot.completed} of ${snapshot.total} databases` : 'Checking Data databases'
+    case 'catalog': return snapshot.tables ? `Backing up the Server database · ${snapshot.completed} of ${snapshot.tables} tables · ${snapshot.rows} rows` : 'Reading the Server database'
+    case 'publish': return 'Signing and saving the backup'
+    case 'complete': return 'Verifying the backup'
+    case 'failed': return 'Backup failed'
+    default: return ''
+  }
+})
 const now = useNow({ scheduler: update => useIntervalFn(update, 10000) })
 const active = computed(() => activeUpdate(job.value))
 const canResume = computed(() => Boolean(job.value && active.value && (['queued', 'attention'].includes(job.value.stage) || now.value.getTime() - Date.parse(job.value.updatedAt) > 5 * 60 * 1000)))
@@ -123,7 +139,7 @@ const needsDownload = computed(() => status.value?.updateControl?.backupDestinat
 </script>
 
 <template>
-  <div class="min-w-0 space-y-6" :data-update-blocked="active">
+  <div class="min-w-0 space-y-6" :data-update-blocked="(active && !selfRun) || busy || downloading">
     <div class="flex items-start justify-between gap-4">
       <div>
         <h1 class="text-xl font-semibold text-highlighted">Updates</h1>
@@ -147,7 +163,7 @@ const needsDownload = computed(() => status.value?.updateControl?.backupDestinat
           <UBadge v-else-if="status.updateControl?.available && !status.checkFailed" label="Up to date" color="success" variant="subtle" />
         </div>
         <template v-if="job && job.stage !== 'cancelled'">
-          <p class="font-medium text-highlighted">{{ labels[job.stage] }}</p>
+          <p class="font-medium text-highlighted">{{ backupProgress || labels[job.stage] }}</p>
           <ol v-if="active" class="space-y-2" aria-label="Update progress">
             <li v-for="step in steps" :key="step.stage" class="flex items-center gap-2 text-sm" :class="step.state === 'pending' ? 'text-dimmed' : 'text-highlighted'">
               <UIcon :name="step.state === 'done' ? 'i-ph-check-circle' : step.state === 'current' ? 'i-ph-spinner-gap' : 'i-ph-circle'" class="size-4 shrink-0" :class="{ 'animate-spin': step.state === 'current', 'text-success': step.state === 'done' }" />

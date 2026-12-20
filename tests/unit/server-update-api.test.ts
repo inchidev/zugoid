@@ -105,3 +105,26 @@ it('refuses a new update request for a Server zugoid.com does not cover, and sto
   await expect(request()).rejects.toMatchObject({ statusCode: 402, code: 'update_not_covered', message: 'This Server has no Zugoid subscription.' })
   expect(context.stored).toBeNull()
 })
+
+it('reports counters only for the active owner request and tolerates an older snapshot runner', async () => {
+  await request()
+  const record = JSON.parse(context.stored!)
+  record.job.stage = 'backing_up'
+  record.job.snapshotUpdate = { scope: 'full' }
+  context.stored = JSON.stringify(record)
+  const updateSnapshotProgress = vi.fn().mockResolvedValueOnce({ phase: 'index', remaining: 7 }).mockRejectedValueOnce(Error('unknown method'))
+  context.env.SERVER_DO = { getByName: () => ({ updateSnapshotProgress }) }
+  vi.stubGlobal('setHeader', vi.fn())
+  const progress = (await import('../../server/api/servers/[id]/updates/progress.get')).default
+  context.owner = false
+  await expect(progress({} as H3Event)).rejects.toMatchObject({ statusCode: 403 })
+  expect(updateSnapshotProgress).not.toHaveBeenCalled()
+  context.owner = true
+  expect(await progress({} as H3Event)).toMatchObject({ snapshot: { phase: 'index', remaining: 7 } })
+  expect(updateSnapshotProgress).toHaveBeenCalledWith(requestId, record.job.createdAt)
+  expect(await progress({} as H3Event)).toMatchObject({ snapshot: null, job: { stage: 'backing_up' } })
+  record.job.stage = 'updating'
+  context.stored = JSON.stringify(record)
+  expect(await progress({} as H3Event)).toMatchObject({ snapshot: null })
+  expect(updateSnapshotProgress).toHaveBeenCalledTimes(2)
+})
