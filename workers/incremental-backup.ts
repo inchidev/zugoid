@@ -8,7 +8,7 @@ import { fileStorage } from '../shared/file-storage'
 import { getServerId } from '../shared/server-id'
 import { blocks, digest, encoder, snapshotPrefix, type Blocks, type DatabaseRecord, type FileRecord, type Snapshot } from '../shared/snapshot-store'
 import { readServerSetting } from '../shared/server-settings'
-import { recoverySetting, type SnapshotPhase, type SnapshotStatus } from '../shared/snapshots'
+import { recoverySetting, type SnapshotPhase, type SnapshotProgress, type SnapshotStatus } from '../shared/snapshots'
 import { snapshotSql, type SqlCursor } from '../shared/storage-backup'
 import type { ZugoidEnv } from './env'
 
@@ -20,6 +20,16 @@ type Job = {
   shard?: { id: string; after: string; pages: Blocks }
   database?: Cached & { table: number; after: string }
   stores?: Store[]; sql?: SqlCursor
+}
+// Settle the entire batch before an alarm checkpoints or retries. Rejecting
+// early would let a sibling commit a dirty token during the next attempt.
+const concurrency = 4
+async function batch<T, R>(items: T[], run: (item: T) => Promise<R>) {
+  const results = await Promise.allSettled(items.map(run))
+  return results.map(result => {
+    if (result.status === 'rejected') throw result.reason
+    return result.value
+  })
 }
 const partSize = 8 * 1024 * 1024
 const json = (value: unknown) => encoder.encode(JSON.stringify(value))
@@ -56,6 +66,22 @@ export class IncrementalBackup {
     for (const key of keys) this.sql.exec('INSERT OR REPLACE INTO dirty VALUES (?,?)', key, crypto.randomUUID())
   }
   status() { const job = this.job; return job ? status(job) : null }
+
+  progress(requestId: string, requestedAt: string): SnapshotProgress | null {
+    const job = this.job
+    if (!job || job.root.update?.requestId !== requestId || job.root.update.requestedAt !== requestedAt) return null
+    const phase = job.error ? 'failed' : job.phase
+    switch (phase) {
+      case 'files':
+      case 'index': {
+        const query = phase === 'files' ? 'SELECT count(*) AS n FROM dirty' : 'SELECT count(*) AS n FROM shards WHERE hash IS NULL'
+        return { phase, remaining: this.sql.exec<{ n: number }>(query).toArray()[0]!.n }
+      }
+      case 'databases': return { phase, completed: job.root.databases.length, total: job.stores?.length ?? 0 }
+      case 'catalog': return { phase, completed: job.sql?.table ?? 0, tables: job.sql?.tables ?? 0, rows: job.sql?.rows ?? 0 }
+      default: return { phase }
+    }
+  }
 
   async startUpdate(update: SnapshotUpdate) {
     const old = this.job
@@ -123,6 +149,8 @@ export class IncrementalBackup {
       this.kv.put('job', job)
     } catch (error) {
       const previous = this.job!
+      // Some siblings may already have stored blocks before a batch failed.
+      previous.root.added = job.root.added
       if (++previous.failures >= 5) previous.error = error instanceof Error ? error.message.slice(0, 300) : 'Snapshot failed'
       this.kv.put('job', previous)
       if (previous.error) { await this.storage.deleteAlarm(); return }
@@ -133,8 +161,17 @@ export class IncrementalBackup {
     else await this.storage.setAlarm(Date.now() + (job.phase === 'publish' ? 1000 : 10))
   }
 
+  private readonly saving = new Map<string, Promise<string>>()
   private async save(job: Job, bytes: Uint8Array<ArrayBuffer>) {
     const hash = await digest(bytes)
+    const existing = this.saving.get(hash)
+    if (existing) return existing
+    const write = this.writeBlock(job, bytes, hash)
+    this.saving.set(hash, write)
+    try { return await write } finally { this.saving.delete(hash) }
+  }
+
+  private async writeBlock(job: Job, bytes: Uint8Array<ArrayBuffer>, hash: string) {
     const key = this.path(job, 'blocks/' + hash)
     const known = await this.bucket.head(key)
     if (known) {
@@ -164,69 +201,82 @@ export class IncrementalBackup {
   private async files(job: Job) {
     const files = fileStorage(this.env)
     let bytes = 0
-    for (let n = 0; n < 48 && bytes < 64 * 1024 * 1024; n++) {
-      const item = job.file
-      const row = this.sql.exec<{ key: string; token: string }>('SELECT key,token FROM dirty WHERE key>=? ORDER BY key LIMIT 1', item?.record.key ?? '').toArray()[0]
-      if (item && row?.token !== item.token) { job.file = undefined; continue }
-      if (!row) { job.phase = 'index'; return }
-      const { key, token } = row
-      if (!job.file) {
+    for (let n = 0; n < 48 && bytes < 64 * 1024 * 1024;) {
+      const pending = job.file
+      const rows = this.sql.exec<{ key: string; token: string }>(
+        'SELECT key,token FROM dirty WHERE key>=? ORDER BY key LIMIT ?', pending?.record.key ?? '', pending ? 1 : Math.min(concurrency, 48 - n),
+      ).toArray()
+      if (pending && rows[0]?.token !== pending.token) { job.file = undefined; continue }
+      if (!rows.length) { job.phase = 'index'; return }
+      const entries = await batch(rows, async ({ key, token }) => {
+        if (pending) return { key, token, record: pending.record }
         const meta = await files.head(key)
-        if (meta) {
-          const { size, etag, httpMetadata, customMetadata, storageClass, uploaded } = meta
-          job.file = { token, offset: 0, record: { key, size, etag, httpMetadata, customMetadata, storageClass, uploadedAt: uploaded.toISOString(), content: blocks() } }
-        }
-      }
-      const record = job.file?.record
-      if (record && job.file && job.file.offset < record.size) {
-        const length = Math.min(partSize, record.size - job.file.offset)
-        const obj = await files.get(key, { onlyIf: { etagMatches: record.etag }, range: { offset: job.file.offset, length } })
-        if (!obj?.body) throw new Error('File changed during backup')
-        const part = new Uint8Array(await obj.arrayBuffer())
-        if (part.length !== length) throw new Error('Incomplete file range')
-        await this.append(job, record.content, part)
-        bytes += length
-        job.file.offset += length
-        if (job.file.offset < record.size) continue
-      }
-      const shard = (await digest(encoder.encode(key))).slice(0, 2)
-      this.storage.transactionSync(() => {
-        if (!this.sql.exec('DELETE FROM dirty WHERE key=? AND token=? RETURNING key', key, token).toArray().length) return
-        const old = this.sql.exec<{ size: number }>('SELECT size FROM objects WHERE key=?', key).toArray()[0]
-        const totals = this.kv.get<{ objects: number; bytes: number }>('totals') ?? { objects: 0, bytes: 0 }
-        totals.objects += Number(!!record) - Number(!!old)
-        totals.bytes += (record?.size ?? 0) - (old?.size ?? 0)
-        this.kv.put('totals', totals)
-        if (record) this.sql.exec('INSERT OR REPLACE INTO objects VALUES (?,?,?,?)', key, shard, JSON.stringify(record), record.size)
-        else this.sql.exec('DELETE FROM objects WHERE key=?', key)
-        this.sql.exec('INSERT OR REPLACE INTO shards VALUES (?,NULL)', shard)
+        if (!meta) return { key, token, record: undefined }
+        const { size, etag, httpMetadata, customMetadata, storageClass, uploaded } = meta
+        return { key, token, record: { key, size, etag, httpMetadata, customMetadata, storageClass, uploadedAt: uploaded.toISOString(), content: blocks() } }
       })
-      job.file = undefined
+      // Keep one resumable large file and at most four MiB of small files in flight.
+      const large = entries.findIndex(entry => (entry.record?.size ?? 0) > 1024 * 1024)
+      const selected = large < 0 ? entries : entries.slice(0, Math.max(1, large))
+      n += selected.length
+      await batch(selected, async ({ key, token, record }) => {
+        const offset = pending?.offset ?? 0
+        if (record && offset < record.size) {
+          const length = Math.min(partSize, record.size - offset)
+          const obj = await files.get(key, { onlyIf: { etagMatches: record.etag }, range: { offset, length } })
+          if (!obj?.body) throw new Error('File changed during backup')
+          const part = new Uint8Array(await obj.arrayBuffer())
+          if (part.length !== length) throw new Error('Incomplete file range')
+          await this.append(job, record.content, part)
+          bytes += length
+          if (offset + length < record.size) { job.file = { token, record, offset: offset + length }; return }
+        }
+        const shard = (await digest(encoder.encode(key))).slice(0, 2)
+        this.storage.transactionSync(() => {
+          if (!this.sql.exec('DELETE FROM dirty WHERE key=? AND token=? RETURNING key', key, token).toArray().length) return
+          const old = this.sql.exec<{ size: number }>('SELECT size FROM objects WHERE key=?', key).toArray()[0]
+          const totals = this.kv.get<{ objects: number; bytes: number }>('totals') ?? { objects: 0, bytes: 0 }
+          totals.objects += Number(!!record) - Number(!!old)
+          totals.bytes += (record?.size ?? 0) - (old?.size ?? 0)
+          this.kv.put('totals', totals)
+          if (record) this.sql.exec('INSERT OR REPLACE INTO objects VALUES (?,?,?,?)', key, shard, JSON.stringify(record), record.size)
+          else this.sql.exec('DELETE FROM objects WHERE key=?', key)
+          this.sql.exec('INSERT OR REPLACE INTO shards VALUES (?,NULL)', shard)
+        })
+        if (pending) job.file = undefined
+      })
     }
   }
 
   private async index(job: Job) {
-    for (let n = 0; n < 32; n++) {
-      if (!job.shard) {
-        const next = this.sql.exec<{ id: string }>('SELECT id FROM shards WHERE hash IS NULL LIMIT 1').toArray()[0]
-        if (!next) { job.phase = 'databases'; return }
-        job.shard = { id: next.id, after: '', pages: blocks() }
+    for (let n = 0; n < 32;) {
+      const shards = job.shard ? [job.shard] : this.sql.exec<{ id: string }>(
+        'SELECT id FROM shards WHERE hash IS NULL LIMIT ?', concurrency,
+      ).toArray().map(({ id }) => ({ id, after: '', pages: blocks() }))
+      if (!shards.length) { job.phase = 'databases'; return }
+      const pages = []
+      for (const shard of shards) {
+        const rows = this.sql.exec<{ key: string; record: string }>('SELECT key,record FROM objects WHERE shard=? AND key>? ORDER BY key LIMIT 129', shard.id, shard.after)
+        const page: FileRecord[] = []
+        let bytes = 0, more = false
+        for (const row of rows) {
+          if (page.length === 128 || bytes >= 256000) { more = true; break }
+          page.push(JSON.parse(row.record))
+          shard.after = row.key
+          bytes += row.record.length
+        }
+        pages.push({ shard, page, more })
+        // Only one cursor is persisted for a multi-page shard.
+        if (more) break
       }
-      const shard = job.shard
-      const rows = this.sql.exec<{ key: string; record: string }>('SELECT key,record FROM objects WHERE shard=? AND key>? ORDER BY key LIMIT 128', shard.id, shard.after)
-      const page: FileRecord[] = []
-      let bytes = 0
-      for (const row of rows) {
-        page.push(JSON.parse(row.record))
-        shard.after = row.key
-        if ((bytes += row.record.length) > 256000) break
-      }
-      if (page.length) await this.append(job, shard.pages, json(page))
-      else {
+      n += pages.length * 2
+      await batch(pages, async ({ shard, page, more }) => {
+        if (page.length) await this.append(job, shard.pages, json(page))
+        if (more) { job.shard = shard; return }
         const hash = await this.save(job, json(shard.pages))
         this.sql.exec('UPDATE shards SET hash=? WHERE id=?', hash, shard.id)
-        job.shard = undefined
-      }
+        if (job.shard === shard) job.shard = undefined
+      })
     }
   }
 

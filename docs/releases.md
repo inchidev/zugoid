@@ -20,6 +20,8 @@ Open a focused PR to main. Required checks include lint, type checking, tests, m
 
 Both manifests include the same `updateStorage` fingerprints from `scripts/update-storage.mjs`. The Server and installer compare the two actual release tags, including when skipping versions. A change to `core` protects D1. A change to `storage` requires a complete incremental snapshot. The VPS uses the same scope if `vps` changes. Neither path creates a TAR during an update.
 
+The storage contract excludes installer capability flags and the scheduling of snapshot writes. The reviewed set of layout sources maps to the ID published in 0.3.32–0.3.34 so installed updaters can recognize it. Other source sets get their own fingerprint. Keep persistent definitions such as the signed snapshot format in the fingerprinted modules. If a change touches those modules, review rollback compatibility before changing the contract test. Preserve the published ID only when the old release can still read the new data.
+
 When adding a persistent format, binding, boot migration or storage adapter, include its source in the corresponding fingerprint. Bump the contract version for changes to these rules. The release workflow rejects a mismatched installer contract. Never rely on the release number alone to skip a backup.
 
 ## Retry a failed release

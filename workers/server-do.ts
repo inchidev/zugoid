@@ -144,6 +144,9 @@ export class ServerDurableObject extends DurableObject<ZugoidEnv> {
   }
   async localSnapshotRead(path: string) { return this.backups().local.read(path) }
   async localSnapshotList(prefix: string, cursor?: string) { return this.backups().local.list(prefix, cursor) }
+  async updateSnapshotProgress(requestId: string, requestedAt: string) {
+    return this.backups().progress(requestId, requestedAt)
+  }
   async snapshotStatus() { return this.backups().status() }
   async startSnapshot(reconcile = false) {
     return this.ctx.blockConcurrencyWhile(() => this.backups().start(reconcile))

@@ -18,7 +18,14 @@ export function recoveryStub(env: { SERVER_DO: DurableObjectNamespace }) {
 export const snapshotRunner = 'backup:incremental-v1'
 export type SnapshotPhase = 'inventory' | 'files' | 'index' | 'databases' | 'catalog' | 'publish' | 'complete' | 'failed'
 export type SnapshotStatus = { id: string; phase: SnapshotPhase; added: number; createdAt: string; error?: string }
+export type SnapshotProgress =
+  | { phase: 'inventory' | 'publish' | 'complete' | 'failed' }
+  | { phase: 'files' | 'index'; remaining: number }
+  | { phase: 'databases'; completed: number; total: number }
+  | { phase: 'catalog'; completed: number; tables: number; rows: number }
+
 export type SnapshotRunner = {
+  updateSnapshotProgress(requestId: string, requestedAt: string): Promise<SnapshotProgress | null>
   startSnapshot(reconcile?: boolean): Promise<SnapshotStatus>
   startUpdateSnapshot(update: SnapshotUpdate): Promise<SnapshotStatus | null>
   localSnapshotRead(path: string): Promise<Uint8Array<ArrayBuffer> | null>
