@@ -1,6 +1,6 @@
 import { runIsolated } from './app-isolate'
 import { z } from 'zod'
-import { packageSchema, type AppRelease, type AppPackage } from '../../shared/app-package'
+import { packageSchema, type AppPackage } from '../../shared/app-package'
 import type { GadgetBinding, GadgetSpec } from '../../shared/gadgets'
 import { authorizeResource } from '../../shared/authorization'
 import { creationSpaceId } from '../../shared/spaces'
@@ -27,7 +27,7 @@ export async function readAppPackage(env: ZugoidEnv, app: string, spec: GadgetSp
   const text = await object.text()
   if (await sha256Hex(text) !== ref.digest) fail(409, 'package_changed', 'App package failed verification')
   const pkg = packageSchema.parse(JSON.parse(text))
-  if (pkg.id !== ref.id || pkg.version !== ref.version || !!pkg.unot !== ref.game || pkg.resources.length !== spec.bindings.length)
+  if (pkg.id !== ref.id || pkg.version !== ref.version || pkg.resources.length !== spec.bindings.length)
     fail(409, 'package_changed', 'Incompatible App package')
   if (!verifyBindings) return pkg
   for (const resource of pkg.resources) {
@@ -61,7 +61,7 @@ export async function versionSpec(env: ZugoidEnv, app: string, version: number) 
   return parseGadgetSpec(JSON.parse(row.spec_json))
 }
 
-export async function stagePackage(env: ZugoidEnv, actor: GadgetActor, app: string, input: z.infer<typeof stageSchema>, imported?: AppRelease['match']) {
+export async function stagePackage(env: ZugoidEnv, actor: GadgetActor, app: string, input: z.infer<typeof stageSchema>) {
   const row = await managedApp(env, actor, app)
   const { revision, fromVersion } = input
   if (row.draftRevision !== revision) fail(409, 'stale_gadget', 'Reload the App before staging')
@@ -71,7 +71,7 @@ export async function stagePackage(env: ZugoidEnv, actor: GadgetActor, app: stri
   for (const h of pkg.handlers ?? []) await runIsolated(h.code)
   const text = JSON.stringify(pkg)
   const digest = await sha256Hex(text)
-  const spec: GadgetSpec = { schemaVersion: 1, release: { id: pkg.id, version: pkg.version, digest, game: !!pkg.unot, gameOnly: !pkg.html, match: imported ?? current.release?.match }, bindings: [], sections: [] }
+  const spec: GadgetSpec = { schemaVersion: 1, release: { id: pkg.id, version: pkg.version, digest }, bindings: [], sections: [] }
   const release = spec.release!
   const plans: Awaited<ReturnType<typeof planTable>>[] = []
   for (const resource of pkg.resources) {

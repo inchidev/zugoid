@@ -22,21 +22,14 @@ import { listProjectRepositories, requireProject } from './project-service'
 
 type BuildRow = ProjectBuild & { sandbox: string | null; destination: string; startedAt: string | null }
 const columns = 'id, repository_id AS repositoryId, ref, sha, state, destination, sandbox, log, digest, preview_url AS previewUrl, app_revision AS appRevision, published_version AS publishedVersion, created_at AS createdAt, started_at AS startedAt'
-const gameOutput = z.object({ files: z.record(z.string(), z.base64()) }).strict()
+const fileOutput = z.object({ files: z.record(z.string(), z.base64()) }).strict()
 const webAppOutput = z.object({ format: z.literal('web-v1'), html: z.string().min(1).max(512_000), worker: z.string().min(1).max(512_000) }).strict()
 const appOutput = z.union([
   z.object({ spec: gadgetSpecSchema, name: z.string().trim().min(1).max(80).optional(), description: z.string().max(500).optional() }).strict(),
   webAppOutput,
 ])
-const unotResult = z.object({ game: z.string(), digest: z.string(), previewUrl: z.url(), uuid: z.uuid().optional(), version: z.number().int().positive().optional() })
 const objectKey = (project: string, build: string) => `factory-builds/${project}/${build}.json`
 const targetKey = (project: string) => `factory.build_target:${project}`
-const canonicalUnotPreview = /^\/app\/game\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/play$/i
-
-function unotOrigin(env: ZugoidEnv) {
-  return env.PARTNER_LOGIN_ORIGIN === 'https://unot.app' ? 'https://unot.app' : 'https://dev.unot.app'
-}
-
 export async function buildDestination(env: ZugoidEnv, project: string): Promise<PipelineTarget | undefined> {
   const saved = await readServerSetting(env.DB, targetKey(project))
   if (saved) {
@@ -48,7 +41,7 @@ export async function buildDestination(env: ZugoidEnv, project: string): Promise
 }
 
 async function authorizeBuildWrite(env: ZugoidEnv, actor: Membership, project: string, allowAgentPropose = false) {
-  if (allowAgentPropose && (actor.authorization.principal.kind === 'agent' || actor.authorization.credential.kind === 'mcp')) {
+  if (allowAgentPropose && actor.authorization.principal.kind === 'agent') {
     const row = await requireProject(env, actor.authorization, project, false)
     authorize(actor.authorization, ServerAction.proposeCode)
     if (!projectPermissionAllowed(actor.authorization, project, Permission.proposeCode)) {
@@ -60,12 +53,6 @@ async function authorizeBuildWrite(env: ZugoidEnv, actor: Membership, project: s
 }
 
 function present({ sandbox: _sandbox, destination: _destination, startedAt: _startedAt, ...row }: BuildRow): ProjectBuild {
-  if (row.previewUrl?.startsWith('https://')) {
-    const preview = new URL(row.previewUrl)
-    const version = preview.searchParams.get('preview')
-    if (canonicalUnotPreview.test(preview.pathname) && version && /^v[1-9][0-9]{0,8}$/.test(version))
-      return { ...row, gameUuid: preview.pathname.split('/')[3], gameVersion: Number(version.slice(1)) }
-  }
   return row
 }
 
@@ -246,9 +233,9 @@ async function settleBuild(env: ZugoidEnv, build: BuildRow, project: string) {
       const target = JSON.parse(build.destination) as PipelineTarget
       if (!content || !env.FILES) throw new Error('Missing build output')
       const parsed = JSON.parse(content)
-      const output = target.kind === 'unot' ? gameOutput.parse(parsed) : appOutput.parse(parsed)
+      const output = target.kind === 'external' ? fileOutput.parse(parsed) : appOutput.parse(parsed)
       const normalized = JSON.stringify(output)
-      checksum = target.kind === 'unot' && 'files' in output
+      checksum = target.kind === 'external' && 'files' in output
         ? await digest(JSON.stringify(Object.entries(output.files).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)))
         : await digest(normalized)
       await trackedFiles(env, [objectKey(project, id)], () => env.FILES!.put(objectKey(project, id), JSON.stringify({ target, output })))
@@ -278,26 +265,22 @@ export async function stageBuild(env: ZugoidEnv, actor: Membership, project: str
 
   let url: string
   let revision: number | null = null
-  if (target.kind === 'unot') {
-    if (!env.FACTORY_UNOT_KEY) fail(409, 'unot_target_missing', 'Connect the studio build credential')
-    const origin = unotOrigin(env)
-    const payload = gameOutput.parse(envelope.output)
-    const response = await fetch(origin + '/internal/factory/heavy', { method: 'POST', redirect: 'manual',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env.FACTORY_UNOT_KEY },
-      body: JSON.stringify({ game: target.game, ...(/^g[a-f0-9]{15}$/.test(target.game) ? { projectId: project } : {}), commit: build.sha, digest: build.digest, files: payload.files,
+  if (target.kind === 'external') {
+    if (!env.FACTORY_DELIVERY_URL || !env.FACTORY_DELIVERY_KEY) fail(409, 'delivery_missing', 'Configure a build destination')
+    const endpoint = new URL(env.FACTORY_DELIVERY_URL)
+    if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password) fail(409, 'delivery_invalid', 'Invalid build destination')
+    const payload = fileOutput.parse(envelope.output)
+    const response = await fetch(endpoint.href, { method: 'POST', redirect: 'manual',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env.FACTORY_DELIVERY_KEY },
+      body: JSON.stringify({ key: target.key, projectId: project, commit: build.sha, digest: build.digest, files: payload.files,
         release: await isProjectRelease(env, project, build) }),
       signal: AbortSignal.timeout(45_000) })
-    if (!response.ok) fail(502, 'unot_target_failed', 'Unot refused the private build')
-    const result = unotResult.parse(await response.json())
-    const preview = new URL(result.previewUrl)
-    const validPath = (canonicalUnotPreview.test(preview.pathname) && /^v[1-9][0-9]*$/.test(preview.searchParams.get('preview') ?? ''))
-      || new RegExp(`^/app/game/${target.game}:v[1-9][0-9]*$`).test(preview.pathname)
-    if (/^g[a-f0-9]{15}$/.test(target.game) && (!result.uuid || !result.version
-      || preview.href !== origin + '/app/game/' + result.uuid + '/play?preview=v' + result.version))
-      fail(502, 'unot_target_failed', 'The version does not match the game preview')
-    if (result.game !== target.game || result.digest !== build.digest || preview.origin !== origin || !validPath) {
-      fail(502, 'unot_target_failed', 'Unot returned an unexpected version')
-    }
+    if (!response.ok) fail(502, 'delivery_failed', 'Destination refused the build')
+    const result = z.object({ key: z.literal(target.key), digest: z.literal(build.digest), previewUrl: z.url() }).safeParse(await response.json())
+    if (!result.success) fail(502, 'delivery_failed', 'Destination returned an unexpected build')
+    const preview = new URL(result.data.previewUrl)
+    if (preview.origin !== endpoint.origin || preview.protocol !== 'https:' || preview.username || preview.password)
+      fail(502, 'delivery_failed', 'Invalid preview location')
     url = preview.href
   } else {
     if (actor.authorization.principal.kind !== 'human') fail(403, 'project_denied', 'Staging an App build requires a human session')

@@ -1,4 +1,3 @@
-import { gamePackage } from '../examples/flux-basin/package.mjs'
 import assert from 'node:assert/strict'
 import { financePackage } from '../examples/finance/package.mjs'
 import { createFixtureRole } from './test-role-fixture.mjs'
@@ -115,25 +114,7 @@ export async function testAppPackages({ api, runtimes, ids, memberId, origin }) 
   console.log('PASS: Apps packages, Finance, preview, deployment, role revocation, replay across HTTP and MCP, isolated stores and rollback')
 }
 
-export async function testGamePackage(api, server) {
-  const post = async (path, body, expected = 200) => (await api('alpha', path, { method: 'POST', body, expected })).payload
-  const { gadget } = await post('/api/servers/' + server + '/gadgets', { name: 'Game' })
-  const base = '/api/gadgets/' + gadget.id
-  const pkg = await gamePackage()
-  const draft = (await post(base + '/package', { package: pkg, revision: 1 })).gadget
-  await post(base + '/publish', { revision: 2 }, 409)
-  const exported = (await api('alpha', base + '/package')).payload
-  assert.deepEqual(exported, pkg)
-  await post(base + '/package', { revision: 2, package: pkg, match: { digest: draft.draftSpec.release.digest } }, 400)
-  await post(base + '/publish', { revision: 2, unot: true }, 409)
-  const status = await post(base + '/unot', { action: 'status' })
-  assert.equal(status.connected, false)
-  console.log('PASS: game package round trip, reject untrusted receipts and unauthenticated publishing')
-  return { gadget, pkg }
-}
-
 export async function testPortableApps(api, server) {
-  await testGamePackage(api, server)
   const post = async (path, body) => (await api('alpha', path, { method: 'POST', body })).payload
   const { gadget } = await post('/api/servers/' + server + '/gadgets', { name: 'Wallet' })
   const base = '/api/gadgets/' + gadget.id

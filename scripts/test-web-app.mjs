@@ -6,20 +6,20 @@ const appId = 'f663a101-ed31-4e94-a994-5d2d73bcf7c1'
 const projectId = '8897899d-5584-413b-b9cf-08badcbcc056'
 const target = { kind: 'app', app: appId }
 const gameProjectId = 'a4cb8b54-d39c-49fc-a504-2a6bf9a56615'
-const gameTarget = { kind: 'unot', game: 'farm' }
+const gameTarget = { kind: 'external', key: 'farm' }
 const gameFiles = { 'game.json': 'e30=', 'server.mjs': 'ZXhwb3J0IHt9' }
 const sha256 = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const gameDigest = sha256(Object.entries(gameFiles))
-const gameUrl = 'https://dev.unot.app/app/game/farm:v1'
+const gameUrl = 'https://example.org/app/game/farm:v1'
 export const testFactoryTargets = JSON.stringify({ [projectId]: target, [gameProjectId]: gameTarget })
 
-export async function testUnotBuildReceiver(request) {
+export async function testExternalBuildReceiver(request) {
   assert.equal(request.method, 'POST')
-  assert.equal(request.headers.get('Authorization'), 'Bearer unot-integration-only')
+  assert.equal(request.headers.get('Authorization'), 'Bearer delivery-integration-only')
   assert.deepEqual(await request.json(), {
-    game: 'farm', commit: 'b'.repeat(40), digest: gameDigest, files: gameFiles, release: true,
+    projectId: gameProjectId, key: 'farm', commit: 'b'.repeat(40), digest: gameDigest, files: gameFiles, release: true,
   })
-  return Response.json({ game: 'farm', digest: gameDigest, previewUrl: gameUrl })
+  return Response.json({ key: 'farm', digest: gameDigest, previewUrl: gameUrl })
 }
 
 export async function testWebApp({ api, runtimes, ids }) {
@@ -83,7 +83,7 @@ export async function testWebApp({ api, runtimes, ids }) {
   console.log('PASS: Factory stages and publishes a Web App, sandboxed HTML opens and a real Worker Loader reads all authorized Data pages')
 }
 
-export async function testUnotFactoryBuild({ api, runtimes }) {
+export async function testExternalFactoryBuild({ api, runtimes }) {
   const db = await runtimes.alpha.getD1Database('DB')
   const bucket = await runtimes.alpha.getR2Bucket('FILES')
   const { owner_id: owner } = await db.prepare('SELECT owner_id FROM server').first()
@@ -98,5 +98,5 @@ export async function testUnotFactoryBuild({ api, runtimes }) {
   const result = (await api('alpha', `/api/projects/${gameProjectId}/builds/${build}/stage`, { method: 'POST' })).payload
   assert.equal(result.previewUrl, gameUrl)
   assert.equal(result.appRevision, null)
-  console.log('PASS: Factory stages tagged Unot artifacts with the original game, files, commit, digest and release contract')
+  console.log('PASS: Factory stages tagged External artifacts with the original game, files, commit, digest and release contract')
 }

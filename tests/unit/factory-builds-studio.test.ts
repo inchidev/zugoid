@@ -4,7 +4,7 @@ import { Permission } from '../../shared/permissions'
 import { lizardApiBase } from '../../server/utils/factory-lizard'
 import { buildDestination, listBuilds, setBuildTarget, stageBuild } from '../../server/utils/factory-builds'
 import { commitArtifactsFiles } from '../../server/utils/factory-artifacts'
-import { gameStudio } from '../../server/utils/game-studio'
+import { factoryWorkspace } from '../../server/utils/factory-workspace'
 import { factoryTools } from '../../server/utils/factory-tools'
 import { requireMemberForUser } from '../../server/utils/channel-access'
 import { pktLine } from '../../server/utils/git-pack'
@@ -22,21 +22,21 @@ describe('studio factory builds', () => {
       .run(Permission.readProjects | Permission.proposeCode, 'fixture-agent')
     const owner = await f.actor()
     const project = await createProject(f.env, owner, { name: 'Race', description: '' })
-    const env = { ...f.env, FACTORY_CODE: {}, FACTORY_UNOT_KEY: 'studio-key',
+    const env = { ...f.env, FACTORY_CODE: {}, FACTORY_DELIVERY_KEY: 'studio-key',
       CHANNEL_DO: { getByName: () => ({ fanout: async () => {} }) }, SERVER_DO: { getByName: () => ({ broadcast: async () => {} }) } } as unknown as typeof f.env
     const actor = await requireMemberForUser(env, { id: ids.owner, kind: 'human', displayName: 'Owner' } as Membership['user'], ids.server)
-    f.db.prepare("UPDATE users SET display_name='Unot Game Maker' WHERE id=?").run(ids.agent)
-    await setBuildTarget(env, actor, project.id, { target: { kind: 'unot', game: 'race' } })
-    const input = { action: 'send' as const, projectId: project.id, key: crypto.randomUUID(), text: 'Race with friends' }
+    f.db.prepare("UPDATE users SET display_name='Project Agent' WHERE id=?").run(ids.agent)
+    await setBuildTarget(env, actor, project.id, { target: { kind: 'external', key: 'race' } })
+    const input = { action: 'send' as const, projectId: project.id, key: crypto.randomUUID(), text: 'Race with friends', agentName: 'Project Agent', prompt: 'Design a race' }
     const wait = (p: Promise<unknown>) => { void p.catch(() => {}) }
-    const sent = await gameStudio(env, actor, input, wait)
-    expect(await gameStudio(env, actor, input, wait)).toEqual(sent)
-    expect(await gameStudio(env, actor, { action: 'receipt', projectId: project.id, key: input.key }, wait)).toEqual(sent)
-    await expect(gameStudio(env, actor, { ...input, text: 'Different' }, wait)).rejects.toMatchObject({ statusCode: 409 })
-    const history = await gameStudio(env, actor, { action: 'open', projectId: project.id }, wait)
+    const sent = await factoryWorkspace(env, actor, input, wait)
+    expect(await factoryWorkspace(env, actor, input, wait)).toEqual(sent)
+    expect(await factoryWorkspace(env, actor, { action: 'receipt', projectId: project.id, key: input.key }, wait)).toEqual(sent)
+    await expect(factoryWorkspace(env, actor, { ...input, text: 'Different' }, wait)).rejects.toMatchObject({ statusCode: 409 })
+    const history = await factoryWorkspace(env, actor, { action: 'open', projectId: project.id }, wait)
     expect(history).toMatchObject({ turns: [{ text: input.text }] })
     expect(f.db.prepare("SELECT c.type, p.type AS parent FROM agent_runs r JOIN channels c ON c.id=r.channel_id JOIN channels p ON p.id=c.parent_id").all()).toEqual([{ type: 'thread', parent: 'dm' }])
-    await expect(gameStudio(env, { ...actor, isOwner: false }, input, wait)).rejects.toMatchObject({ statusCode: 403 })
+    await expect(factoryWorkspace(env, { ...actor, isOwner: false }, input, wait)).rejects.toMatchObject({ statusCode: 403 })
   })
 
   it('validates FACTORY_LIZARD_BASE_URL and defaults to lizard.build', () => {
@@ -46,30 +46,30 @@ describe('studio factory builds', () => {
     expect(() => lizardApiBase({ FACTORY_LIZARD_BASE_URL: 'https://dev.zugoid.com/v1/studio-lizard?x=1' })).toThrow()
   })
 
-  it('stores per-project build targets in server_settings and stages canonical Unot UUID preview URLs', async () => {
+  it('stores per-project build targets in server_settings and stages canonical external preview URLs', async () => {
     const f = mcpFixture()
     const ownerAuth = await f.actor()
     const actor = { authorization: ownerAuth } as Membership
     const project = await createProject(f.env, ownerAuth, { name: 'Sky Race', description: 'Factory game' })
 
     expect(await buildDestination(f.env, project.id)).toBeUndefined()
-    expect(await setBuildTarget(f.env, actor, project.id, { target: { kind: 'unot', game: 'skyrace' } }))
-      .toEqual({ target: { kind: 'unot', game: 'skyrace' } })
-    expect(await buildDestination(f.env, project.id)).toEqual({ kind: 'unot', game: 'skyrace' })
+    expect(await setBuildTarget(f.env, actor, project.id, { target: { kind: 'external', key: 'skyrace' } }))
+      .toEqual({ target: { kind: 'external', key: 'skyrace' } })
+    expect(await buildDestination(f.env, project.id)).toEqual({ kind: 'external', key: 'skyrace' })
 
     const files = new Map<string, string>()
     const sha = 'a'.repeat(40)
     const digest = 'b'.repeat(64)
     const buildId = '01a28f00-0000-7000-8000-000000000001'
     const gameUuid = '01a28f00-0000-7000-8000-000000000099'
-    const target = { kind: 'unot' as const, game: 'skyrace' }
+    const target = { kind: 'external' as const, key: 'skyrace' }
     const bundle = { target, output: { files: { 'game.json': 'e30=', 'server.js': 'e30=', 'web/index.html': 'PGgxPk9LPC9oMT4=' } } }
     files.set(`factory-builds/${project.id}/${buildId}.json`, JSON.stringify(bundle))
 
     const env = {
       ...f.env,
-      PARTNER_LOGIN_ORIGIN: 'https://unot.app',
-      FACTORY_UNOT_KEY: 'uf1.test',
+      FACTORY_DELIVERY_URL: 'https://example.org/deliver',
+      FACTORY_DELIVERY_KEY: 'uf1.test',
       FACTORY_LIZARD_KEY: 'liz-test',
       FACTORY_LIZARD_PROJECT: 'proj-test',
       FILES: {
@@ -91,18 +91,17 @@ describe('studio factory builds', () => {
     expect(listed.target).toEqual(target)
 
     const fetchMock = vi.fn(async (url: string | URL) => {
-      expect(String(url)).toBe('https://unot.app/internal/factory/heavy')
+      expect(String(url)).toBe('https://example.org/deliver')
       return Response.json({
-        game: 'skyrace',
+        key: 'skyrace',
         digest,
-        previewUrl: `https://unot.app/app/game/${gameUuid}/play?preview=v1`,
+        previewUrl: `https://example.org/app/game/${gameUuid}/play?preview=v1`,
       })
     })
     vi.stubGlobal('fetch', fetchMock)
 
     const staged = await stageBuild(env, actor, project.id, buildId)
-    expect(staged).toMatchObject({ gameUuid, gameVersion: 1 })
-    expect(staged.previewUrl).toBe(`https://unot.app/app/game/${gameUuid}/play?preview=v1`)
+    expect(staged.previewUrl).toBe(`https://example.org/app/game/${gameUuid}/play?preview=v1`)
     expect(fetchMock).toHaveBeenCalledTimes(1)
 
     expect(await setBuildTarget(f.env, actor, project.id, { target: null })).toEqual({ target: null })
@@ -113,7 +112,7 @@ describe('studio factory builds', () => {
     const f = mcpFixture()
     const ownerAuth = await f.actor()
     const project = await createProject(f.env, ownerAuth, { name: 'Moon Runner', description: '' })
-    await setBuildTarget(f.env, { authorization: ownerAuth } as Membership, project.id, { target: { kind: 'unot', game: 'moonrun' } })
+    await setBuildTarget(f.env, { authorization: ownerAuth } as Membership, project.id, { target: { kind: 'external', key: 'moonrun' } })
     await f.env.DB.prepare('INSERT INTO project_repositories (id, project_id, provider, host, external_id, slug, default_branch, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .bind('repo-2', project.id, 'artifacts', 'https://artifacts.example', 'ext-2', 'moon-runner', 'main', ids.owner, '2026-12-19T00:00:00.000Z').run()
 
@@ -163,8 +162,8 @@ describe('studio factory builds', () => {
       throw new Error('Unexpected fetch: ' + target)
     }))
 
-    const mcp = factoryTools(env, { ...ownerAuth, credential: { kind: 'mcp', id: 'token', scopes: ['factory:read', 'factory:write'] } })
-    await expect(mcp.update({ projectId: project.id, expectedSha: 'c'.repeat(40), files: { 'GAME.md': 'race' }, message: 'Stale design' })).rejects.toMatchObject({ statusCode: 409 })
+    const workspace = factoryTools(env, ownerAuth)
+    await expect(workspace.update({ projectId: project.id, expectedSha: 'c'.repeat(40), files: { 'GAME.md': 'race' }, message: 'Stale design' })).rejects.toMatchObject({ statusCode: 409 })
     expect(wakeCalls).toBe(0)
     revoked.length = 0
     // Omitted branch defaults to working branch under gitFlow.branchPrefix and still queues a Lizard build

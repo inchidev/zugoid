@@ -1,3 +1,5 @@
+import { factoryWorkspace, studioAction } from '../../server/utils/factory-workspace'
+import type { Membership } from '../../server/utils/guards'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mcpFixture, ids } from '../helpers/outbound-mcp'
 import { fakeArtifacts, type FakeArtifacts } from '../helpers/artifacts'
@@ -5,8 +7,6 @@ import { ALL_PERMISSIONS, Permission } from '../../shared/permissions'
 import { codeEnvironmentSchema, repositoryResourceId } from '../../shared/code-environments'
 import { DEFAULT_GIT_FLOW, type ProjectGitFlow } from '../../shared/project-factory'
 import { projectRepositoryName, projectReleaseSchema } from '../../shared/software-factory'
-import { bootstrapGame } from '../../server/utils/game-studio'
-import { factoryTools } from '../../server/utils/factory-tools'
 import { factoryHash } from '../../server/utils/factory-authority'
 import { ensureBox } from '../../server/utils/factory-boxes'
 import { findAgentRun } from '../../server/utils/agent-run-service'
@@ -120,29 +120,23 @@ describe('where a repository in Zugoid exists', () => {
 })
 
 describe('a repository created from a Project', () => {
-  it('starts a private SDK game via MCP and continues the same branch from a studio session', async () => {
-    const owner = await f.actor()
-    const mcp = { ...owner, credential: { kind: 'mcp', id: 'owner-token', scopes: ['factory:read', 'factory:write', 'factory:create'] } as const }
-    Object.assign(f.env, { PARTNER_LOGIN_ORIGIN: 'https://dev.unot.app', FACTORY_UNOT_KEY: 'fixture' })
-    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
-      if (!String(url).startsWith('https://dev.unot.app/sdk/factory/')) return fake.network(url, init)
-      const game = String(url).split('/').pop()!.split('.')[0]!
-      return Response.json({ sdkVersion: 1, game, files: { 'SKILL.md': 'Rules', 'GAME.md': 'Design', 'factory.sh': 'set -eu', ['heavy/' + game + '/game.json']: '{}' } })
-    })
-    const key = crypto.randomUUID()
-    await expect(bootstrapGame(f.env, { ...mcp, credential: { ...mcp.credential, scopes: ['factory:read','factory:write'] } }, key)).rejects.toThrow()
-    await expect(createProjectRepository(f.env, mcp, 'proj', {})).rejects.toMatchObject({ statusCode: 403 })
-    const game = await bootstrapGame(f.env, mcp, key)
-    const projectId = game.projectId
-    expect(await bootstrapGame(f.env, owner, key)).toEqual(game)
-    expect((await bootstrapGame(f.env, mcp, crypto.randomUUID())).game).not.toBe(game.game)
-    const tools = factoryTools(f.env, mcp)
-    const head = await tools.read({ projectId })
-    expect(head).toMatchObject({ ref: 'main', files: expect.arrayContaining(['SKILL.md', 'factory.sh', 'GAME.md']) })
-    const update = { projectId, expectedSha: 'sha' in head ? head.sha! : '', files: { 'GAME.md': 'New design' }, message: 'Design' }
-    await tools.update(update)
-    await expect(tools.update(update)).rejects.toMatchObject({ statusCode: 409 })
-    expect(await factoryTools(f.env, owner).read({ projectId, path: 'GAME.md' })).toMatchObject({ content: 'New design' })
+  it('initializes a workspace from caller files and protects concurrent branch updates', async () => {
+    const authorization = await f.actor()
+    const actor = { isOwner: true, authorization } as Membership
+    const call = (input: unknown) => factoryWorkspace(f.env, actor, studioAction.parse(input), () => {})
+    const projectId = crypto.randomUUID()
+    const create = { action: 'create', name: 'Docs', projectId, repository: 'docs-sample',
+      target: { kind: 'external', key: 'docs' }, files: { 'guide.md': 'Start', 'factory.sh': 'set -eu' } }
+    const workspace = await call(create)
+    expect(await call(create)).toEqual(workspace)
+    await expect(call({ ...create, repository: 'other' })).rejects.toMatchObject({ statusCode: 409 })
+    await expect(factoryWorkspace(f.env, { ...actor, isOwner: false }, studioAction.parse(create), () => {})).rejects.toMatchObject({ statusCode: 403 })
+    const head = await call({ action: 'read', projectId })
+    expect(head).toMatchObject({ ref: 'main', files: expect.arrayContaining(['guide.md', 'factory.sh']) })
+    const change = { action: 'update', projectId, expectedSha: 'sha' in head ? head.sha : '', files: { 'guide.md': 'Ready' }, message: 'Update' }
+    await call(change)
+    await expect(call(change)).rejects.toMatchObject({ statusCode: 409 })
+    expect(await call({ action: 'read', projectId, path: 'guide.md' })).toMatchObject({ content: 'Ready' })
     expect(f.db.prepare('SELECT id FROM agent_runs').all()).toHaveLength(0)
   })
 

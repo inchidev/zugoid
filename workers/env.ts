@@ -18,7 +18,8 @@ export type ZugoidEnv = {
   FACTORY_LIZARD_KEY?: string
   FACTORY_LIZARD_PROJECT?: string
   FACTORY_PIPELINE_PROJECTS?: string
-  FACTORY_UNOT_KEY?: string
+  FACTORY_DELIVERY_URL?: string
+  FACTORY_DELIVERY_KEY?: string
   APP_WORKER_LOADER?: WorkerLoader
   /** Dedicated repository integration, separate from GitHub sign-in. Never exposed to compute. */
   GITHUB_AGENT_APP_ID?: string
@@ -163,8 +164,8 @@ export type ZugoidEnv = {
   PARTNER_DISPLAY_NAME?: string
   /** HTTPS origin of the app that handles sign-in started from this Server. */
   PARTNER_LOGIN_ORIGIN?: string
-  /** Per-studio Platform secret for installing and renewing the managed Unot MCP connection. */
-  UNOT_STUDIO_MCP_KEY?: string
+  MANAGED_MCP_KEY?: string
+  MANAGED_MCP_NAME?: string
   /** The Host a proxy rewrites this Server's requests to, for a runtime that picks the Worker by Host: served as PUBLIC_ORIGIN. */
   ZUGOID_INTERNAL_HOST?: string
   ADMIN_PASSWORD?: string

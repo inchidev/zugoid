@@ -4,7 +4,6 @@ import { artifactsRepositoryName, type RunEnvironment } from '../../shared/code-
 import { inspectReceivePack, type ExpectedPush } from '../../shared/git-pktline'
 import { newId, nowIso } from '../../shared/ids'
 import { Permission } from '../../shared/permissions'
-import { initializingGame } from './game-bootstrap-access'
 import { projectPermissionAllowed } from '../../shared/project-access'
 import { projectGitFlow, type ProjectGitFlow } from '../../shared/project-factory'
 import { isOperatorManaged } from '../../shared/server-runtime'
@@ -415,8 +414,8 @@ export async function readArtifactsFile(env: ZugoidEnv, auth: AuthorizationConte
 }
 
 /** Commits text file additions, updates or deletions directly into a Project's Artifacts repository and enqueues a Lizard build. */
-export async function commitArtifactsFiles(env: ZugoidEnv, auth: AuthorizationContext, projectId: string, request: unknown) {
-  const automated = auth.principal.kind === 'agent' || (auth.credential.kind === 'mcp' && !initializingGame(auth, projectId))
+export async function commitArtifactsFiles(env: ZugoidEnv, auth: AuthorizationContext, projectId: string, request: unknown, workingBranch = false) {
+  const automated = auth.principal.kind === 'agent' || workingBranch
   const project = await requireProject(env, auth, projectId, !automated)
   if (automated) {
     authorize(auth, ServerAction.proposeCode)

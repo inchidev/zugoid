@@ -55,8 +55,8 @@ function ownerPrincipal(): McpPrincipal {
   }
 }
 
-function createHandler(principal = ownerPrincipal(), overrides: Partial<ZugoidEnv> = {}) {
-  return { fetch: (request: Request) => serveMcpRequest(request, { env: { ...dataEnv(sqlite), ...overrides } as ZugoidEnv, principal, schedule: () => {} }) }
+function createHandler(principal = ownerPrincipal()) {
+  return { fetch: (request: Request) => serveMcpRequest(request, { env: dataEnv(sqlite) as ZugoidEnv, principal, schedule: () => {} }) }
 }
 
 async function call(handler: ReturnType<typeof createHandler>, message: Record<string, unknown>) {
@@ -78,21 +78,6 @@ async function call(handler: ReturnType<typeof createHandler>, message: Record<s
 }
 
 describe('Zugoid MCP server', () => {
-  it('keeps Factory off legacy tokens and separates discovery from editing and staging', async () => {
-    const list = async (scopes: McpPrincipal['scopes'], available = true) => {
-      const p = ownerPrincipal()
-      p.scopes = scopes
-      p.authorization = { ...p.authorization, credential: { kind: 'mcp', id: 'token', scopes } }
-      const handler = createHandler(p, available ? { FACTORY_CODE: {} as NonNullable<ZugoidEnv['FACTORY_CODE']> } : {})
-      const { payload } = await call(handler, { jsonrpc: '2.0', id: 1, method: 'tools/list' })
-      return payload.result.tools!.map(t => t.name).filter(name => name.includes('factory'))
-    }
-    expect(await list(ownerPrincipal().scopes)).toEqual([])
-    expect(await list(['factory:read', 'factory:write'], false)).toEqual([])
-    expect(await list(['factory:read'])).toEqual(['list_factory_projects', 'read_factory_file', 'list_factory_builds'])
-    expect(await list(['factory:read', 'factory:write'])).toContain('execute_factory_build')
-  })
-
   it('creates sibling tables and reads typed updates through scoped MCP tools', async () => {
     const principal = ownerPrincipal()
     const scopes = ['data:manage', 'data:read', 'data:write'] as const

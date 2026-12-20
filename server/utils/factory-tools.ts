@@ -24,7 +24,6 @@ export const factoryStage = z.object({ projectId, buildId: z.string().min(1).max
 /** The Run mandate narrows, never expands, the caller's project grants. */
 export function factoryTools(env: ZugoidEnv, authorization: AuthorizationContext, mandate?: string | null) {
   const actor = { authorization } as Membership
-  const external = authorization.credential.kind === 'mcp'
   function permits(id: string) {
     return (!mandate || mandate === id) && projectPermissionAllowed(authorization, id, Permission.proposeCode)
   }
@@ -35,7 +34,6 @@ export function factoryTools(env: ZugoidEnv, authorization: AuthorizationContext
     if (!repository || !projectPermissionAllowed(authorization, id, Permission.proposeCode, { kind: 'repositories', id: 'artifacts:' + repository.name }))
       fail(404, 'artifacts_missing', 'No authorized Artifacts repository')
     const target = await buildDestination(env, id)
-    if (external && target?.kind !== 'unot') fail(403, 'game_required', 'Select a project with a Unot destination')
     return { repository, target }
   }
   return {
@@ -43,7 +41,7 @@ export function factoryTools(env: ZugoidEnv, authorization: AuthorizationContext
       const projects = (await listProjects(env, authorization)).filter(p => !p.archivedAt && permits(p.id))
       const items = await Promise.all(projects.map(async p => {
         const [repo, target] = await Promise.all([projectArtifactsRepository(env, p.id), buildDestination(env, p.id)])
-        if (!repo || (external && target?.kind !== 'unot')
+        if (!repo
           || !projectPermissionAllowed(authorization, p.id, Permission.proposeCode, { kind: 'repositories', id: 'artifacts:' + repo.name })) return null
         const meta = await env.DB.prepare('SELECT factory_json AS flow FROM projects WHERE id=?').bind(p.id).first<{ flow: string | null }>()
         const flow = projectGitFlow(meta?.flow)
@@ -67,7 +65,7 @@ export function factoryTools(env: ZugoidEnv, authorization: AuthorizationContext
     },
     async update({ projectId, ...input }: z.infer<typeof factoryFiles>) {
       await check(projectId)
-      return commitArtifactsFiles(env, authorization, projectId, input)
+      return commitArtifactsFiles(env, authorization, projectId, input, true)
     },
     async builds(input: z.infer<typeof factoryProject>) {
       await check(input.projectId)

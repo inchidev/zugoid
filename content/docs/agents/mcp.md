@@ -138,11 +138,7 @@ The full reference is in [docs/mcp.md](https://github.com/inchidev/zugoid/blob/m
 
 ## External tools for Agents
 
-Agents on your Server can call outside MCP servers from **Server settings → Tools**. Public documentation sources and Owner-configured HTTPS endpoints offer read-only tools. Unot development studios can also connect a personal Unot draft account.
-
-### Connect Unot development drafts
-
-In a hosted Unot development studio, select **Unot dev game drafts** in **Tools**. Enter the bearer access token and its expiry from the author's Unot dev MCP connection. Choose an Agent and allow the tools it needs. The author starts the Run with that connection and names the draft. The Agent can open it, save against the current version, play that exact new version, and return its private preview link. Turn on **Use external tools** for the Agent's Role and the Run initiator.
+Agents on your Server can call outside MCP servers from **Server settings → Tools**. Public documentation sources and Owner-configured HTTPS endpoints offer read-only tools.
 
 ### Connect your own MCP server
 

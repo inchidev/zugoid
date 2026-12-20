@@ -57,16 +57,6 @@ it('changes the tool identity when only the remote output contract changes', asy
   expect(changed[0]!.name).not.toBe(original[0]!.name)
 })
 
-it.each([
-  ['-studio.unot.app', 'https://unot.app/mcp/games'],
-  ['-studio-dev.unot.app', 'https://dev.unot.app/mcp/games'],
-])('connects %s only to its reviewed game endpoint', async (suffix, expected) => {
-  const remote = remoteMcp()
-  const studioOrigin = 'https://00000000-0000-4000-8000-000000000001' + suffix
-  await withMcpClient({ providerId: 'unot-dev-games', studioOrigin }, 'test-token', undefined, client => client.listTools())
-  expect(remote.calls.some(call => call.method === 'tools/list')).toBe(true)
-  expect(remote.calls.every(call => call.url === expected)).toBe(true)
-})
-it.each(['https://unot.app/mcp/games/', 'https://unot.app/mcp/games?next=other', 'https://unot.app.example.org/mcp/games'])('rejects unreviewed game endpoint %s', url => {
+it.each(['https://example.net/mcp/tools/', 'https://example.net/mcp/tools?next=other', 'https://example.net.example.org/mcp/tools'])('rejects unreviewed endpoint %s', url => {
   expect(() => mcpBoundedFetch(url, null, new AbortController().signal)).toThrow()
 })

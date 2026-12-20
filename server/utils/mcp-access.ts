@@ -173,11 +173,6 @@ async function authenticateRunCredential(env: ZugoidEnv, token: string): Promise
 }
 
 export function requireMcpAccess(principal: McpPrincipal, scope: McpScope): void {
-  if (scope.startsWith('factory:')) {
-    authorizeMcpCredential(principal.authorization, scope)
-    authorize(principal.authorization, ServerAction.proposeCode)
-    return
-  }
   if (scope.startsWith('messages:') || scope.startsWith('mail:')) {
     // Chat role overrides, DM permissions and Mailbox grants are checked by message-service and mail-service.
     authorizeMcpCredential(principal.authorization, scope)

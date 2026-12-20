@@ -1,6 +1,5 @@
-import { workshop, publishGame } from './test-app-unot.mjs'
 import { testDesktop } from './test-desktop.mjs'
-import { testAppPackages, testGamePackage, testPortableApps } from './test-app-packages.mjs'
+import { testAppPackages, testPortableApps } from './test-app-packages.mjs'
 import { testDirectRecovery, testSnapshots } from './test-snapshots.mjs'
 import { testDataStores } from './test-data-stores.mjs'
 import { testData } from './test-data.mjs'
@@ -21,7 +20,7 @@ import { testMcpMessages } from './test-mcp-messages.mjs'
 import { testAgentRoles } from './test-agent-roles.mjs'
 import { testRoleManagement } from './test-role-management.mjs'
 import { testGadgetAuthorization } from './test-gadget-authorization.mjs'
-import { testFactoryTargets, testUnotBuildReceiver, testUnotFactoryBuild, testWebApp } from './test-web-app.mjs'
+import { testFactoryTargets, testExternalBuildReceiver, testExternalFactoryBuild, testWebApp } from './test-web-app.mjs'
 import { testInbox } from './test-inbox.mjs'
 import { testInboundMail } from './test-inbound-mail.mjs'
 import { testAccounts } from './test-accounts.mjs'
@@ -43,9 +42,7 @@ const classes = {
   DATA_DO: 'DataDurableObject',
   PORTAL_DO: 'PortalDurableObject',
 }
-const studioOrigin = 'https://00000000-0000-4000-8000-000000000001-studio-dev.unot.app'
 const origins = {
-  studio: studioOrigin,
   alpha: `http://127.0.0.1:${port}`,
   beta: `http://127.0.0.1:${port + 1}`,
 }
@@ -103,7 +100,6 @@ async function api(
       headers: {
         Host: new URL(origins[server]).host,
         Origin: origins[server],
-        ...(server === 'studio' && { 'X-Forwarded-Proto': 'https' }),
         Cookie: cookies[actor] || '',
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
         ...headers,
@@ -130,7 +126,7 @@ async function api(
   return { response, payload }
 }
 try {
-  for (const [index, name] of (basicStorage ? ['alpha', 'beta'] : ['alpha', 'beta', 'studio']).entries()) {
+  for (const [index, name] of ['alpha', 'beta'].entries()) {
     runtimes[name] = new Miniflare(
       convertV4MiniflareOptions({
         host: '127.0.0.1',
@@ -158,14 +154,12 @@ try {
             ),
             serviceBindings: { ASSETS: assets },
             outboundService: async request => {
-              const game = await workshop(request)
-              if (game) return game
               const git = await githubSetupFixture(request)
               if (git) return git
               const mcp = await outboundMcpFixture(request)
               if (mcp) return mcp
               const url = new URL(request.url)
-              if (url.origin === 'https://dev.unot.app' && url.pathname === '/internal/factory/heavy') return testUnotBuildReceiver(request)
+              if (url.origin === 'https://example.org' && url.pathname === '/deliver') return testExternalBuildReceiver(request)
               if (url.hostname === 'preview.example.test') {
                 if (url.pathname === '/redirect-private') return new Response(null, { status: 302, headers: { Location: 'http://169.254.169.254/' } })
                 if (url.pathname === '/image.png') return new Response(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7foAAAAASUVORK5CYII=', 'base64'), { headers: { 'Content-Type': 'image/png' } })
@@ -186,7 +180,6 @@ try {
             },
             bindings: {
               PUBLIC_ORIGIN: origins[name],
-              ...(name === 'studio' && { UNOT_STUDIO_MCP_KEY: 'm'.repeat(48), PARTNER_SIGNIN_KEY: 'p'.repeat(48) }),
               ZUGOID_ACCOUNT_ID: 'a'.repeat(32),
               ZUGOID_WORKER_NAME: 'server-' + name,
               ZUGOID_SERVER_MARKER: 'zugoid.com/server-v1',
@@ -195,7 +188,7 @@ try {
               ...(name === 'beta' && !basicStorage && { ZUGOID_HOST_TOKEN: 'h'.repeat(48), ZUGOID_HOST_MAINTENANCE: '1' }),
               AUTH_SECRET: (name + '-server-secret-').repeat(4),
               FACTORY_PIPELINE_PROJECTS: testFactoryTargets,
-              FACTORY_UNOT_KEY: 'unot-integration-only',
+              FACTORY_DELIVERY_URL: 'https://example.org/deliver', FACTORY_DELIVERY_KEY: 'delivery-integration-only',
               INBOUND_EMAIL_SECRET: (name + '-inbound-secret-').repeat(4),
               APP_NAME: name,
               ADMIN_USERNAME: 'owner',
@@ -216,11 +209,6 @@ try {
     }
     // The first request bootstrapped this empty database, as it does for a new Server.
     assert.ok(await db.prepare('SELECT version FROM server_schema').first())
-    if (name === 'studio') {
-      // Miniflare dispatch reaches the test Worker by its loopback socket.
-      await db.prepare("INSERT OR IGNORE INTO server_domains(origin,hostname,is_primary,created_at) VALUES(?,?,0,datetime('now'))").bind(studioOrigin, new URL(studioOrigin).hostname).run()
-      await db.prepare("INSERT INTO server_domains(origin,hostname,is_primary,created_at) VALUES(?,'127.0.0.1',0,datetime('now'))").bind('https://127.0.0.1:' + (port + index)).run()
-    }
     const discovery = await api(name, '/.well-known/zugoid', {
       actor: 'anonymous',
     })
@@ -245,14 +233,6 @@ try {
       cookies[name + '-owner'],
       'Owner setup must establish a local session',
     )
-    if (name === 'studio') {
-      const studioApi = (_, path, options) => api(name, path, options)
-      const { gadget, pkg } = await testGamePackage(studioApi, ids.studio)
-      await publishGame(studioApi, ids.studio, gadget, pkg, db)
-      await runtimes.studio.dispose()
-      delete runtimes.studio
-      continue
-    }
     const initialPush = await api(name, '/api/push/config')
     assert.deepEqual(initialPush.payload, { configured: true, publicKey: null })
     await api(name, '/api/push/config', { method: 'POST', actor: 'anonymous', expected: 401 })
@@ -491,12 +471,11 @@ try {
   })
   await testRoleManagement({ api, runtimes, ids, memberId })
   await testAgentRoles({ api, runtimes, ids, memberId })
-  await testGamePackage(api, ids.alpha)
   await testAppPackages({ api, runtimes, ids, memberId, origin: origins.alpha })
   await testGadgetAuthorization({ api, runtimes, ids, memberId })
   if (!basicStorage) {
     await testWebApp({ api, runtimes, ids })
-    await testUnotFactoryBuild({ api, runtimes })
+    await testExternalFactoryBuild({ api, runtimes })
   }
   await testMcpOAuth({ api, runtimes, origins, ids, cookies, memberId })
   await testMcpMessages({ api, runtimes, origins, ids, cookies, memberId })

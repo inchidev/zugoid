@@ -10,7 +10,7 @@ export function appRequest(event: H3Event) {
 
 /** The sandbox gets one port to its pinned deployment. No host URL, session or invite. */
 export function appHtml(pkg: AppPackage, preview: boolean) {
-  const html = pkg.html ?? '<main style="color:#8794a8;font:18px system-ui;padding:2rem">Unot multiplayer · Open the private room from the App toolbar.</main>'
+  const html = pkg.html
   return `<!doctype html><meta charset="utf-8"><script>
   (() => {
     let queue = new Promise(resolve => {

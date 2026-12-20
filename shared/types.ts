@@ -1068,7 +1068,6 @@ export type SetupHealth = {
   /** A partner's platform made this Server: people open it signed in from the partner's app, not with a password. */
   partner?: boolean
   partnerLoginName?: string
-  unotGames?: boolean
   adminEnv?: boolean
   appName: string
   iconUrl?: string | null
