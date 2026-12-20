@@ -21,7 +21,7 @@ const subjectOptions = computed(() => consent.value?.subjects.map(item => ({
   label: item.kind === 'agent' ? `${item.displayName} · Agent` : `${item.displayName} · You`,
 })) || [])
 
-watch(allowedScopes, value => { scopes.value = [...value] })
+watch(allowedScopes, value => { scopes.value = value.filter(scope => !scope.startsWith('factory:')) })
 
 onMounted(async () => {
   try {
@@ -81,6 +81,9 @@ async function decide(accept: boolean) {
       <template v-else>
         <fieldset>
           <legend class="mb-3 text-sm font-medium text-highlighted">Allow this application to</legend>
+          <UButton
+            v-if="allowedScopes.includes('factory:read')" class="mb-3" variant="soft" size="sm" :disabled="busy"
+            label="Select game tools only" @click="scopes = allowedScopes.filter(scope => scope.startsWith('factory:'))" />
           <div class="space-y-3">
             <UCheckbox
               v-for="scope in consent.scopes" :key="scope" :label="MCP_SCOPE_LABELS[scope]"

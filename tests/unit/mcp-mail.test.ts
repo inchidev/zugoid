@@ -157,7 +157,7 @@ describe('MCP mail tools follow Mailbox grants and the email policy', () => {
     await expect(requireMailMember(env, await principal('sender-user', ['messages:read', 'messages:write']), 'mail:read')).rejects.toThrow('mail:read scope')
     await expect(requireMailMember(env, await principal('sender-user', ['mail:read']), 'mail:write')).rejects.toThrow('mail:write scope')
     // A token stored before Mail scopes existed keeps exactly what it was granted.
-    const oldScopes = MCP_SCOPES.filter(scope => !scope.startsWith('mail:'))
+    const oldScopes = MCP_SCOPES.filter(scope => !scope.startsWith('mail:') && !scope.startsWith('factory:'))
     const token = `dfmcp_${'a'.repeat(64)}`
     const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))), byte => byte.toString(16).padStart(2, '0')).join('')
     sqlite.prepare(`INSERT INTO mcp_access_tokens(id,name,token_hash,token_prefix,scopes_json,subject_id,created_by,created_at,updated_at)

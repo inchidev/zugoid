@@ -7,7 +7,7 @@ import type { Project } from '~~/shared/projects'
 import type { RunListPage } from '~~/server/utils/agent-run-list'
 // `/projects?project=<id>` is an earlier address of a Project's page.
 definePageMeta({ layout: 'server', middleware: ['auth', to => to.query.project ? navigateTo(`/projects/${encodeURIComponent(String(to.query.project))}`, { replace: true }) : undefined] })
-const { api } = useApi(), { serverId } = useServer(), { can } = useRoleGrants(), nav = useNavActions()
+const { api } = useApi(), { serverId } = useServer(), { mine, can } = useRoleGrants(), nav = useNavActions()
 const search = ref(''), showArchived = ref(false)
 const projects = useQuery({ queryKey: computed(() => ['projects', serverId.value]), queryFn: () => api<{ projects: Project[] }>(`/api/servers/${serverId.value}/projects`) })
 const visible = computed(() => (projects.data.value?.projects ?? [])
@@ -20,6 +20,22 @@ const runs = useQuery({
   queryFn: () => api<RunListPage>('/api/agent-runs'),
   refetchInterval: query => query.state.data?.runs.some(run => run.status === 'queued' || run.status === 'running') ? 5000 : false,
 })
+const session = useSessionStore()
+const toast = useToast()
+const creating = ref(false)
+let gameKey: string | undefined
+async function newGame() {
+  if (creating.value) return
+  creating.value = true
+  try {
+    gameKey ||= crypto.randomUUID()
+    const game = await api<{ projectId: string }>('/api/factory/games', { method: 'POST', body: { action: 'create', key: gameKey } })
+    gameKey = undefined
+    await projects.refetch()
+    await navigateTo('/projects/' + game.projectId)
+  } catch (error) { toast.add({ title: errorMessage(error), color: 'error' }) }
+  finally { creating.value = false }
+}
 const recent = computed(() => (runs.data.value?.runs ?? []).slice(0, 5))
 </script>
 <template>
@@ -33,6 +49,7 @@ const recent = computed(() => (runs.data.value?.runs ?? []).slice(0, 5))
       <section class="space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <h2 class="font-medium">Projects</h2>
+          <UButton v-if="session.health?.unotGames && mine?.role.key === 'owner'" icon="i-ph-game-controller" label="New Unot game" :loading="creating" @click="newGame" />
           <div class="flex flex-wrap items-center gap-2">
             <UInput v-if="(projects.data.value?.projects.length ?? 0) > 6" v-model="search" placeholder="Search projects" aria-label="Search projects" icon="i-ph-magnifying-glass" />
             <USwitch v-if="archivedCount" v-model="showArchived" :label="`Archived (${archivedCount})`" />

@@ -10,14 +10,17 @@ export const MCP_SCOPES = [
   'documents:write',
   'messages:read',
   'messages:write',
+  'factory:read',
+  'factory:write',
+  'factory:create',
   'mail:read',
   'mail:write',
 ] as const
 
 export type McpScope = typeof MCP_SCOPES[number]
 
-/** Mail is opt-in: a token created without explicit scopes keeps the set it had before Mail scopes existed. */
-export const MCP_DEFAULT_TOKEN_SCOPES: McpScope[] = MCP_SCOPES.filter(scope => !scope.startsWith('mail:'))
+/** Mail and Factory are opt-in: a token created without explicit scopes keeps the set it had before Mail scopes existed. */
+export const MCP_DEFAULT_TOKEN_SCOPES: McpScope[] = MCP_SCOPES.filter(scope => !scope.startsWith('mail:') && !scope.startsWith('factory:'))
 
 export const MCP_SCOPE_LABELS: Record<McpScope, string> = {
   'data:manage': 'Manage Data, including Trash and restore',
@@ -29,6 +32,9 @@ export const MCP_SCOPE_LABELS: Record<McpScope, string> = {
   'documents:write': 'Create and update documents',
   'messages:read': 'Read accessible chats, messages and members',
   'messages:write': 'Send messages and mention members in accessible chats',
+  'factory:read': 'Read permitted Unot game projects, source files, build logs and preview links',
+  'factory:create': 'Create new private Unot game projects with the official SDK as the studio Owner',
+  'factory:write': 'Change game code, use build resources and stage private previews',
   'mail:read': 'Read and search email in Mailboxes shared with you',
   'mail:write': 'Mark email read and move conversations between folders (does not send email)',
 }

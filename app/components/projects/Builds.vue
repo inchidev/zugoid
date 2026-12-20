@@ -7,6 +7,8 @@ import type { ProjectRepository } from '~~/shared/projects'
 const props = defineProps<{ projectId: string; repositories: ProjectRepository[]; canManage: boolean }>()
 const { api } = useApi()
 const toast = useToast()
+const session = useSessionStore()
+const { mine } = useRoleGrants()
 const root = computed(() => `/api/projects/${props.projectId}/builds`)
 const repoId = ref('')
 const gitRef = ref('refs/heads/main')
@@ -86,6 +88,7 @@ function openPreview(event: MouseEvent, url: string) {
   <section v-if="repositories.length" class="space-y-3" aria-labelledby="project-builds">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <h2 id="project-builds" class="font-medium">Builds</h2>
+      <ProjectsGameMaker v-if="session.health?.unotGames && mine?.role.key === 'owner' && query.data.value?.target?.kind === 'unot'" :project-id="projectId" />
       <UButton v-if="mainPreview?.previewUrl" :to="mainPreview.previewUrl" :target="mainPreview.previewUrl.startsWith('https:') ? '_blank' : undefined" color="neutral" variant="outline" label="Open main preview" @click="openPreview($event, mainPreview.previewUrl)" />
     </div>
     <LayoutLoadError v-if="query.error.value" message="Builds did not load." :retry="query.refetch" />

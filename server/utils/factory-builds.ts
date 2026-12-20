@@ -28,7 +28,7 @@ const appOutput = z.union([
   z.object({ spec: gadgetSpecSchema, name: z.string().trim().min(1).max(80).optional(), description: z.string().max(500).optional() }).strict(),
   webAppOutput,
 ])
-const unotResult = z.object({ game: z.string(), digest: z.string(), previewUrl: z.url() })
+const unotResult = z.object({ game: z.string(), digest: z.string(), previewUrl: z.url(), uuid: z.uuid().optional(), version: z.number().int().positive().optional() })
 const objectKey = (project: string, build: string) => `factory-builds/${project}/${build}.json`
 const targetKey = (project: string) => `factory.build_target:${project}`
 const canonicalUnotPreview = /^\/app\/game\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/play$/i
@@ -48,7 +48,7 @@ export async function buildDestination(env: ZugoidEnv, project: string): Promise
 }
 
 async function authorizeBuildWrite(env: ZugoidEnv, actor: Membership, project: string, allowAgentPropose = false) {
-  if (allowAgentPropose && actor.authorization.principal.kind === 'agent') {
+  if (allowAgentPropose && (actor.authorization.principal.kind === 'agent' || actor.authorization.credential.kind === 'mcp')) {
     const row = await requireProject(env, actor.authorization, project, false)
     authorize(actor.authorization, ServerAction.proposeCode)
     if (!projectPermissionAllowed(actor.authorization, project, Permission.proposeCode)) {
@@ -59,7 +59,15 @@ async function authorizeBuildWrite(env: ZugoidEnv, actor: Membership, project: s
   return requireProject(env, actor.authorization, project, true)
 }
 
-function present({ sandbox: _sandbox, destination: _destination, startedAt: _startedAt, ...row }: BuildRow): ProjectBuild { return row }
+function present({ sandbox: _sandbox, destination: _destination, startedAt: _startedAt, ...row }: BuildRow): ProjectBuild {
+  if (row.previewUrl?.startsWith('https://')) {
+    const preview = new URL(row.previewUrl)
+    const version = preview.searchParams.get('preview')
+    if (canonicalUnotPreview.test(preview.pathname) && version && /^v[1-9][0-9]{0,8}$/.test(version))
+      return { ...row, gameUuid: preview.pathname.split('/')[3], gameVersion: Number(version.slice(1)) }
+  }
+  return row
+}
 
 function lizardEnv(env: ZugoidEnv) {
   return env.FACTORY_LIZARD_KEY && env.FACTORY_LIZARD_PROJECT ? env : withIntegrations(env)
@@ -276,7 +284,7 @@ export async function stageBuild(env: ZugoidEnv, actor: Membership, project: str
     const payload = gameOutput.parse(envelope.output)
     const response = await fetch(origin + '/internal/factory/heavy', { method: 'POST', redirect: 'manual',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env.FACTORY_UNOT_KEY },
-      body: JSON.stringify({ game: target.game, commit: build.sha, digest: build.digest, files: payload.files,
+      body: JSON.stringify({ game: target.game, ...(/^g[a-f0-9]{15}$/.test(target.game) ? { projectId: project } : {}), commit: build.sha, digest: build.digest, files: payload.files,
         release: await isProjectRelease(env, project, build) }),
       signal: AbortSignal.timeout(45_000) })
     if (!response.ok) fail(502, 'unot_target_failed', 'Unot refused the private build')
@@ -284,6 +292,9 @@ export async function stageBuild(env: ZugoidEnv, actor: Membership, project: str
     const preview = new URL(result.previewUrl)
     const validPath = (canonicalUnotPreview.test(preview.pathname) && /^v[1-9][0-9]*$/.test(preview.searchParams.get('preview') ?? ''))
       || new RegExp(`^/app/game/${target.game}:v[1-9][0-9]*$`).test(preview.pathname)
+    if (/^g[a-f0-9]{15}$/.test(target.game) && (!result.uuid || !result.version
+      || preview.href !== origin + '/app/game/' + result.uuid + '/play?preview=v' + result.version))
+      fail(502, 'unot_target_failed', 'The version does not match the game preview')
     if (result.game !== target.game || result.digest !== build.digest || preview.origin !== origin || !validPath) {
       fail(502, 'unot_target_failed', 'Unot returned an unexpected version')
     }

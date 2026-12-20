@@ -24,6 +24,8 @@ export type ProjectBuild = {
   log: string
   digest: string | null
   previewUrl: string | null
+  gameUuid?: string
+  gameVersion?: number
   appRevision: number | null
   publishedVersion: number | null
   createdAt: string

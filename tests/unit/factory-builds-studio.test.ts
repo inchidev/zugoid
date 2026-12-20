@@ -4,6 +4,9 @@ import { Permission } from '../../shared/permissions'
 import { lizardApiBase } from '../../server/utils/factory-lizard'
 import { buildDestination, listBuilds, setBuildTarget, stageBuild } from '../../server/utils/factory-builds'
 import { commitArtifactsFiles } from '../../server/utils/factory-artifacts'
+import { gameStudio } from '../../server/utils/game-studio'
+import { factoryTools } from '../../server/utils/factory-tools'
+import { requireMemberForUser } from '../../server/utils/channel-access'
 import { pktLine } from '../../server/utils/git-pack'
 import { createProject } from '../../server/utils/project-service'
 import type { Membership } from '../../server/utils/guards'
@@ -13,6 +16,29 @@ afterEach(() => {
 })
 
 describe('studio factory builds', () => {
+  it('keeps the author conversation in a private DM thread and retries one game request only once', async () => {
+    const f = mcpFixture()
+    f.db.prepare('UPDATE project_policies SET permissions_bitmask = permissions_bitmask | ? WHERE id = ?')
+      .run(Permission.readProjects | Permission.proposeCode, 'fixture-agent')
+    const owner = await f.actor()
+    const project = await createProject(f.env, owner, { name: 'Race', description: '' })
+    const env = { ...f.env, FACTORY_CODE: {}, FACTORY_UNOT_KEY: 'studio-key',
+      CHANNEL_DO: { getByName: () => ({ fanout: async () => {} }) }, SERVER_DO: { getByName: () => ({ broadcast: async () => {} }) } } as unknown as typeof f.env
+    const actor = await requireMemberForUser(env, { id: ids.owner, kind: 'human', displayName: 'Owner' } as Membership['user'], ids.server)
+    f.db.prepare("UPDATE users SET display_name='Unot Game Maker' WHERE id=?").run(ids.agent)
+    await setBuildTarget(env, actor, project.id, { target: { kind: 'unot', game: 'race' } })
+    const input = { action: 'send' as const, projectId: project.id, key: crypto.randomUUID(), text: 'Race with friends' }
+    const wait = (p: Promise<unknown>) => { void p.catch(() => {}) }
+    const sent = await gameStudio(env, actor, input, wait)
+    expect(await gameStudio(env, actor, input, wait)).toEqual(sent)
+    expect(await gameStudio(env, actor, { action: 'receipt', projectId: project.id, key: input.key }, wait)).toEqual(sent)
+    await expect(gameStudio(env, actor, { ...input, text: 'Different' }, wait)).rejects.toMatchObject({ statusCode: 409 })
+    const history = await gameStudio(env, actor, { action: 'open', projectId: project.id }, wait)
+    expect(history).toMatchObject({ turns: [{ text: input.text }] })
+    expect(f.db.prepare("SELECT c.type, p.type AS parent FROM agent_runs r JOIN channels c ON c.id=r.channel_id JOIN channels p ON p.id=c.parent_id").all()).toEqual([{ type: 'thread', parent: 'dm' }])
+    await expect(gameStudio(env, { ...actor, isOwner: false }, input, wait)).rejects.toMatchObject({ statusCode: 403 })
+  })
+
   it('validates FACTORY_LIZARD_BASE_URL and defaults to lizard.build', () => {
     expect(lizardApiBase({})).toBe('https://lizard.build/api')
     expect(lizardApiBase({ FACTORY_LIZARD_BASE_URL: 'https://dev.zugoid.com/v1/studio-lizard/' })).toBe('https://dev.zugoid.com/v1/studio-lizard')
@@ -75,6 +101,7 @@ describe('studio factory builds', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     const staged = await stageBuild(env, actor, project.id, buildId)
+    expect(staged).toMatchObject({ gameUuid, gameVersion: 1 })
     expect(staged.previewUrl).toBe(`https://unot.app/app/game/${gameUuid}/play?preview=v1`)
     expect(fetchMock).toHaveBeenCalledTimes(1)
 
@@ -136,6 +163,10 @@ describe('studio factory builds', () => {
       throw new Error('Unexpected fetch: ' + target)
     }))
 
+    const mcp = factoryTools(env, { ...ownerAuth, credential: { kind: 'mcp', id: 'token', scopes: ['factory:read', 'factory:write'] } })
+    await expect(mcp.update({ projectId: project.id, expectedSha: 'c'.repeat(40), files: { 'GAME.md': 'race' }, message: 'Stale design' })).rejects.toMatchObject({ statusCode: 409 })
+    expect(wakeCalls).toBe(0)
+    revoked.length = 0
     // Omitted branch defaults to working branch under gitFlow.branchPrefix and still queues a Lizard build
     const committed = await commitArtifactsFiles(env, agentAuth, project.id, {
       message: 'Add Factory game files',

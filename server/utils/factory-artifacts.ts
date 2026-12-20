@@ -4,6 +4,7 @@ import { artifactsRepositoryName, type RunEnvironment } from '../../shared/code-
 import { inspectReceivePack, type ExpectedPush } from '../../shared/git-pktline'
 import { newId, nowIso } from '../../shared/ids'
 import { Permission } from '../../shared/permissions'
+import { initializingGame } from './game-bootstrap-access'
 import { projectPermissionAllowed } from '../../shared/project-access'
 import { projectGitFlow, type ProjectGitFlow } from '../../shared/project-factory'
 import { isOperatorManaged } from '../../shared/server-runtime'
@@ -340,6 +341,7 @@ const commitFilesSchema = z.object({
   message: z.string().trim().min(1).max(300),
   files: z.record(z.string().min(1).max(200), z.string().max(512_000).nullable()),
   branch: safeBranch.optional(),
+  expectedSha: z.string().regex(/^[a-f0-9]{40}$/).optional(),
 }).strict()
 
 async function collectTreeEntries(repo: Repository, treeHash: string, prefix = '', out = new Map<string, { mode: '100644' | '100755'; id: string }>(), limit = 500) {
@@ -414,8 +416,9 @@ export async function readArtifactsFile(env: ZugoidEnv, auth: AuthorizationConte
 
 /** Commits text file additions, updates or deletions directly into a Project's Artifacts repository and enqueues a Lizard build. */
 export async function commitArtifactsFiles(env: ZugoidEnv, auth: AuthorizationContext, projectId: string, request: unknown) {
-  const project = await requireProject(env, auth, projectId, auth.principal.kind !== 'agent')
-  if (auth.principal.kind === 'agent') {
+  const automated = auth.principal.kind === 'agent' || (auth.credential.kind === 'mcp' && !initializingGame(auth, projectId))
+  const project = await requireProject(env, auth, projectId, !automated)
+  if (automated) {
     authorize(auth, ServerAction.proposeCode)
     if (!projectPermissionAllowed(auth, projectId, Permission.proposeCode)) fail(403, 'project_denied', 'Propose code changes permission is required in this project')
   }
@@ -439,7 +442,7 @@ export async function commitArtifactsFiles(env: ZugoidEnv, auth: AuthorizationCo
   const projectMeta = await env.DB.prepare('SELECT factory_json AS factoryJson FROM projects WHERE id=?').bind(projectId).first<{ factoryJson: string | null }>()
   const gitFlow = projectGitFlow(projectMeta?.factoryJson)
   let branch: string
-  if (auth.principal.kind === 'agent' && gitFlow.merge !== 'direct_push') {
+  if (automated && gitFlow.merge !== 'direct_push') {
     branch = input.branch ?? `${gitFlow.branchPrefix}work`
     if (branch === row.baseBranch || !branch.startsWith(gitFlow.branchPrefix)) {
       fail(403, 'branch_protected', `Agents must push to a working branch under ${gitFlow.branchPrefix} unless the project Git flow is direct_push`)
@@ -458,6 +461,8 @@ export async function commitArtifactsFiles(env: ZugoidEnv, auth: AuthorizationCo
       const refs = await advertisedRefs(info.remote, token.plaintext, 'git-receive-pack')
       const head = refs.get(ref) ?? refs.get(`refs/heads/${row.baseBranch}`)
       if (!head) fail(409, 'artifacts_ref', `${branch} has no base commit yet`)
+      if (input.expectedSha && head !== input.expectedSha)
+        fail(409, 'artifacts_conflict', 'The project changed. Read the current files and reapply your edits to ' + head)
       const headCommit = await repo.readCommit(head)
       if (!headCommit) fail(409, 'artifacts_ref', `Base commit ${head} could not be read`)
       const treeFiles = await collectTreeEntries(repo, headCommit.treeHash)

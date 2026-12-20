@@ -1,3 +1,4 @@
+import { initializingGame } from './game-bootstrap-access'
 import { hasPermission, Permission } from '../../shared/permissions'
 import { anyProjectPermission, projectPermissionAllowed } from '../../shared/project-access'
 import { authorizeResource, type AuthorizationContext } from '../../shared/authorization'
@@ -10,17 +11,17 @@ import { writeAudit } from './messages'
 import { fail } from './cf'
 import { connectionHost } from './git-connections'
 const columns = 'id,name,description,archived_at AS archivedAt,version,created_at AS createdAt,updated_at AS updatedAt'
-export function projectPermission(auth: AuthorizationContext, write = false) {
+export function projectPermission(auth: AuthorizationContext, write = false, projectId?: string) {
   if (!auth.principal.isOwner && !hasPermission(auth.principal.permissions, write ? Permission.manageProjects : Permission.readProjects)) fail(403, 'project_denied', write ? 'Manage projects permission is required' : 'Read projects permission is required')
   if (auth.delegation && !auth.delegation.isOwner && !hasPermission(auth.delegation.permissions ?? 0, write ? Permission.manageProjects : Permission.readProjects)) fail(403, 'project_denied', 'Project delegation is required')
   // Project administration is a human control-plane action, not a model tool.
-  if (write && (auth.principal.kind !== 'human' || auth.credential.kind !== 'session' || auth.delegation)) fail(403, 'project_denied', 'Project administration requires a human session')
+  if (write && (auth.principal.kind !== 'human' || (auth.credential.kind !== 'session' && !initializingGame(auth, projectId)) || auth.delegation)) fail(403, 'project_denied', 'Project administration requires a human session')
 }
 export async function requireProject(env: ZugoidEnv, auth: AuthorizationContext, id: string, write = false): Promise<Project> {
   // Decided without the boundary, so a project in another Space answers as a missing one does.
   if (spaceResourceDenied(auth, 'projects', id)) fail(404, 'not_found', 'Project not found')
   if (!projectPermissionAllowed(auth, id, write ? Permission.manageProjects : Permission.readProjects)) fail(403, 'project_denied', 'Project access is not granted')
-  if (write) projectPermission(auth, true)
+  if (write) projectPermission(auth, true, id)
   const row = await env.DB.prepare(`SELECT ${columns} FROM projects WHERE id=?`).bind(id).first<Project>()
   if (!row || spaceResourceDenied(auth, 'projects', id)) fail(404, 'not_found', 'Project not found')
   return row
@@ -36,12 +37,12 @@ export async function ensureFirstBoard(env: ZugoidEnv, spaceId: string, actorId:
   await env.DB.prepare(`INSERT INTO task_boards(id,space_id,name,position,created_by,created_at,updated_at)
     SELECT ?,?,'Tasks',0,?,?,? WHERE NOT EXISTS(SELECT 1 FROM task_boards WHERE space_id=? AND archived_at IS NULL)`).bind(newId(), spaceId, actorId, now, now, spaceId).run()
 }
-export async function createProject(env: ZugoidEnv, auth: AuthorizationContext, request: unknown) {
-  projectPermission(auth, true)
+export async function createProject(env: ZugoidEnv, auth: AuthorizationContext, request: unknown, id = newId()) {
+  projectPermission(auth, true, id)
   const spaceId = creationSpaceId(auth)
   if (!spaceId) fail(403, 'forbidden', 'Choose a Space first')
   authorizeResource(auth, 'projects', '*')
-  const input = projectSchema.parse(request), id = newId(), now = nowIso()
+  const input = projectSchema.parse(request), now = nowIso()
   await env.DB.prepare('INSERT INTO projects(id,space_id,name,description,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?)').bind(id, spaceId, input.name, input.description, auth.principal.id, now, now).run()
   await writeAudit(env, { serverId: auth.serverId, actorId: auth.principal.id, action: 'project.create', targetType: 'project', targetId: id, authorization: auth })
   return requireProject(env, auth, id)

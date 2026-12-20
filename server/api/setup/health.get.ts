@@ -106,6 +106,7 @@ export default defineEventHandler(async (event): Promise<SetupHealth> => {
     ownerSetup: Boolean(ownerSetup),
     ...(partnerSignInKey(env) ? { partner: true } : {}),
     ...(login ? { partnerLoginName: login.label } : {}),
+    ...(login && env.FACTORY_CODE && env.FACTORY_UNOT_KEY && (env.PARTNER_LOGIN_ORIGIN === 'https://unot.app' || env.PARTNER_LOGIN_ORIGIN === 'https://dev.unot.app') ? { unotGames: true } : {}),
     ...branding,
     ...(appearance ? { appName: appearance.name, iconUrl: appearance.iconUrl } : {}),
     // The sign-in page wears the theme too, so it is public like the name and icon.
