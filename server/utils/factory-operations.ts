@@ -1,3 +1,5 @@
+import { kitAgentRef, type KitRef } from '../../shared/kit'
+import { projectKitAgent } from './kits'
 import { factoryImage, factorySearch, inspectReference, referenceLinks, referencePrompt } from './factory-media'
 import { linkPreview } from './link-previews'
 import { z } from 'zod'
@@ -33,9 +35,9 @@ export const studioAction = z.discriminatedUnion('action', [
   z.object({ action: z.literal('open'), projectId: id }).strict(),
   z.object({ action: z.literal('cancel'), projectId: id, runId: id }).strict(),
   z.object({ action: z.literal('receipt'), projectId: id, key: id }).strict(),
-  z.object({ action: z.literal('thread'), projectId: id, agentName: z.string().min(1).max(100) }).strict(),
+  z.object({ action: z.literal('thread'), projectId: id, agent: kitAgentRef }).strict(),
   z.object({ action: z.literal('file'), projectId: id, attachmentId: id }).strict(),
-  z.object({ action: z.literal('send'), projectId: id, attachmentIds: z.array(id).max(8).optional(), key: id, text: z.string().trim().min(1).max(2000), prompt: z.string().min(1).max(20000), agentName: z.string().min(1).max(100) }).strict(),
+  z.object({ action: z.literal('send'), projectId: id, attachmentIds: z.array(id).max(8).optional(), key: id, text: z.string().trim().min(1).max(2000), prompt: z.string().min(1).max(20000), agent: kitAgentRef }).strict(),
 ])
 
 async function stableId(key: string) {
@@ -73,11 +75,8 @@ async function initialize(env: ZugoidEnv, actor: Membership, input: Extract<z.in
 }
 
 type Wait = (promise: Promise<unknown>) => void
-async function projectThread(env: ZugoidEnv, actor: Membership, project: string, title: string, agentName: string, wait: Wait) {
-  const agents = await env.DB.prepare(`SELECT u.id FROM users u JOIN agents a ON a.user_id=u.id
-    WHERE u.display_name=? AND u.status='active' AND u.kind='agent' AND a.status='active' AND a.harness='pi' LIMIT 2`).bind(agentName).all<{ id: string }>()
-  if (agents.results.length !== 1) fail(409, 'project_agent', 'Select one active Agent')
-  const agentId = agents.results[0]!.id
+async function projectThread(env: ZugoidEnv, actor: Membership, project: string, title: string, agent: KitRef, wait: Wait) {
+  const agentId = await projectKitAgent(env, project, agent)
   const { channel } = await openDirectMessage(env, actor, agentId)
   const root = await stableId('root:' + channel.id + ':' + project)
   const thread = await stableId('thread:' + root)
@@ -147,7 +146,7 @@ export async function factoryOperations(env: ZugoidEnv, actor: Membership, input
     return { projectId, ...receipt }
   }
   if (input.action === 'thread') {
-    const { channelId } = await projectThread(env, actor, projectId, project.name, input.agentName, wait)
+    const { channelId } = await projectThread(env, actor, projectId, project.name, input.agent, wait)
     return { channelId }
   }
   if (input.action === 'file') {
@@ -160,7 +159,7 @@ export async function factoryOperations(env: ZugoidEnv, actor: Membership, input
     return attachment
   }
   if (input.action === 'send') {
-    const { channelId, agentId } = await projectThread(env, actor, projectId, project.name, input.agentName, wait)
+    const { channelId, agentId } = await projectThread(env, actor, projectId, project.name, input.agent, wait)
     const key = await stableId('message:' + projectId + ':' + actor.user.id + ':' + input.key)
     const { message } = await sendChannelMessage(env, actor, channelId, { content: input.text, attachmentIds: input.attachmentIds }, wait, key, { notifyAgents: false })
     if (!message || message.content !== input.text || JSON.stringify(message.attachments.map(a => a.id).sort()) !== JSON.stringify([...(input.attachmentIds ?? [])].sort())) fail(409, 'changed_message', 'This request already belongs to a different message')

@@ -4,6 +4,8 @@ import { Permission } from '../../shared/permissions'
 import { lizardApiBase } from '../../server/utils/factory-lizard'
 import { buildDestination, listBuilds, setBuildTarget, stageBuild } from '../../server/utils/factory-builds'
 import { commitArtifactsFiles } from '../../server/utils/factory-artifacts'
+import { sample } from '../helpers/kit'
+import { kitOperation } from '../../server/utils/kits'
 import { factoryOperations } from '../../server/utils/factory-operations'
 import { factoryTools } from '../../server/utils/factory-tools'
 import { requireMemberForUser } from '../../server/utils/channel-access'
@@ -18,18 +20,23 @@ afterEach(() => {
 describe('studio factory builds', () => {
   it('keeps the author conversation in a private DM thread and retries one game request only once', async () => {
     const f = mcpFixture()
-    f.db.prepare('UPDATE project_policies SET permissions_bitmask = permissions_bitmask | ? WHERE id = ?')
-      .run(Permission.readProjects | Permission.proposeCode, 'fixture-agent')
     const owner = await f.actor()
     const project = await createProject(f.env, owner, { name: 'Race', description: '' })
     const env = { ...f.env, FACTORY_CODE: {}, FACTORY_DELIVERY_KEY: 'studio-key',
       CHANNEL_DO: { getByName: () => ({ fanout: async () => {} }) }, SERVER_DO: { getByName: () => ({ broadcast: async () => {} }) } } as unknown as typeof f.env
     const actor = await requireMemberForUser(env, { id: ids.owner, kind: 'human', displayName: 'Owner' } as Membership['user'], ids.server)
-    f.db.prepare("UPDATE users SET display_name='Project Agent' WHERE id=?").run(ids.agent)
+    const kit = structuredClone(sample)
+    kit.inputs[1]!.permissions = ['sendMessages', 'readProjects', 'proposeCode']
+    const intent = { manifest: JSON.stringify(kit), model: '@cf/test', activate: true }
+    const plan = await kitOperation(env, actor, { action: 'plan', ...intent })
+    if (!('confirmation' in plan)) throw new Error('Missing plan')
+    await kitOperation(env, actor, { action: 'apply', ...intent, confirmation: plan.confirmation, requestId: crypto.randomUUID() })
+    f.db.prepare("UPDATE users SET display_name='Project Agent' WHERE display_name='Reviewer'").run()
+    const agent = { publisher: kit.publisher, id: kit.id, key: 'critic' }
     await setBuildTarget(env, actor, project.id, { target: { kind: 'external', key: 'race' } })
-    const input = { action: 'send' as const, projectId: project.id, key: crypto.randomUUID(), text: 'Race with friends', agentName: 'Project Agent', prompt: 'Design a race' }
+    const input = { action: 'send' as const, projectId: project.id, key: crypto.randomUUID(), text: 'Race with friends', agent, prompt: 'Design a race' }
     const wait = (p: Promise<unknown>) => { void p.catch(() => {}) }
-    const thread = await factoryOperations(env, actor, { action: 'thread', projectId: project.id, agentName: input.agentName }, wait)
+    const thread = await factoryOperations(env, actor, { action: 'thread', projectId: project.id, agent }, wait)
     if (!('channelId' in thread)) throw new Error('Missing thread')
     const attachmentId = crypto.randomUUID()
     f.db.prepare(`INSERT INTO attachments(id,channel_id,uploader_id,r2_key,filename,content_type,size_bytes,created_at)

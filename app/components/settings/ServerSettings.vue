@@ -108,7 +108,7 @@ const serverNav = computed(() => [
   ...(can(Permission.manageRoles) || can(Permission.kick) ? [{ id: 'members' as const, label: 'Members', icon: 'i-ph-users', keywords: ['people', 'kick', 'assign role'] }] : []),
   ...(can(Permission.invite) && session.health?.authMode !== 'access' ? [{ id: 'invites' as const, label: 'Invites', icon: 'i-ph-user-plus', keywords: ['invite link', 'join', 'share'] }] : []),
   ...(can(Permission.manageRoles) ? [{ id: 'roles' as const, label: 'Roles & Policies', icon: 'i-ph-shield', aliases: ['roles', 'project-policies'], keywords: ['permissions', 'admin', 'access', 'projects', 'developer', 'reviewer'] }] : []),
-  ...(isOwner.value || can(Permission.manageServer) || isSpaceAdmin.value ? [{ id: 'spaces' as const, label: 'Spaces', icon: 'i-ph-buildings', keywords: ['departments', 'teams', 'limits', 'quota', 'usage', 'join'] }] : []),
+  ...(isOwner.value || can(Permission.manageServer) || isSpaceAdmin.value ? [{ id: 'spaces' as const, label: 'Spaces', icon: 'i-ph-buildings', keywords: ['kits', 'departments', 'teams', 'limits', 'quota', 'usage', 'join'] }] : []),
 ])
 const communicationNav = computed(() => [
   ...(can(Permission.manageChannels) ? [{ id: 'channels' as const, label: 'Channels', icon: 'i-ph-hash', keywords: ['categories', 'private'] }] : []),

@@ -37,7 +37,7 @@ async function nameTaken(env: ZugoidEnv, key: string, exceptId: string, agentsOn
   return rows.some(row => memberNameKey(row.displayName) === key || (row.nickname !== null && memberNameKey(row.nickname) === key))
 }
 
-function visibleKey(displayName: string) {
+export function visibleKey(displayName: string) {
   const key = memberNameKey(displayName)
   if (!key) fail(400, 'bad_request', 'Use a name with visible characters')
   return key

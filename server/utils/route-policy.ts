@@ -229,6 +229,7 @@ export const ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
   'email/inbound/mailgun.post': unscoped('email-inbound.create'),
   'email/inbound/postmark.post': unscoped('email-inbound.create'),
   'email/inbound/ses.post': unscoped('email-inbound.create'),
+  'kits.post': inActiveSpace('kit.install'),
   'factory/checklist.get': inActiveSpace('factory.read'),
   'factory/operations.post': inActiveSpace('factory.operations'),
   'factory/index.get': inActiveSpace('factory.read'),
