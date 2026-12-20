@@ -1,4 +1,4 @@
-import { factoryWorkspace, studioAction } from '../../server/utils/factory-workspace'
+import { factoryOperations, studioAction } from '../../server/utils/factory-operations'
 import type { Membership } from '../../server/utils/guards'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mcpFixture, ids } from '../helpers/outbound-mcp'
@@ -123,14 +123,14 @@ describe('a repository created from a Project', () => {
   it('initializes a workspace from caller files and protects concurrent branch updates', async () => {
     const authorization = await f.actor()
     const actor = { isOwner: true, authorization } as Membership
-    const call = (input: unknown) => factoryWorkspace(f.env, actor, studioAction.parse(input), () => {})
+    const call = (input: unknown) => factoryOperations(f.env, actor, studioAction.parse(input), () => {})
     const projectId = crypto.randomUUID()
     const create = { action: 'create', name: 'Docs', projectId, repository: 'docs-sample',
       target: { kind: 'external', key: 'docs' }, files: { 'guide.md': 'Start', 'factory.sh': 'set -eu' } }
     const workspace = await call(create)
     expect(await call(create)).toEqual(workspace)
     await expect(call({ ...create, repository: 'other' })).rejects.toMatchObject({ statusCode: 409 })
-    await expect(factoryWorkspace(f.env, { ...actor, isOwner: false }, studioAction.parse(create), () => {})).rejects.toMatchObject({ statusCode: 403 })
+    await expect(factoryOperations(f.env, { ...actor, isOwner: false }, studioAction.parse(create), () => {})).rejects.toMatchObject({ statusCode: 403 })
     const head = await call({ action: 'read', projectId })
     expect(head).toMatchObject({ ref: 'main', files: expect.arrayContaining(['guide.md', 'factory.sh']) })
     const change = { action: 'update', projectId, expectedSha: 'sha' in head ? head.sha : '', files: { 'guide.md': 'Ready' }, message: 'Update' }

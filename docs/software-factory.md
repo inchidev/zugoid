@@ -217,6 +217,6 @@ ZUGOID_FACTORY_CLOUD_TEST_IMAGE=zugoid-workspace:cloud-test ZUGOID_FACTORY_CLOUD
 
 ## Workspace API
 
-A signed-in Owner can use `POST /api/factory/workspace` to list, create, read and update projects, inspect builds, stage previews and start private conversations with a named Agent. Creation takes a stable projectId, a name, a repository name, a map of text files and a target. Updates use the working branch and require expectedSha. The caller supplies the message and run instructions. The Server limits the Run to the selected project.
+A signed-in Owner can use `POST /api/factory/operations` to list, create, read and update projects, inspect builds, stage previews and start private conversations with a named Agent. Creation takes a stable projectId, a name, a repository name, a map of text files and a target. Updates use the working branch and require expectedSha. The caller supplies the message and run instructions. The Server limits the Run to the selected project.
 
 Operators migrating a previous external target can set `FACTORY_PREVIOUS_TARGET` to a JSON object with the old kind and keyField. Rebuild any previously checked artifact before staging it with a new target. Released packages and old deployment records remain unchanged.

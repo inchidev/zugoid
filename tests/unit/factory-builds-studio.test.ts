@@ -4,7 +4,7 @@ import { Permission } from '../../shared/permissions'
 import { lizardApiBase } from '../../server/utils/factory-lizard'
 import { buildDestination, listBuilds, setBuildTarget, stageBuild } from '../../server/utils/factory-builds'
 import { commitArtifactsFiles } from '../../server/utils/factory-artifacts'
-import { factoryWorkspace } from '../../server/utils/factory-workspace'
+import { factoryOperations } from '../../server/utils/factory-operations'
 import { factoryTools } from '../../server/utils/factory-tools'
 import { requireMemberForUser } from '../../server/utils/channel-access'
 import { pktLine } from '../../server/utils/git-pack'
@@ -29,14 +29,14 @@ describe('studio factory builds', () => {
     await setBuildTarget(env, actor, project.id, { target: { kind: 'external', key: 'race' } })
     const input = { action: 'send' as const, projectId: project.id, key: crypto.randomUUID(), text: 'Race with friends', agentName: 'Project Agent', prompt: 'Design a race' }
     const wait = (p: Promise<unknown>) => { void p.catch(() => {}) }
-    const sent = await factoryWorkspace(env, actor, input, wait)
-    expect(await factoryWorkspace(env, actor, input, wait)).toEqual(sent)
-    expect(await factoryWorkspace(env, actor, { action: 'receipt', projectId: project.id, key: input.key }, wait)).toEqual(sent)
-    await expect(factoryWorkspace(env, actor, { ...input, text: 'Different' }, wait)).rejects.toMatchObject({ statusCode: 409 })
-    const history = await factoryWorkspace(env, actor, { action: 'open', projectId: project.id }, wait)
+    const sent = await factoryOperations(env, actor, input, wait)
+    expect(await factoryOperations(env, actor, input, wait)).toEqual(sent)
+    expect(await factoryOperations(env, actor, { action: 'receipt', projectId: project.id, key: input.key }, wait)).toEqual(sent)
+    await expect(factoryOperations(env, actor, { ...input, text: 'Different' }, wait)).rejects.toMatchObject({ statusCode: 409 })
+    const history = await factoryOperations(env, actor, { action: 'open', projectId: project.id }, wait)
     expect(history).toMatchObject({ turns: [{ text: input.text }] })
     expect(f.db.prepare("SELECT c.type, p.type AS parent FROM agent_runs r JOIN channels c ON c.id=r.channel_id JOIN channels p ON p.id=c.parent_id").all()).toEqual([{ type: 'thread', parent: 'dm' }])
-    await expect(factoryWorkspace(env, { ...actor, isOwner: false }, input, wait)).rejects.toMatchObject({ statusCode: 403 })
+    await expect(factoryOperations(env, { ...actor, isOwner: false }, input, wait)).rejects.toMatchObject({ statusCode: 403 })
   })
 
   it('validates FACTORY_LIZARD_BASE_URL and defaults to lizard.build', () => {

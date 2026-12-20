@@ -85,7 +85,7 @@ async function projectThread(env: ZugoidEnv, actor: Membership, project: string,
   return { channelId: row.id, agentId }
 }
 
-export async function factoryWorkspace(env: ZugoidEnv, actor: Membership, input: z.infer<typeof studioAction>, wait: Wait) {
+export async function factoryOperations(env: ZugoidEnv, actor: Membership, input: z.infer<typeof studioAction>, wait: Wait) {
   if (!actor.isOwner || actor.authorization.credential.kind !== 'session' || !env.FACTORY_CODE) fail(403, 'owner_required', 'Factory requires an Owner session')
   const auth = actor.authorization
   if (input.action === 'create') return initialize(env, actor, input)
