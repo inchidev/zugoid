@@ -9,6 +9,7 @@ import { useSwipeToClose } from '~/composables/useSwipeToClose'
 const props = defineProps<{
   serverId: string
   overlay?: boolean
+  floating?: boolean
 }>()
 
 const ui = useUiStore()
@@ -86,6 +87,7 @@ async function activatePersonalAgent() {
 }
 
 function sendWithOptionalContext(payload: Record<string, unknown>) {
+  if (props.floating && payload.t === 'message.create') openAgent()
   if (
     includeContext.value
     && payload.t === 'send'
@@ -145,21 +147,30 @@ function closePanel() {
   if (isMobile.value) ui.mobilePane = 'chat'
   else ui.globalRightPanelOpen = false
 }
+
+function openAgent() {
+  if (isMobile.value) {
+    ui.globalRightPanelTab = 'agent'
+    ui.mobilePane = 'assistant'
+  }
+  else ui.openGlobalRightPanel('agent')
+}
 </script>
 
 <template>
   <aside
     id="global-right-panel"
-    class="flex min-h-0 shrink-0 flex-col overflow-hidden bg-muted dark:bg-black"
-    :class="isOverlay
-      ? 'absolute inset-0 z-30 flex w-full'
-      : 'relative hidden border-s border-default md:flex'"
-    :style="!isOverlay ? { width: `${ui.rightPanelWidth}px` } : undefined"
+    class="flex min-h-0 shrink-0 flex-col"
+    :class="floating ? 'w-full rounded-lg shadow-lg' : [
+      'overflow-hidden bg-muted dark:bg-black',
+      isOverlay ? 'absolute inset-0 z-30 w-full' : 'relative hidden border-s border-default md:flex',
+    ]"
+    :style="!floating && !isOverlay ? { width: `${ui.rightPanelWidth}px` } : undefined"
     aria-label="Assistant and context panel"
-    v-on="swipe"
+    v-on="floating ? {} : swipe"
   >
     <LayoutResizeHandle
-      v-if="!isOverlay"
+      v-if="!floating && !isOverlay"
       v-model="ui.rightPanelWidth"
       :min="260"
       :max="640"
@@ -167,7 +178,7 @@ function closePanel() {
       label="Resize right panel"
     />
 
-    <header class="df-top-row flex shrink-0 items-stretch border-b border-default bg-muted dark:bg-black">
+    <header v-if="!floating" class="df-top-row flex shrink-0 items-stretch border-b border-default bg-muted dark:bg-black">
       <LayoutEdgeTabs v-model="activeTab" :items="tabs" label="Side panel views" class="h-full min-w-0 flex-1" />
       <div class="flex shrink-0 items-center px-1.5">
         <UButton
@@ -183,8 +194,8 @@ function closePanel() {
     </header>
 
     <!-- Tab 1: My Agent companion with current-page context -->
-    <div v-if="activeTab === 'agent'" class="flex min-h-0 flex-1 flex-col">
-      <div class="flex shrink-0 items-center gap-2 border-b border-default bg-default/40 px-3 py-2 text-xs">
+    <div v-if="floating || activeTab === 'agent'" class="flex min-h-0 flex-1 flex-col">
+      <div v-if="!floating" class="flex shrink-0 items-center gap-2 border-b border-default bg-default/40 px-3 py-2 text-xs">
         <UIcon name="i-ph-sparkle" class="size-3.5 shrink-0 text-primary" aria-hidden="true" />
         <span class="min-w-0 flex-1 truncate text-muted" :title="`${currentContext.title} (${currentContext.path || route.fullPath})`">
           {{ currentContext.title }}
@@ -198,7 +209,12 @@ function closePanel() {
         />
       </div>
 
-      <div v-if="personalQ.isPending.value" class="p-4">
+      <UButton
+        v-if="floating && !personalChannelId" icon="i-ph-sparkle" color="neutral" variant="subtle"
+        class="h-[var(--df-footer-row-height)] justify-center bg-default"
+        label="Open My agent" :loading="personalQ.isPending.value" @click="openAgent"
+      />
+      <div v-else-if="personalQ.isPending.value" class="p-4">
         <LayoutSkeleton variant="rows" />
       </div>
       <div v-else-if="!personalChannelId" class="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
@@ -213,6 +229,7 @@ function closePanel() {
       </div>
       <template v-else>
         <ChatMessageList
+          v-if="!floating"
           class="min-h-0 flex-1"
           :channel-id="personalChannelId"
           :members="members"
@@ -224,8 +241,9 @@ function closePanel() {
           @read="(messageId, generation) => send({ t: 'read', messageId, generation })"
           @retry="retry"
         />
-        <div class="shrink-0 border-t border-default bg-default/40">
+        <div class="shrink-0" :class="{ 'border-t border-default bg-default/40': !floating }">
           <ChatComposer
+            :compact="floating"
             :channel-id="personalChannelId"
             :server-id="serverId"
             :members="members"
@@ -233,8 +251,13 @@ function closePanel() {
             :agent-id="personalAgentId"
             placeholder="Ask My agent…"
           >
-            <template #activity>
+            <template v-if="!floating" #activity>
               <ChatAgentActivity :channel-id="personalChannelId" :members="members" :send="send" :can-approve="canApproveAgent" />
+            </template>
+            <template v-if="floating" #trailing>
+              <UTooltip text="Open chat on the right">
+                <UButton color="neutral" variant="ghost" icon="i-ph-sidebar-simple" class="self-center" :ui="{ leadingIcon: '-scale-x-100' }" aria-label="Open My agent chat" @click="openAgent" />
+              </UTooltip>
             </template>
           </ChatComposer>
         </div>

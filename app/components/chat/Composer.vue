@@ -25,6 +25,8 @@ const props = withDefaults(defineProps<{
   canAttach?: boolean
   agentBusy?: boolean
   agentId?: string
+  /** Keep the Desktop input on one row while the conversation is collapsed. */
+  compact?: boolean
   /** The conversation's main composer: focuses on open and when typing anywhere. */
   primary?: boolean
   /** False where `@channel` and `@here` would reach nobody, as in a Direct Message. */
@@ -33,6 +35,9 @@ const props = withDefaults(defineProps<{
   deliver?: boolean | null
 }>(), {
   deliver: null,
+  agentId: undefined,
+  placeholder: undefined,
+  disabledPlaceholder: undefined,
 })
 
 const MAX_LENGTH = 2000
@@ -49,7 +54,8 @@ const toast = useToast()
 const { api } = useApi()
 const files = ref<File[]>([])
 const emojiOpen = ref(false)
-const field = ref<{ textareaRef?: HTMLTextAreaElement } | null>(null)
+const field = ref<{ textareaRef?: HTMLTextAreaElement; autoResize: () => void } | null>(null)
+watch(() => props.compact, () => field.value?.autoResize(), { flush: 'post' })
 const agentMode = ref<'queue' | 'steer'>('queue')
 const toolbarBusy = ref(false)
 const agentSettingsSaving = ref(false)
@@ -167,6 +173,15 @@ function recordAudio() {
     return
   }
   void startAudioRecording()
+}
+
+function insertTranscript(text: string) {
+  if (props.disabled || recording.value) return
+  draft.value = [draft.value.trimEnd(), text].filter(Boolean).join('\n')
+  nextTick(() => {
+    field.value?.autoResize()
+    focus()
+  })
 }
 
 function removeFile(i: number) {
@@ -468,9 +483,10 @@ watch(draft, (value) => {
   if (!props.disabled && value) typing.input()
   else typing.stop()
 })
+watch(() => props.channelId, () => { files.value = [] }, { flush: 'sync' })
 watch(() => [props.channelId, props.disabled], () => {
   typing.stop()
-  if (recording.value) cancelAudioRecording()
+  cancelAudioRecording()
 })
 onUnmounted(() => typing.stop())
 
@@ -499,7 +515,7 @@ defineExpose({ addFiles, appendQuote, focus })
 </script>
 
 <template>
-  <form class="relative px-2 pb-4 pt-2 sm:px-4 sm:pb-6 md:pb-[var(--df-desktop-footer-gap)]" :data-update-blocked="recording" @submit.prevent="submit">
+  <form class="relative" :class="compact ? '' : 'px-2 pb-4 pt-2 sm:px-4 sm:pb-6 md:pb-[var(--df-desktop-footer-gap)]'" :data-update-blocked="recording" @submit.prevent="submit">
     <div
       v-if="suggestions.length"
       class="absolute inset-x-4 bottom-full z-30 mb-1 overflow-hidden rounded-lg bg-default shadow-xl ring ring-default"
@@ -532,12 +548,12 @@ defineExpose({ addFiles, appendQuote, focus })
       :class="replyTarget ? 'rounded-b-lg' : 'rounded-lg'"
     >
       <slot name="activity" />
-      <ChatAgentToolbar v-if="agentId" :channel-id="channelId" :agent-id="agentId" :send="send" :disabled="disabled" @busy="toolbarBusy = $event" @saving="agentSettingsSaving = $event" />
+      <ChatAgentToolbar v-if="agentId && (!compact || agentSettingsSaving)" :channel-id="channelId" :agent-id="agentId" :send="send" :disabled="disabled" @busy="toolbarBusy = $event" @saving="agentSettingsSaving = $event" />
       <div v-if="replyTarget" class="flex items-center gap-2 bg-muted px-3 py-2 text-sm text-muted">
         <span class="min-w-0 flex-1 truncate">Replying to <span class="font-semibold text-toned">{{ replyTarget.name }}</span></span>
         <UButton size="xs" color="neutral" variant="ghost" square icon="i-ph-x-circle-fill" aria-label="Cancel reply" @click="cancelReply" />
       </div>
-      <AttachmentDraftPreview v-if="files.length" :files="files" @remove="removeFile" />
+      <AttachmentDraftPreview v-if="files.length" :files="files" @remove="removeFile" @insert="insertTranscript" />
       <div class="flex min-h-[var(--df-footer-row-height)] items-end gap-0.5 px-2">
         <UTooltip text="Upload a file">
           <UButton
@@ -553,7 +569,7 @@ defineExpose({ addFiles, appendQuote, focus })
             @click="() => openFiles()"
           />
         </UTooltip>
-        <div v-if="recording" class="flex min-w-0 flex-1 items-center gap-2 self-stretch px-2" aria-live="polite">
+        <div v-if="recording" data-private class="flex min-w-0 flex-1 items-center gap-2 self-stretch px-2" aria-live="polite">
           <span class="size-2 shrink-0 animate-pulse rounded-full bg-error" />
           <span class="truncate text-sm text-default">Recording</span>
           <time class="font-mono text-sm tabular-nums text-muted">{{ recordingTime }}</time>
@@ -590,12 +606,12 @@ defineExpose({ addFiles, appendQuote, focus })
           v-model="draft"
           autoresize
           :rows="1"
-          :maxrows="12"
+          :maxrows="compact ? 4 : 12"
           variant="none"
           color="neutral"
           class="min-w-0 flex-1 self-stretch"
           :ui="{ base: () => 'w-full bg-transparent px-1 py-2.5 text-base leading-snug text-default placeholder:text-muted resize-none focus:outline-none' }"
-          :placeholder="isMobile ? (disabled ? 'Read only' : 'Message') : messageLabel"
+          :placeholder="isMobile && !compact ? (disabled ? 'Read only' : 'Message') : messageLabel"
           :aria-label="messageLabel"
           :disabled="disabled"
           :aria-autocomplete="'list'"
@@ -639,6 +655,7 @@ defineExpose({ addFiles, appendQuote, focus })
             class="composer-icon"
             :ui="{ leadingIcon: 'size-5' }"
             :disabled="attachmentsDisabled"
+            data-private
             aria-label="Record audio"
             @click="recordAudio"
           />
@@ -667,6 +684,7 @@ defineExpose({ addFiles, appendQuote, focus })
             aria-label="Send message"
           />
         </UTooltip>
+        <slot name="trailing" />
       </div>
     </div>
   </form>

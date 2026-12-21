@@ -47,6 +47,7 @@ export function useAudioRecorder(options: AudioRecorderOptions) {
   let startedAt = 0
   let cancelled = false
   let disposed = false
+  let generation = 0
   let elapsedTimer: ReturnType<typeof setInterval> | undefined
   let limitTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -72,7 +73,8 @@ export function useAudioRecorder(options: AudioRecorderOptions) {
   }
 
   async function start() {
-    if (recording.value) return
+    if (recording.value || disposed) return
+    const id = ++generation
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       options.onError('Audio recording needs HTTPS and a supported browser')
       return
@@ -86,11 +88,11 @@ export function useAudioRecorder(options: AudioRecorderOptions) {
       })
     }
     catch (error) {
-      options.onError(microphoneErrorMessage(error))
+      if (id === generation) options.onError(microphoneErrorMessage(error))
       return
     }
 
-    if (disposed) {
+    if (disposed || id !== generation) {
       for (const track of acquired.getTracks()) track.stop()
       return
     }
@@ -119,7 +121,7 @@ export function useAudioRecorder(options: AudioRecorderOptions) {
         reset()
         if (!shouldKeep) return
         const wav = options.compressed?.() ? null : await speechWav(blob)
-        if (disposed) return
+        if (disposed || id !== generation) return
         const type = wav ? 'audio/wav' : recorded
         const stamp = new Date().toISOString().replaceAll(':', '-').replace(/\.\d{3}Z$/, 'Z')
         options.onRecorded(new File([wav ?? blob], `audio-${stamp}.${audioFileExtension(type)}`, { type }))
@@ -148,6 +150,7 @@ export function useAudioRecorder(options: AudioRecorderOptions) {
   }
 
   function cancel() {
+    generation++
     cancelled = true
     if (recorder.value?.state === 'recording') recorder.value.stop()
     else reset()

@@ -22,7 +22,7 @@ function keepOwnReactions(next: MessageDTO['reactions'], previous: MessageDTO['r
   }))
 }
 
-export function useChannelSocket(channelId: MaybeRefOrGetter<string>) {
+export function useChannelSocket(channelId: MaybeRefOrGetter<string>, desktop?: (event: ServerMsg) => void) {
   const { api, socketUrl } = useApi()
   const session = useSessionStore(), toast = useToast()
   const presence = usePresenceStore()
@@ -194,6 +194,8 @@ export function useChannelSocket(channelId: MaybeRefOrGetter<string>) {
         let parsed: ServerMsg
         try { parsed = JSON.parse(ev.data) as ServerMsg }
         catch { return }
+        if (gen !== generation || ws !== socket) return
+        desktop?.(parsed)
         switch (parsed.t) {
           case 'hello':
             authenticated = true
@@ -346,9 +348,10 @@ export function useChannelSocket(channelId: MaybeRefOrGetter<string>) {
         }
       })
       socket.addEventListener('close', (event) => {
+        if (gen !== generation || ws !== socket) return
         authenticated = false
-        if (ws === socket) ws = null
-        if (!closed && gen === generation && PERMANENT_CLOSE_CODES.has(event.code)) {
+        ws = null
+        if (!closed && PERMANENT_CLOSE_CODES.has(event.code)) {
           giveUp()
           return
         }
@@ -392,6 +395,7 @@ export function useChannelSocket(channelId: MaybeRefOrGetter<string>) {
       ws.send(JSON.stringify(msg))
       return
     }
+    if (msg.t === 'desktop.result') return
     if (msg.t === 'typing' || msg.t === 'auth' || msg.t === 'message.create') return
     if (msg.t === 'read') return
     if (pending.length < 100) pending.push(msg)

@@ -7,7 +7,7 @@ const CHUNK = 60
 const SILENCE = 0.003 // RMS below this is a recording without a voice
 
 /** null: the recording has no audio track. []: it has one, but nobody talks. */
-export async function audioChunks(data: ArrayBuffer): Promise<{ at: number; wav: Blob }[] | null> {
+export async function audioChunks(data: ArrayBuffer, maxSeconds = Infinity): Promise<{ at: number; wav: Blob }[] | null> {
   const Context = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
   const context = new Context()
   let decoded: AudioBuffer
@@ -15,6 +15,7 @@ export async function audioChunks(data: ArrayBuffer): Promise<{ at: number; wav:
   catch { return null }
   finally { context.close().catch(() => {}) }
 
+  if (decoded.duration > maxSeconds + 1) throw new Error('Only recordings up to five minutes can be transcribed.')
   const rate = SPEECH_SAMPLE_RATE
   const offline = new OfflineAudioContext(1, Math.max(1, Math.ceil(decoded.duration * rate)), rate)
   const source = offline.createBufferSource()

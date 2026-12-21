@@ -846,3 +846,33 @@ it('persists inference budget denial separately from provider rate limits', asyn
   expect((await findAgentRun(env, run.id))?.lastError).toContain('model-call limit')
   expect(db.prepare('SELECT count(*) AS count FROM agent_model_calls WHERE run_id=?').get(run.id)).toMatchObject({ count: 0 })
 })
+
+it('grants live Desktop tools only to the initiating personal conversation, with the original source socket as target', async () => {
+  const actor = (await start())!
+  const handoff = vi.fn(async () => 'Opened')
+  const channel = vi.fn(() => ({ fanout: async () => {}, requestDesktop: handoff }))
+  Object.assign(env, { CHANNEL_DO: { getByName: channel } })
+  db.exec(`INSERT INTO channels(id,name,type,visibility,dm_kind) VALUES('desktop-dm','dm','dm','private','pair');
+    INSERT INTO channel_members(channel_id,user_id,joined_at) VALUES
+      ('desktop-dm','owner-user','2026-10-23'),('desktop-dm','${agentId}','2026-10-23');
+    INSERT INTO messages(id,channel_id,author_id,content,created_at)
+      VALUES('voice-request','desktop-dm','owner-user','Open Tasks','2026-10-23');
+    INSERT INTO channels(id,name,type,visibility,parent_id,parent_message_id)
+      VALUES('voice-thread','Voice','thread','private','desktop-dm','voice-request');`)
+  const body = { ...input(), channelId: 'voice-thread', sourceMessageId: 'voice-request' }
+  const voice = () => createAgentRun(env, actor, body, undefined, undefined, undefined, 'ru')
+  await expect(voice()).rejects.toMatchObject({ statusCode: 403 })
+  db.prepare('INSERT INTO personal_agents(member_id,agent_id) VALUES(?,?)').run('owner-user', agentId)
+  const run = await voice()
+  const auth = await runAuthorization(env, run)
+  expect(run.instructions).toContain('arrange_desktop')
+  const ordinary = agentTools(env, auth, () => {}, { ...run, mandateJson: '{}' })
+  expect(ordinary.descriptors.some(d => d.name === 'observe_desktop')).toBe(false)
+  const tools = agentTools(env, auth, () => {}, run)
+  await tools.call('arrange_desktop', { action: 'open', targets: ['Tasks'] })
+  expect(channel).toHaveBeenCalledWith('channel:desktop-dm')
+  expect(handoff).toHaveBeenCalledWith({ memberId: 'owner-user', sourceMessageId: 'voice-request', runId: run.id,
+    operation: { tool: 'arrange_desktop', action: 'open', targets: ['Tasks'] } })
+  await expect(tools.call('arrange_desktop', { action: 'open', url: '/settings' })).rejects.toThrow()
+  expect(handoff).toHaveBeenCalledOnce()
+})

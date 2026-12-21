@@ -23,6 +23,7 @@ export const RUN_QUEUE_WAIT_MS = 24 * 60 * 60_000
 export type RunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
 export type ScheduledRunOrigin = { scheduleId: string; channelId: string; messageId: string }
 export type RunMandate = {
+  desktopLanguage?: import('./desktop-agent').DesktopLanguage
   browserProfileId?: BrowserProfileId
   execution?: AgentExecutionPolicy
   scheduledOrigin?: ScheduledRunOrigin

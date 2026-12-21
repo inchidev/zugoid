@@ -91,6 +91,7 @@ export const ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
   'item-files/[id].delete': inSpace('itemAttachment', 'id', 'item.update'),
   'item-files/[id]/thumb.get': inSpace('itemAttachment', 'id', 'file.read'),
   'item-files/[id]/thumb.put': inSpace('itemAttachment', 'id', 'item.update'),
+  'servers/[id]/transcribe.post': inActiveSpace('voice.transcribe'),
   'servers/[id]/desktop.get': inActiveSpace('desktop.read'),
   'servers/[id]/desktop.put': inActiveSpace('desktop.update'),
   'servers/[id]/desktop.post': inActiveSpace('desktop.arrange'),

@@ -22,8 +22,12 @@ An **archived** channel leaves Chat and the Inbox and becomes read-only for ever
 Type in the composer and press Enter to send. Shift+Enter adds a new line, and Arrow Up edits your last message. Messages can be up to 2,000 characters and support a small Markdown subset: bold, italic, code, links and lists.
 
 - **Files:** use **Upload a file** or drop files on the composer. Up to 8 files per message, each up to 10 MB, if your Role has **Attach files**.
-- **Voice messages:** use **Record audio**. A recording stops at 5 minutes.
+- Use **Record audio** to record a voice message for up to five minutes. Stop to preview it, or cancel to discard it. Choose **Transcribe** and **Add to message** to include editable text with your audio. Review the text before sending. The usual 2,000-character limit applies.
 - **Reactions:** open a message's menu and choose **Add reaction**. Reactions are emoji only.
+
+Choose **Transcribe** under a voice message to read it privately. Only you see this transcript. It disappears when you reload the conversation. Text you add and send with your own recording stays in chat and can be searched.
+
+Transcribing sends the audio to the Server’s speech provider and counts toward the Space’s voice limit. If transcription is unavailable, you can still record, send and play audio. See [Models and providers](../agents/models-and-providers.md#images-and-voice).
 
 Open a message's menu, or right-click it, for more actions:
 

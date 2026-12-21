@@ -1,3 +1,5 @@
+import { DesktopRequests, type DesktopBinding } from './desktop-requests'
+import type { DesktopRequest } from '../shared/desktop-agent'
 import { personalAgentOwnerSql, personalDmAccess } from '../server/utils/personal-agent-access'
 import { advanceChatRead, chatAttention } from './chat-attention'
 import { AGENT_ANSWER_MAX, type RunMandate } from '../shared/agent-execution'
@@ -56,7 +58,7 @@ import { browserProfileId } from '../shared/browser'
 
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60_000
 
-type Sock = { userId: string; user: PublicUser; sessionId?: string }
+type Sock = { desktop?: DesktopBinding; userId: string; user: PublicUser; sessionId?: string }
 type StartLimiter = { take: (n: number, w: number) => Promise<boolean>, giveBack: () => Promise<void> }
 /** `archived`: the channel, or a Thread's parent, is archived and accepts no new activity. */
 type Authz = { serverId: string; perms: number; ownerId: string; type: string; frozen: boolean; canManageAgents: boolean; mailbox: boolean; archived: boolean }
@@ -67,6 +69,7 @@ const createSchema = z.object({
   replyToId: z.string().min(8).optional(),
   clientId: z.string().min(1).max(80),
   attachmentIds: z.array(z.string().min(8)).max(8).optional(),
+  desktopLanguage: z.enum(['ru', 'en']).optional(),
   agentMode: z.enum(['queue', 'steer']).optional(),
   browserProfileId: browserProfileId.optional(),
   deliver: z.boolean().optional(),
@@ -180,7 +183,21 @@ export class ChannelDurableObject extends DurableObject<ZugoidEnv> {
     }
   }
 
+  private readonly desktopRequests = new DesktopRequests()
+
+  async requestDesktop(input: DesktopRequest) {
+    for (const ws of this.ctx.getWebSockets()) {
+      const sock = ws.deserializeAttachment() as Sock | null
+      if (!sock?.sessionId || sock.userId !== input.memberId || sock.desktop?.sourceMessageId !== input.sourceMessageId) continue
+      if (!await this.socketMayReceive(sock.userId, sock)) break
+      return this.desktopRequests.request(ws, sock.desktop.clientId, input)
+    }
+    throw new Error('This Desktop session has ended')
+  }
+
   override async webSocketClose(_ws: WebSocket): Promise<void> {
+    const sock = _ws.deserializeAttachment() as Sock | null
+    if (sock?.desktop) this.desktopRequests.close(sock.desktop.sourceMessageId)
     // Chat navigation closes this socket while RealtimeKit media stays joined.
     // Live presence changes only through the Live API and its heartbeats.
   }
@@ -614,6 +631,9 @@ export class ChannelDurableObject extends DurableObject<ZugoidEnv> {
     }
 
     switch (parsed.t) {
+      case 'desktop.result':
+        if (sock.desktop) this.desktopRequests.receive(sock.desktop.sourceMessageId, parsed)
+        break
       case 'message.create':
         await this.onCreate(ws, sock, authz, createSchema.parse(JSON.parse(raw)))
         break
@@ -788,7 +808,10 @@ export class ChannelDurableObject extends DurableObject<ZugoidEnv> {
       // An Agent answering first in a Conversation is its Source's to decide; Chat's mentions do not start one.
       return
     }
+    const desktopLanguage = sock.user.kind === 'human' && sock.sessionId ? body.desktopLanguage : undefined
+    if (desktopLanguage) ws.serializeAttachment({ ...sock, desktop: { sourceMessageId: id, clientId: body.clientId } } satisfies Sock)
     this.ctx.waitUntil(signalAgentsForMessage(this.env, {
+      desktopLanguage,
       messageId: id,
       channelId: this.channelId(),
       authorId: sock.userId,
@@ -798,7 +821,7 @@ export class ChannelDurableObject extends DurableObject<ZugoidEnv> {
       mode: body.agentMode,
       browserProfileId: sock.user.kind === 'human' ? body.browserProfileId : undefined,
       useSharedBrowser: sock.user.kind === 'human' && Boolean(sock.sessionId),
-    }))
+    }, desktopLanguage ? runId => this.send(ws, { t: 'desktop.started', clientId: body.clientId, runId }) : undefined))
   }
 
   private async onAgentControl(

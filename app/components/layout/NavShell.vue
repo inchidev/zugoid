@@ -61,8 +61,11 @@ const connectedPath = computed(() => {
 
 const section = computed(() => serverNavigationSection(route.value.path))
 const hasMenu = computed(() => hasServerNavigationMenu(route.value.path))
+// Keep Desktop out of the section catalog used to populate its own windows.
+const desktopLink = { label: 'Desktop', icon: 'i-ph-desktop', to: '/desktop', path: '/desktop', count: 0, dot: false }
+const railViews = computed(() => [desktopLink, ...views.value])
 function isViewActive(path: string) {
-  return section.value === serverNavigationSection(path)
+  return section.value ? section.value === serverNavigationSection(path) : route.value.path === path
 }
 function selectResource(event: MouseEvent) {
   emit('selectResource', event.target instanceof Element && Boolean(event.target.closest('a[href]')))
@@ -174,7 +177,7 @@ const serverItems = computed<DropdownMenuItem[][]>(() => {
   }
   // A page with no menu pane has no header to hold the search button.
   const search: DropdownMenuItem[] = [{ label: 'Search and commands', icon: 'i-ph-magnifying-glass', kbds: ['meta', 'k'], onSelect: () => { emit('closeMobileHub'); nextTick(() => { commands.show() }) } }]
-  search.push({ label: 'Desktop', icon: 'i-ph-desktop', onSelect: () => { emit('closeMobileHub'); void navigateTo('/desktop') } })
+  search.push({ label: desktopLink.label, icon: desktopLink.icon, onSelect: () => { emit('closeMobileHub'); void navigateTo(desktopLink.to) } })
   return [search, servers, invite, manage].filter(group => group.length)
 })
 
@@ -302,7 +305,7 @@ watch(nav.inviteOpen, (open) => {
 
         <nav
           aria-label="Server views"
-          class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 pt-2 pb-20 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           @keydown.esc="tooltipPath = null"
         >
           <div v-if="membersQ.isPending.value" class="space-y-1" aria-label="Loading views" aria-busy="true">
@@ -318,7 +321,7 @@ watch(nav.inviteOpen, (open) => {
           </div>
           <UButton v-else-if="membersQ.error.value" icon="i-ph-arrow-clockwise" color="neutral" variant="ghost" aria-label="Retry loading views" class="min-h-11 w-full justify-center rounded-lg" @click="membersQ.refetch()" />
           <ul v-else class="space-y-1">
-            <li v-for="item in views" :key="item.path">
+            <li v-for="item in railViews" :key="item.path">
               <UTooltip
                 :text="item.label"
                 :disabled="!compact"
@@ -358,7 +361,7 @@ watch(nav.inviteOpen, (open) => {
           <h2 tabindex="-1" data-nav-heading class="min-w-0 flex-1 truncate text-sm font-semibold text-highlighted outline-none">{{ menuTitle }}</h2>
           <UButton icon="i-ph-magnifying-glass" color="neutral" variant="ghost" class="ms-auto size-8 justify-center" aria-label="Search and commands (Ctrl or Command K)" title="Search and commands" @click="commands.show()" />
         </header>
-        <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-3 pb-20" @click.capture="selectResource">
+        <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-3" @click.capture="selectResource">
           <nav v-if="section === 'chat'" aria-label="Conversations" class="space-y-4">
             <LayoutChatNav :server-id="serverId" />
             <LayoutDirectMessages :server-id="serverId" kind="human" />
@@ -378,7 +381,7 @@ watch(nav.inviteOpen, (open) => {
       </div>
     </div>
     <div
-      class="pointer-events-none absolute inset-x-0 bottom-0 z-10 hidden flex-col px-2 pt-2 pb-[var(--df-desktop-footer-gap)] md:flex"
+      class="hidden shrink-0 flex-col bg-muted px-2 pt-2 pb-[var(--df-desktop-footer-gap)] md:flex dark:bg-black"
     >
       <UButton
         v-if="live.connection === 'connected' && live.currentChannelId"
@@ -387,12 +390,12 @@ watch(nav.inviteOpen, (open) => {
         :aria-label="`Return to ${live.currentTitle || 'live conversation'}`"
         color="success"
         variant="soft"
-        class="pointer-events-auto mb-1 min-w-0 shadow-sm"
+        class="mb-1 min-w-0 shadow-sm"
         :class="{ 'justify-center': !hasMenu }"
         :ui="{ label: 'truncate' }"
         @click="navigateTo(connectedPath)"
       />
-      <LayoutUserPanel :compact="!hasMenu" class="pointer-events-auto" />
+      <LayoutUserPanel :compact="!hasMenu" />
     </div>
     <SettingsAgentEditorModal v-if="can(Permission.manageAgents)" v-model:open="nav.createAgentOpen.value" :server-id="serverId" />
     <ProjectsCreateModal v-if="can(Permission.manageProjects)" v-model:open="nav.createProjectOpen.value" :server-id="serverId" />

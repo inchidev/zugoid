@@ -117,7 +117,7 @@ AI functions are small Server jobs that use a model directly, without an Agent. 
 | Avatars | Draws profile pictures for Members and Agents. Choose a Nano Banana model on Google Gemini or an OpenRouter model that outputs images. |
 | YouTube videos | Lets Agents with **Research the web** analyze public YouTube links. Choose a video-capable model on a direct Google Gemini connection. |
 | Image descriptions | Describes attached images for Agents whose model cannot see them. |
-| Voice transcription | Turns voice messages into text for Agents. |
+| Voice transcription | Transcribes chat recordings, Desktop dictation and audio attachments for Agents. |
 
 Each function lists only models that can do the job. Descriptions and transcripts reach the Agent marked as untrusted data. AI function calls are limited to 20 per Member per minute.
 
@@ -140,6 +140,8 @@ Paste the link in an Agent conversation and say what you want from the video, su
 ## Images and voice
 
 When a message has images attached, the Agent receives the sender's own images from that conversation if its model accepts images. If it does not, the **Image descriptions** function supplies a description instead; without either, the Agent says it cannot view them. Voice messages reach Agents as text through **Voice transcription**.
+
+For **Transcribe** in Chat and **Server mic** on Desktop, the Server uses the model assigned to **Voice transcription**. If none is assigned and Workers AI is connected, it uses Whisper Large v3 Turbo. Each request sends up to a minute of audio to the provider. The Server returns the text without storing another copy of the recording.
 
 ## Related
 

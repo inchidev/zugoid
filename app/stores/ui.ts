@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { useSafeLocalStorage } from '../composables/useSafeLocalStorage'
+import { isDesktopWindow } from '../utils/desktop-window'
 import { ref } from 'vue'
 import type { RightPanelTab } from '~~/shared/types'
 
@@ -55,7 +56,8 @@ export const useUiStore = defineStore('ui', () => {
 
   const rightPanelOpen = ref(true)
   const rightPanelTab = ref<RightPanelTab>('members')
-  const globalRightPanelOpen = import.meta.client
+  // A Desktop window should not mirror the outer page's agent panel.
+  const globalRightPanelOpen = import.meta.client && !isDesktopWindow()
     ? useSafeLocalStorage('zugoid:global-right-panel-open', false)
     : ref(false)
   const globalRightPanelTab = ref<'agent' | 'context' | 'browser'>('agent')
@@ -72,6 +74,9 @@ export const useUiStore = defineStore('ui', () => {
   /** The header search covers the open conversation or every conversation on the Server. */
   const searchScope = ref<'conversation' | 'server'>('conversation')
   const memberTab = ref<'all' | 'online'>('all')
+  const desktopRailOpen = import.meta.client
+    ? useSafeLocalStorage('zugoid:desktop:rail', false)
+    : ref(false)
   const sectionIconsOnly = import.meta.client
     ? useSafeLocalStorage('zugoid:section-icons-only', false)
     : ref(false)
@@ -197,6 +202,7 @@ export const useUiStore = defineStore('ui', () => {
     searchOpen,
     searchScope,
     memberTab,
+    desktopRailOpen,
     sectionIconsOnly,
     mobileNavigationMode,
     floatingNavigationSide,

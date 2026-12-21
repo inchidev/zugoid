@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AudioPlayer from './AudioPlayer.vue'
+import AudioTranscript from './AudioTranscript.vue'
 
 const props = defineProps<{
   files: File[]
@@ -7,6 +8,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   remove: [index: number]
+  insert: [text: string]
 }>()
 
 type DraftPreview = {
@@ -58,6 +60,7 @@ onBeforeUnmount(revokePreviews)
       <div v-else class="flex aspect-square w-full items-center justify-center">
         <UIcon name="i-ph-file" class="size-8 text-muted" />
       </div>
+      <AudioTranscript v-if="preview.kind === 'audio'" :source="preview.file" draft @insert="emit('insert', $event)" />
       <span class="truncate px-2 py-1.5 text-xs text-default" :title="preview.file.name">
         {{ preview.file.name }}
       </span>
