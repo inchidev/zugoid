@@ -18,7 +18,7 @@ import { NodeResizer } from '@vue-flow/node-resizer'
 import { useEventListener } from '@vueuse/core'
 import type { GadgetListDTO } from '~~/shared/gadgets'
 import type { CanvasDTO, DataResourcesDTO, TaskBoardDTO } from '~~/shared/types'
-import { appPath, channelPath, databasePath } from '~~/shared/paths'
+import { appPath, channelPath, databasePath, canvasPath, documentPath } from '~~/shared/paths'
 import { Permission } from '~~/shared/permissions'
 import { arrange, canvasFrames, layout, limit, openCanvas, openLayout, shareLayout, type Layout, type Tile, type Tool } from '~~/shared/desktop'
 
@@ -52,6 +52,12 @@ const tools = computed<Tool[]>(() => [
   ...(visible('/projects/board') && !boards.isError.value ? boards.data.value?.boards ?? [] : []).flatMap(b => b.tasks.map(t => ({
     key: 'task/' + t.id, label: t.title, icon: 'i-ph-check-square', to: '/tasks/' + encodeURIComponent(t.id), detail: b.name + ' · ' + t.status,
   }))),
+  ...(visible('/data') && !resources.isError.value ? resources.data.value?.documents ?? [] : []).map(d => ({
+    key: 'document/' + d.id, label: d.title, icon: 'i-ph-file-text', to: documentPath(d.id), detail: 'Document',
+  })),
+  ...(visible('/data') && !resources.isError.value ? resources.data.value?.canvases ?? [] : []).map(c => ({
+    key: 'canvas/' + c.id, label: c.title, icon: 'i-ph-frame-corners', to: canvasPath(c.id), detail: 'Canvas',
+  })),
   ...(visible('/data') && !resources.isError.value ? resources.data.value?.databases ?? [] : []).flatMap(d => d.views.map(v => ({
     key: 'view/' + v.id, label: d.name + ' / ' + v.name, icon: 'i-ph-table', to: databasePath(d.id, false, v.id), detail: d.itemCount + ' rows',
   }))),
@@ -303,11 +309,31 @@ function askAccess(description: string, signal: AbortSignal) {
   })
 }
 
-const { talk, decline, status: voiceStatus, thread, parent: agentChannel, modelLabel } = useDesktopAgent(voice, operate, () => activeSpace.value?.id)
+const { talk, decline, status: voiceStatus, thread, parent: agentChannel, modelLabel, previous, resume, actions } = useDesktopAgent(voice, operate, () => activeSpace.value?.id)
 const voiceConversation = computed(() => thread.value && agentChannel.value
   ? channelPath({ id: agentChannel.value, type: 'dm', participants: [{ kind: 'agent' }] }, thread.value) : undefined)
 const browserProfile = ref<BrowserProfileId>(defaultBrowserProfile.id)
-let inspect = desktopElements(askAccess)
+const pointer = shallowRef<{ left: number; top: number }>()
+let fade: ReturnType<typeof setTimeout> | undefined
+function clearPointer() {
+  clearTimeout(fade)
+  pointer.value = undefined
+}
+onBeforeUnmount(clearPointer)
+async function pointAt(el: HTMLElement) {
+  const frame = el.ownerDocument.defaultView?.frameElement
+  if (!frame || !frame.clientWidth || !frame.clientHeight) return
+  const outer = frame.getBoundingClientRect()
+  const inner = el.getBoundingClientRect()
+  clearPointer()
+  pointer.value = {
+    left: outer.left + (inner.left + inner.width / 2) * outer.width / frame.clientWidth,
+    top: outer.top + (inner.top + inner.height / 2) * outer.height / frame.clientHeight,
+  }
+  fade = setTimeout(clearPointer, 1400)
+  await new Promise(resolve => setTimeout(resolve, 320))
+}
+let inspect = desktopElements(askAccess, access.value, pointAt)
 watch([scope, ready, voiceAvailable, picker, savingCanvas, shortcuts, agentOpen], () => { voice.value = false }, { flush: 'sync' })
 watch(voice, () => {
   lastWindow = ''
@@ -315,7 +341,8 @@ watch(voice, () => {
   browserProfile.value = defaultBrowserProfile.id
 }, { flush: 'sync' })
 watch([voice, access], () => {
-  inspect = desktopElements(askAccess, access.value)
+  clearPointer()
+  inspect = desktopElements(askAccess, access.value, pointAt)
   review.value?.finish(false)
 }, { flush: 'sync' })
 
@@ -342,6 +369,20 @@ function lookup(name: string) {
   return item
 }
 
+// Resolve IDs only from the active member's authorized catalog. Native tools still enforce their own grants.
+function resourceFor(key: string) {
+  const [kind, id] = key.split('/')
+  if (!id) return
+  if (kind === 'app') return { appId: id, tools: ['read_app', 'invoke_app'] }
+  if (kind === 'task') return { taskId: id, tools: ['get_task', 'update_task'] }
+  if (kind === 'document') return { itemId: id, tools: ['get_item', 'update_item'] }
+  if (kind === 'canvas') return { canvasId: id, tools: ['get_canvas', 'add_canvas_node', 'update_canvas_node', 'connect_canvas_nodes'] }
+  if (kind === 'view') {
+    const database = resources.data.value?.databases.find(d => d.views.some(v => v.id === id))
+    if (database) return { databaseId: database.id, viewId: id, tools: ['read_records', 'create_record', 'update_record'] }
+  }
+}
+
 async function operate(input: DesktopOperation, signal: AbortSignal) {
   const op = desktopOperation.parse(input)
   const requireLive = () => {
@@ -352,7 +393,7 @@ async function operate(input: DesktopOperation, signal: AbortSignal) {
     const terms = (op.search ?? '').toLowerCase().split(/[\s,]+/u)
     const catalog = tools.value.filter(t => terms.some(term => t.label.toLowerCase().includes(term) || spokenTitle(t, 'ru').includes(term)))
     return {
-      windows: shown.value.map(({ key, id, ...bounds }) => ({ ref: id, title: byKey.value.get(key)!.label.slice(0, 120), ...bounds })),
+      windows: shown.value.map(({ key, id, ...bounds }) => ({ ref: id, title: byKey.value.get(key)!.label.slice(0, 120), resource: resourceFor(key), ...bounds })),
       focused: currentWindow()?.id, locked: locked.value, zoom: viewport.value.zoom,
       available: (catalog.length ? catalog : tools.value).slice(0, 60).map(t => t.label.slice(0, 120)),
     }
@@ -563,6 +604,15 @@ async function ask() {
 <template>
   <UButton v-if="nested" to="/desktop" target="_blank" label="Open Desktop" />
   <main v-else class="relative flex min-h-0 min-w-0 flex-1 flex-col">
+    <Teleport to="body">
+      <div
+        v-if="pointer && voice" aria-hidden="true" class="pointer-events-none fixed z-50 flex items-start text-primary drop-shadow-lg"
+        :style="{ left: pointer.left + 'px', top: pointer.top + 'px' }"
+      >
+        <UIcon name="i-ph-cursor" class="size-6 motion-safe:animate-pulse" />
+        <span class="mt-4 rounded-md bg-primary px-1.5 py-0.5 text-xs font-semibold text-inverted">Zug</span>
+      </div>
+    </Teleport>
     <h1 class="sr-only">{{ shared ? 'Shared Desktop' : 'Desktop' }}</h1>
     <UAlert v-if="warning && !picker" :title="warning" color="warning" close @update:open="warning = ''" />
     <div ref="surface" class="relative min-h-0 flex-1 overflow-hidden bg-muted @container">
@@ -606,7 +656,8 @@ async function ask() {
         <div class="desktop-footer flex flex-col items-center gap-2 px-2 pb-2 md:px-4 md:pb-[var(--df-desktop-footer-gap)]">
           <LayoutDesktopVoice
             v-if="voice" v-model:access="access" class="desktop-agent" :model-label="modelLabel"
-            :respond="respond" :activity="voiceStatus" :conversation="voiceConversation" :review="review" @close="voice = false"
+            :can-resume="!!previous" :actions="actions" :server-id="serverId"
+            :respond="respond" :activity="voiceStatus" :conversation="voiceConversation" :review="review" @resume="resume" @close="voice = false"
           />
           <div v-if="visible('/agents')" v-show="!voice" ref="agentDock" class="desktop-agent pointer-events-auto w-full max-w-xl empty:hidden" />
           <div class="desktop-tools pointer-events-auto flex max-w-full items-end justify-between gap-2 overflow-x-auto [scrollbar-width:none]" role="group" aria-label="Canvas controls">

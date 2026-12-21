@@ -24,7 +24,7 @@ function render(respond: (text: string, lang: string, signal: AbortSignal) => Pr
   vi.stubGlobal('speechSynthesis', { speak, cancel: vi.fn() })
   view = mount(DesktopVoice, {
     props: { respond },
-    global: { stubs: { NuxtLink: true, UButton: { template: '<button />' }, UIcon: true, UInput: true } },
+    global: { stubs: { NuxtLink: true, LayoutDesktopDictation: true, UButton: { template: '<button />' }, UIcon: true, UInput: true } },
   })
   return { panel: view, mic: Microphone.instances[0]!, speak }
 }
@@ -120,4 +120,26 @@ it('does not upgrade an in-flight turn or accept voice commands as permission gr
   expect(panel.emitted('update:access')).toBeUndefined()
   expect(panel.find('[label="Enable full access"]').exists()).toBe(false)
   done.resolve('OK')
+})
+
+it('accepts only stop or cancellation while busy, ignores late replies and listens again', async () => {
+  const done = Promise.withResolvers<string>()
+  const respond = vi.fn((_text: string, _lang: string, _signal: AbortSignal) => done.promise)
+  const { mic, panel } = render(respond)
+  mic.say('Посмотри задачи')
+  vi.advanceTimersByTime(500)
+  const interrupt = Microphone.instances[1]!
+  interrupt.say('Отправь сообщение')
+  interrupt.say('Отмена', false)
+  expect(respond).toHaveBeenCalledOnce()
+  expect(respond.mock.calls[0]![2].aborted).toBe(false)
+  interrupt.say('Отмена.')
+  expect(respond.mock.calls[0]![2].aborted).toBe(true)
+  done.resolve('Late')
+  await flushPromises()
+  expect(panel.text()).toContain('Запрос остановлен.')
+  expect(panel.text()).not.toContain('Late')
+  vi.advanceTimersByTime(500)
+  expect(Microphone.instances).toHaveLength(3)
+  expect(panel.emitted('close')).toBeUndefined()
 })

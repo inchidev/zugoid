@@ -139,3 +139,37 @@ it('cancels just the declined turn, ignores retries and leaves Voice enabled', a
     scope.stop()
   }
 })
+
+it('resumes a previous personal thread only on demand and cancels late Run acknowledgements', async () => {
+  const enabled = ref(false)
+  const api = vi.fn(async (path: string) => path === '/api/personal-agent'
+    ? { personal: { agentId: 'agent', channelId: 'dm', spaceId: 'space' }, lastVoice: 'old-thread' }
+    : { selected: 'model', models: [] })
+  vi.stubGlobal('useApi', () => ({ api }))
+  const controller = new AbortController()
+  const scope = effectScope()
+  let sent = ''
+  vi.stubGlobal('useChannelSocket', (channel: Ref<string>, receive: (event: ServerMsg) => void) => ({
+    connection: ref('connected'),
+    send: ({ clientId }: { clientId: string }) => {
+      sent = channel.value
+      controller.abort()
+      receive({ t: 'desktop.started', clientId, runId: 'late' })
+    },
+  }))
+  try {
+    const agent = scope.run(() => useDesktopAgent(enabled, vi.fn(), () => 'space'))!
+    enabled.value = true
+    await flushPromises()
+    expect(agent.previous.value?.thread).toBe('old-thread')
+    expect(agent.thread.value).toBe('')
+    agent.resume()
+    await expect(agent.talk('Look', 'en', controller.signal, () => '')).rejects.toThrow()
+    expect(sent).toBe('old-thread')
+    expect(api).toHaveBeenCalledWith('/api/agent-runs/late/cancel', { method: 'POST' })
+    enabled.value = false
+    expect(agent.thread.value).toBe('')
+  } finally {
+    scope.stop()
+  }
+})

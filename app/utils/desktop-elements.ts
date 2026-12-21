@@ -31,7 +31,7 @@ export type DesktopAccess = 'ask' | 'full'
 
 // Keep live element references in this tab. The Agent never supplies a selector,
 // URL, DOM fragment or script. A navigation invalidates all previous grants.
-export function desktopElements(review: DesktopReview, access: DesktopAccess = 'ask') {
+export function desktopElements(review: DesktopReview, access: DesktopAccess = 'ask', point?: (el: HTMLElement) => Promise<void>) {
   let sequence = 0
   const grants = new WeakMap<Document, string>()
   const snapshots = new WeakMap<Document, Map<string, { el: HTMLElement; name: string }>>()
@@ -72,6 +72,10 @@ export function desktopElements(review: DesktopReview, access: DesktopAccess = '
         const { el, name } = found
         const fill = control.action === 'fill'
         if (fill && (control.text === undefined || !el.matches('input[type="text"],input[type="search"],input:not([type]),textarea,[contenteditable="true"]'))) throw new Error('Choose a text field.')
+        if (point) {
+          await point(el)
+          check()
+        }
         const isNavigation = el.matches('[role="tab"]') || (fill && el.matches('input[type="search"]'))
         if (access === 'ask' && !isNavigation && !await review(fill ? 'Fill “' + name + '” in ' + title + ' with “' + control.text + '”?' : 'Click “' + name + '” in ' + title + '?', signal)) {
           throw new Error('Action declined. Do not retry.')

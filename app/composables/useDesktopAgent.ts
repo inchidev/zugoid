@@ -25,9 +25,30 @@ export function useDesktopAgent(
   const thread = ref('')
   const status = ref('')
   const modelLabel = ref('')
+  const actions = ref<string[]>([])
+  const previous = ref<{ parent: string; thread: string }>()
+  function resume() {
+    if (!enabled.value || !previous.value || active || thread.value) return
+    parent.value = previous.value.parent
+    thread.value = previous.value.thread
+    previous.value = undefined
+    previewModel()
+  }
+  function previewModel() {
+    preview?.abort()
+    const controller = new AbortController()
+    preview = controller
+    void resolveAgent(controller.signal, true).catch(() => {
+      if (!controller.signal.aborted) modelLabel.value = 'Model unavailable'
+    })
+  }
   let preview: AbortController | undefined
   let current: Turn | undefined
   let active: AbortController | undefined
+  const cancelled = new Set<string>()
+  function cancelRun(id: string) {
+    void api('/api/agent-runs/' + id + '/cancel', { method: 'POST' }).catch(() => {})
+  }
   const declined = new Error('Desktop permission declined')
   // End the turn so a model retry cannot repeatedly ask for the same permission.
   function decline(signal: AbortSignal) {
@@ -38,19 +59,22 @@ export function useDesktopAgent(
   watch(enabled, (open, _, onCleanup) => {
     active?.abort()
     parent.value = thread.value = channel.value = status.value = modelLabel.value = ''
+    previous.value = undefined
+    actions.value = []
     if (!open) return
-    const controller = new AbortController()
-    preview = controller
-    onCleanup(() => controller.abort())
-    void resolveAgent(controller.signal).catch(() => {
-      if (!controller.signal.aborted) modelLabel.value = 'Model unavailable'
-    })
+    previewModel()
+    onCleanup(() => preview?.abort())
   }, { flush: 'sync' })
   watch(socket.connection, state => {
     if (current && state !== 'connected') current.fail(new Error('Desktop disconnected. Please try again.'))
   })
 
   function receive(event: ServerMsg) {
+    // The person may interrupt before the Server has acknowledged the Run.
+    if (event.t === 'desktop.started' && cancelled.delete(event.clientId)) {
+      if (event.runId) cancelRun(event.runId)
+      return
+    }
     const turn = current
     if (!turn || !enabled.value || turn.signal.aborted || !('clientId' in event) || event.clientId !== turn.clientId) return
     if (event.t === 'error') turn.fail(new Error(event.message))
@@ -81,12 +105,15 @@ export function useDesktopAgent(
     status.value = 'Thinking'
   }
 
-  async function resolveAgent(signal: AbortSignal) {
-    const { personal } = await api<{ personal: Personal | null }>('/api/personal-agent', { signal })
+  async function resolveAgent(signal: AbortSignal, previewOnly = false) {
+    const { personal, lastVoice } = await api<{ personal: Personal | null; lastVoice?: string }>('/api/personal-agent', {
+      signal, query: previewOnly && !thread.value ? { desktop: '1' } : undefined,
+    })
     signal.throwIfAborted()
     if (!personal?.channelId) throw new Error('Activate My agent to use Voice.')
     if (personal.spaceId !== spaceId()) throw new Error('Open Desktop in the Space where My agent is active.')
     if (parent.value && parent.value !== personal.channelId) throw new Error('My agent changed. Restart Voice.')
+    if (lastVoice && previewOnly && !thread.value) previous.value = { parent: personal.channelId, thread: lastVoice }
     const id = thread.value || personal.channelId
     const { selected, models } = await api<{ selected: string | null; models: AgentModelOption[] }>('/api/channels/' + id + '/agent-model', { signal })
     signal.throwIfAborted()
@@ -100,11 +127,13 @@ export function useDesktopAgent(
     const controller = new AbortController()
     const combined = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(15 * 60_000)])
     active = controller
+    actions.value = []
     status.value = 'Connecting'
     try {
       const { id, selected, channelId, agentId } = await resolveAgent(combined)
       combined.throwIfAborted()
       if (!selected) return fallback()
+      previous.value = undefined
       parent.value = channelId
       channel.value = id
       // On the second turn, let the socket watcher detach from the parent before checking the thread.
@@ -120,7 +149,11 @@ export function useDesktopAgent(
       current = turn
       const abort = () => {
         started.reject(combined.reason)
-        if (turn.runId) void api('/api/agent-runs/' + turn.runId + '/cancel', { method: 'POST' }).catch(() => {})
+        if (turn.runId) cancelRun(turn.runId)
+        else {
+          if (cancelled.size >= 32) cancelled.delete(cancelled.values().next().value!)
+          cancelled.add(turn.clientId)
+        }
       }
       combined.addEventListener('abort', abort, { once: true })
       const startTimer = setTimeout(() => turn.fail(new Error('My agent did not start. Check the conversation.')), 30000)
@@ -131,9 +164,10 @@ export function useDesktopAgent(
         clearTimeout(startTimer)
         while (true) {
           combined.throwIfAborted()
-          const { run } = await api<{ run: Run }>('/api/agent-runs/' + runId, { query: { view: 'desktop' }, signal: combined })
+          const { run, tools } = await api<{ run: Run; tools?: { name: string; status: string }[] }>('/api/agent-runs/' + runId, { query: { view: 'desktop' }, signal: combined })
           combined.throwIfAborted()
           if (run.agentId !== agentId) throw new Error('My agent changed.')
+          actions.value = (tools ?? []).map(tool => tool.name.replaceAll('_', ' ') + ' · ' + tool.status)
           thread.value = run.channelId
           if (run.status === 'completed') return run.resultText?.trim() || (language === 'ru' ? 'Готово.' : 'Done.')
           if (run.status !== 'running' && run.status !== 'queued') throw new Error(run.lastError || 'Agent stopped.')
@@ -153,5 +187,5 @@ export function useDesktopAgent(
       }
     }
   }
-  return { talk, decline, status, thread, parent, modelLabel }
+  return { talk, decline, status, thread, parent, modelLabel, actions, previous, resume }
 }

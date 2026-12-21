@@ -19,7 +19,9 @@ export default defineEventHandler(async (event) => {
   requireRunReader(run, actor.user.id)
   if (run.environmentJson) await requireRunFiles(env, actor.authorization, run)
   if (getQuery(event).view === 'desktop' && run.initiatedBy === actor.user.id) {
-    return { run: { id: run.id, channelId: run.channelId, agentId: run.agentId, status: run.status, resultText: run.resultText, lastError: run.lastError } }
+    const tools = await env.DB.prepare('SELECT name,status FROM agent_run_tools WHERE run_id=? ORDER BY created_at DESC, rowid DESC LIMIT 5')
+      .bind(run.id).all<{ name: string; status: string }>()
+    return { tools: tools.results.reverse(), run: { id: run.id, channelId: run.channelId, agentId: run.agentId, status: run.status, resultText: run.resultText, lastError: run.lastError } }
   }
   const task = run.taskId ? await getTask(env, actor.authorization, run.taskId) : null
   const agent = await env.DB.prepare('SELECT display_name AS displayName FROM users WHERE id=?').bind(run.agentId).first<{ displayName: string }>()
