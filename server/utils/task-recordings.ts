@@ -212,12 +212,12 @@ type WhisperResult = { text?: string; segments?: Array<{ start?: number; end?: n
  * One chunk of 16 kHz mono WAV, cut in the browser, into timed phrases. Workers AI gives times; a
  * configured Voice transcription model gives text for the whole chunk. The audio is not kept or logged.
  */
-export async function transcribeRecordingVoice(env: ZugoidEnv, actorId: string, audio: Uint8Array, at: number): Promise<RecordingSaid[]> {
+export async function transcribeRecordingVoice(env: ZugoidEnv, actorId: string, audio: Uint8Array, at: number, provider: 'auto' | 'configured' = 'auto'): Promise<RecordingSaid[]> {
   const seconds = Math.max(0, (audio.length - 44) / 32_000)
-  if (env.AI) {
+  if (env.AI && provider === 'auto') {
     let result: WhisperResult
     try {
-      result = await (env.AI as unknown as { run: (model: string, input: unknown) => Promise<WhisperResult> }).run('@cf/openai/whisper-large-v3-turbo', { audio: btoa(Array.from(audio, byte => String.fromCharCode(byte)).join('')), vad_filter: true, condition_on_previous_text: false })
+      result = await (env.AI as unknown as { run: (model: string, input: unknown) => Promise<WhisperResult> }).run('@cf/openai/whisper-large-v3-turbo', { audio: Buffer.from(audio).toString('base64'), vad_filter: true, condition_on_previous_text: false })
     }
     catch { fail(502, 'voice_failed', 'Transcription did not work this time. Try again, or type it.') }
     const timed = (result.segments ?? []).flatMap((segment) => {

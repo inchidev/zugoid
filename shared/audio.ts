@@ -45,3 +45,14 @@ export function pcm16Wav(samples: Float32Array, sampleRate = SPEECH_SAMPLE_RATE)
   }
   return bytes
 }
+
+/** Only the canonical 16 kHz mono PCM written by pcm16Wav, at most a minute per request. */
+export const SPEECH_CHUNK_BYTES = 44 + SPEECH_SAMPLE_RATE * 2 * 60
+export function isSpeechChunk(bytes: Uint8Array): boolean {
+  if (bytes.length <= 44 || bytes.length > SPEECH_CHUNK_BYTES || bytes.length % 2) return false
+  const header = pcm16Wav(new Float32Array(0))
+  const view = new DataView(header.buffer)
+  view.setUint32(4, bytes.length - 8, true)
+  view.setUint32(40, bytes.length - 44, true)
+  return header.every((byte, index) => byte === bytes[index])
+}

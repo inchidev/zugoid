@@ -4,6 +4,7 @@ import { useIsMobile } from '~/composables/useIsMobile'
 import type { AttachmentDTO } from '~~/shared/types'
 import { formatBytes } from '~~/shared/format'
 import AudioPlayer from './AudioPlayer.vue'
+import AudioTranscript from './AudioTranscript.vue'
 
 const props = defineProps<{
   attachments: AttachmentDTO[]
@@ -102,6 +103,7 @@ onKeyStroke('ArrowRight', (event) => {
         class="w-full max-w-sm"
       >
         <AudioPlayer :src="serverUrl(group.first.url)" :label="group.first.filename" />
+        <AudioTranscript :source="group.first.id" />
       </div>
 
       <ULink

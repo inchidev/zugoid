@@ -35,6 +35,9 @@ const props = withDefaults(defineProps<{
   deliver?: boolean | null
 }>(), {
   deliver: null,
+  agentId: undefined,
+  placeholder: undefined,
+  disabledPlaceholder: undefined,
 })
 
 const MAX_LENGTH = 2000
@@ -170,6 +173,15 @@ function recordAudio() {
     return
   }
   void startAudioRecording()
+}
+
+function insertTranscript(text: string) {
+  if (props.disabled || recording.value) return
+  draft.value = [draft.value.trimEnd(), text].filter(Boolean).join('\n')
+  nextTick(() => {
+    field.value?.autoResize()
+    focus()
+  })
 }
 
 function removeFile(i: number) {
@@ -471,9 +483,10 @@ watch(draft, (value) => {
   if (!props.disabled && value) typing.input()
   else typing.stop()
 })
+watch(() => props.channelId, () => { files.value = [] }, { flush: 'sync' })
 watch(() => [props.channelId, props.disabled], () => {
   typing.stop()
-  if (recording.value) cancelAudioRecording()
+  cancelAudioRecording()
 })
 onUnmounted(() => typing.stop())
 
@@ -540,7 +553,7 @@ defineExpose({ addFiles, appendQuote, focus })
         <span class="min-w-0 flex-1 truncate">Replying to <span class="font-semibold text-toned">{{ replyTarget.name }}</span></span>
         <UButton size="xs" color="neutral" variant="ghost" square icon="i-ph-x-circle-fill" aria-label="Cancel reply" @click="cancelReply" />
       </div>
-      <AttachmentDraftPreview v-if="files.length" :files="files" @remove="removeFile" />
+      <AttachmentDraftPreview v-if="files.length" :files="files" @remove="removeFile" @insert="insertTranscript" />
       <div class="flex min-h-[var(--df-footer-row-height)] items-end gap-0.5 px-2">
         <UTooltip text="Upload a file">
           <UButton
@@ -556,7 +569,7 @@ defineExpose({ addFiles, appendQuote, focus })
             @click="() => openFiles()"
           />
         </UTooltip>
-        <div v-if="recording" class="flex min-w-0 flex-1 items-center gap-2 self-stretch px-2" aria-live="polite">
+        <div v-if="recording" data-private class="flex min-w-0 flex-1 items-center gap-2 self-stretch px-2" aria-live="polite">
           <span class="size-2 shrink-0 animate-pulse rounded-full bg-error" />
           <span class="truncate text-sm text-default">Recording</span>
           <time class="font-mono text-sm tabular-nums text-muted">{{ recordingTime }}</time>
@@ -642,6 +655,7 @@ defineExpose({ addFiles, appendQuote, focus })
             class="composer-icon"
             :ui="{ leadingIcon: 'size-5' }"
             :disabled="attachmentsDisabled"
+            data-private
             aria-label="Record audio"
             @click="recordAudio"
           />

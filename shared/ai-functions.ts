@@ -8,7 +8,7 @@ export const aiFunctions = [
   { id: 'thread.title', label: 'Thread titles', description: 'Name new threads from their root message. Existing titles stay unchanged.', maxOutputTokens: 120 },
   { id: 'video.youtube', label: 'YouTube videos', description: 'Let agents watch public YouTube videos by link and cite timestamps. Choose a model on a direct Google Gemini connection.', maxOutputTokens: 2500 },
   { id: 'image.describe', label: 'Image descriptions', description: 'Describe attached images for agents whose model cannot see them.', maxOutputTokens: 600, requires: 'image-input' },
-  { id: 'audio.transcribe', label: 'Voice transcription', description: 'Turn voice messages into text for agents.', maxOutputTokens: 2000, requires: 'audio-input' },
+  { id: 'audio.transcribe', label: 'Voice transcription', description: 'Transcribe chat recordings and Desktop dictation. Agents also use this model for audio attachments.', maxOutputTokens: 2000, requires: 'audio-input' },
   { id: 'image.generate', label: 'Images', description: 'Draw pictures agents ask for while they work, such as the art of a game. Choose a Nano Banana model on Google Gemini or an OpenRouter model that outputs images. Without an assignment, agents use the Avatars model, or else Nano Banana on the Server’s OpenRouter connection.', maxOutputTokens: 2000, requires: 'image-output' },
   { id: 'avatar.generate', label: 'Avatars', description: 'Draw profile pictures for agents and members. Choose a Nano Banana model on Google Gemini or an OpenRouter model that outputs images.', maxOutputTokens: 2000, requires: 'image-output' },
   { id: 'apps.assist', label: 'Help with Apps', description: 'Compose a draft from the requesting Member’s available Database Views.', maxOutputTokens: 2000 },
