@@ -161,7 +161,7 @@ function openAgent() {
   <aside
     id="global-right-panel"
     class="flex min-h-0 shrink-0 flex-col"
-    :class="floating ? 'w-full rounded-lg shadow-lg ring ring-default' : [
+    :class="floating ? 'w-full rounded-lg shadow-lg' : [
       'overflow-hidden bg-muted dark:bg-black',
       isOverlay ? 'absolute inset-0 z-30 w-full' : 'relative hidden border-s border-default md:flex',
     ]"

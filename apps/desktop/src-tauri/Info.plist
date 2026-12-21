@@ -2,8 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Zugoid recognizes spoken requests when you start Voice on Desktop.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Zugoid uses the microphone for voice messages, calls, and live sessions.</string>
+  <string>Zugoid uses the microphone for Desktop voice commands, voice messages, calls, and live sessions.</string>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>

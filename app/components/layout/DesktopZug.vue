@@ -2,8 +2,8 @@
 import { computed, ref, shallowRef } from 'vue'
 import { useSafeLocalStorage } from '~/composables/useSafeLocalStorage'
 
-defineProps<{ open: boolean; minimap: boolean }>()
-const emit = defineEmits<{ toggle: [] }>()
+const props = defineProps<{ open: boolean; minimap: boolean; voiceAvailable?: boolean; voice?: boolean }>()
+const emit = defineEmits<{ toggle: []; voice: [] }>()
 const branded = useShowZugoid()
 const bounds = ref<HTMLElement | null>(null)
 type Dock = { edge: 'top' | 'bottom' | 'left' | 'right'; offset: number }
@@ -16,7 +16,8 @@ const position = computed(() => {
   if (drag.value) return { left: drag.value.x + 'px', top: drag.value.y + 'px' }
   const { edge, offset } = dock.value
   const along = `calc((100% - var(--zug-size)) * ${offset})`
-  if (edge === 'top') return { top: '0px', left: `min(${along}, max(0px, 100% - var(--map-width) - var(--zug-size)))` }
+  const extra = props.voiceAvailable && offset <= .5 ? '90px' : '0px'
+  if (edge === 'top') return { top: '0px', left: `min(${along}, max(0px, 100% - var(--map-width) - var(--zug-size) - ${extra}))` }
   if (edge === 'right') return { right: '0px', top: `max(${along}, min(var(--map-height), 100% - var(--zug-size)))` }
   return edge === 'bottom' ? { bottom: '0px', left: along } : { left: '0px', top: along }
 })
@@ -61,7 +62,7 @@ function end(event: PointerEvent) {
   <div ref="bounds" class="zug-area pointer-events-none relative mx-4 mb-3 min-h-0 flex-1" :class="{ 'has-map': minimap }">
     <button
       type="button"
-      class="zug-button pointer-events-auto absolute grid cursor-grab touch-none place-items-center rounded-lg border border-accented bg-default shadow-lg select-none hover:border-inverted focus-visible:outline-2 focus-visible:outline-primary active:cursor-grabbing"
+      class="zug-button pointer-events-auto absolute grid cursor-grab touch-none place-items-center rounded-lg bg-default shadow-lg select-none hover:bg-elevated focus-visible:outline-2 focus-visible:outline-primary active:cursor-grabbing"
       :class="{ 'ring-2 ring-primary': open }"
       :style="position"
       :title="open ? 'Close My agent' : 'My agent · drag to move'"
@@ -78,6 +79,17 @@ function end(event: PointerEvent) {
       <BrandLogo v-if="branded" size="xl" alt="" />
       <UIcon v-else name="i-ph-sparkle" class="size-5" />
     </button>
+    <div v-if="voiceAvailable && !drag" class="zug-button absolute" :style="position">
+      <UButton
+        class="pointer-events-auto absolute top-0 h-full rounded-lg shadow-lg"
+        :class="[!voice && 'bg-default', dock.edge === 'right' || (dock.edge !== 'left' && dock.offset > .5) ? 'right-full mr-1' : 'left-full ml-1']"
+        :color="voice ? 'primary' : 'neutral'" :variant="voice ? 'solid' : 'ghost'"
+        :icon="voice ? 'i-ph-stop-fill' : 'i-ph-waveform'" :label="voice ? 'Stop' : 'Voice'"
+        :aria-label="voice ? 'End voice session' : 'Talk to Zug'" :aria-pressed="voice"
+        :title="voice ? 'End voice session' : 'Talk to Zug · Your browser may process speech online'"
+        @click="emit('voice')"
+      />
+    </div>
   </div>
 </template>
 

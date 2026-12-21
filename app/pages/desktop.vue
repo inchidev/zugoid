@@ -6,6 +6,8 @@ import '@vue-flow/minimap/dist/style.css'
 import '@vue-flow/node-resizer/dist/style.css'
 import { VueFlow, useVueFlow, type ViewportTransform, type Node } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
+import { simpleCommand, openWindows, changeWindow, spokenTitle } from '~/utils/desktop-command'
+import { parseCommand, type DesktopCommand } from '~~/shared/desktop-command'
 import { desktopAgentDockKey } from '~/composables/useRightPanelContext'
 import { MiniMap } from '@vue-flow/minimap'
 import { NodeResizer } from '@vue-flow/node-resizer'
@@ -227,7 +229,8 @@ function replace(keys: string[]) {
 }
 function tidy() {
   const grid = arrange(shown.value.map(t => t.key)).tiles
-  commit(shown.value.map((t, i) => ({ ...t, ...grid[i]! })))
+  let index = 0
+  commit(windows.value.map(t => byKey.value.has(t.key) ? { ...t, ...grid[index++]! } : t))
   fitLater()
 }
 function add(key: string) {
@@ -274,7 +277,122 @@ watch([scope, canvasId, () => source.data.value, () => route.hash, () => shared.
   if (!savedViewport) fitLater()
 }, { immediate: true })
 
+const voice = ref(false)
+const voiceAvailable = computed(() => ready.value && visible('/agents') && can(Permission.useAgents))
+let lastWindow = ''
+let history: { prompt: string; reply: string }[] = []
+watch([scope, ready, voiceAvailable, picker, savingCanvas, shortcuts, agentOpen], () => { voice.value = false }, { flush: 'sync' })
+watch(voice, () => { lastWindow = ''; history = [] }, { flush: 'sync' })
+
+async function respond(prompt: string, language: 'ru' | 'en', signal: AbortSignal) {
+  if (/^(?:зуг[ ,]+)?(?:помощь|что ты умеешь|help|what can you do)[?.!]*$/iu.test(prompt)) {
+    return language === 'ru' ? 'Я могу открыть и переместить окна, изменить масштаб или разложить окна по сетке. Скажи «Открой задачи и чат».'
+      : 'I can open, move or arrange windows and zoom the canvas. Try “Open Tasks and Chat”.'
+  }
+  const before = windows.value
+  const seq = sequence
+  const focused = shown.value.find(t => t.id === lastWindow) ?? shown.value.find(t => t.id === selected()[0])
+    ?? (shown.value.length === 1 ? shown.value[0] : undefined)
+  const open = shown.value.map(t => t.key)
+  // Keep open windows first, then prioritize matches in a large catalog.
+  const words = prompt.toLowerCase().split(/\s+/u).filter(w => w.length > 2)
+  const matching = tools.value.filter(t => words.some(w => t.label.toLowerCase().includes(w)))
+  const keys = [...new Set([...open, ...matching.map(t => t.key), ...byKey.value.keys()])]
+  const choices = keys.map(key => byKey.value.get(key)!)
+  const current = focused ? keys.indexOf(focused.key) : -1
+  let command = simpleCommand(prompt, choices, current)
+  if (!command) {
+    const names = choices.slice(0, 60).map(t => t.label.slice(0, 120))
+    const result = await api<unknown>(endpoint.value, {
+      method: 'POST', signal, body: {
+        mode: 'command', choices: names, open: open.map(key => keys.indexOf(key)),
+        current: current < 0 ? null : current, language, prompt, previous: history,
+      },
+    })
+    command = parseCommand(result, names.length)
+  }
+  if (signal.aborted || !voice.value || !voiceAvailable.value || seq !== sequence || windows.value !== before
+    || document.hidden || choices.some(t => byKey.value.get(t.key)?.label !== t.label)) {
+    return language === 'ru' ? 'Рабочий стол изменился. Повтори команду.' : 'Desktop changed. Please repeat that.'
+  }
+  const reply = execute(command, choices, focused, language)
+  history = [...history.slice(-2), { prompt: prompt.slice(0, 500), reply: reply.slice(0, 400) }]
+  return reply
+}
+
+function execute(command: DesktopCommand, choices: Tool[], focused: WindowTile | undefined, language: 'ru' | 'en') {
+  const say = (ru: string, en: string) => language === 'ru' ? ru : en
+  const titles = (items: Tool[]) => new Intl.ListFormat(language).format(items.map(t => spokenTitle(t, language))).slice(0, 300)
+  const action = command.action
+  const done = say('Готово.', 'Done.')
+  const empty = say('Нет открытых окон.', 'No windows are open.')
+  if (action === 'answer') return command.reply
+  if (action === 'list') return titles(shown.value.map(t => byKey.value.get(t.key)!)) || empty
+  if (action === 'zoomIn' || action === 'zoomOut') {
+    if (action === 'zoomIn') void zoomIn()
+    else void zoomOut()
+    return done
+  }
+  if (action === 'fit') {
+    if (!shown.value.length) return empty
+    fitLater()
+    return done
+  }
+  if (action === 'pan') {
+    const { x, y, zoom } = viewport.value
+    const dx = command.direction === 'left' ? 240 : command.direction === 'right' ? -240 : 0
+    const dy = command.direction === 'up' ? 180 : command.direction === 'down' ? -180 : 0
+    void setViewport({ x: x + dx, y: y + dy, zoom })
+    return done
+  }
+  if (locked.value && action !== 'focus') return say('Окна заблокированы.', 'Windows are locked.')
+  if (action === 'undo' || action === 'redo') {
+    if (!(action === 'undo' ? past : future).value.length) return say('Нет изменений.', 'No changes.')
+    undo(action === 'redo')
+    fitLater()
+    return done
+  }
+  if (action === 'arrange') {
+    if (!shown.value.length) return empty
+    tidy()
+    return done
+  }
+  const outside = say('Не хватает места. Сдвинь окна ближе к центру.', 'Move the windows closer to the center.')
+  if (action === 'open') {
+    const items = command.targets.map(i => choices[i]!)
+    const result = openWindows(windows.value, items.map(t => t.key))
+    if (!result) return say('На столе помещается до 12 окон.', 'Desktop fits up to 12 windows.')
+    if (result.next.some(t => Math.abs(t.x) > 1e6)) return outside
+    if (result.next.some((t, i) => t.x !== windows.value[i]?.x || t.y !== windows.value[i]?.y)) commit(result.next)
+    lastWindow = result.targets.at(-1)!
+    fitLater(result.targets)
+    return say('Вот ', 'Showing ') + titles(items) + '.'
+  }
+  if ('target' in command) {
+    const item = choices[command.target]!
+    const matches = shown.value.filter(t => t.key === item.key)
+    const target = matches.length === 1 ? matches[0] : matches.find(t => t.id === focused?.id)
+    if (!matches.length) return say('Это окно не открыто.', 'That window is closed.')
+    if (!target) return say('Выбери одно из этих окон.', 'Select one of those windows.')
+    lastWindow = target.id
+    if (command.action === 'close') {
+      close([target.id])
+      fitLater()
+      return say('Окно закрыто.', 'Closed ' + item.label.slice(0, 300))
+    }
+    if (command.action === 'focus') fitLater([target.id])
+    else {
+      const changed = changeWindow(target, shown.value, command)
+      if (Math.abs(changed.x) > 1e6 || Math.abs(changed.y) > 1e6) return outside
+      commit(windows.value.map(t => t.id === target.id ? changed : t))
+      if (action === 'move') fitLater()
+    }
+  }
+  return done
+}
+
 function keydown(event: KeyboardEvent) {
+  if (voice.value && event.key === 'Escape') return
   if (savingCanvas.value || picker.value || shortcuts.value || event.defaultPrevented || !ready.value) return
   const target = event.target as HTMLElement
   if (target.closest('input, textarea, select, [contenteditable=true], [role=dialog], [role=menu]')) return
@@ -382,14 +500,14 @@ async function ask() {
         :pan-on-drag="mode === 'pan' ? true : [1, 2]" :selection-on-drag="mode === 'select'"
         :snap-to-grid="snap" :snap-grid="[16, 16]" :pan-on-scroll="scrollPan" :zoom-on-scroll="!scrollPan"
         :zoom-on-pinch="true" :zoom-on-double-click="false" :delete-key-code="null" :disable-keyboard-a11y="true"
-        :default-viewport="savedViewport" class="size-full" @pane-ready="restoreViewport" @nodes-initialized="initialize"
+        :default-viewport="savedViewport" class="desktop-flow size-full" @node-click="lastWindow = $event.node.id" @pane-ready="restoreViewport" @nodes-initialized="initialize"
         @node-drag-stop="update($event.nodes)" @viewport-change-end="save" @pane-dbl-click="picker = true">
-        <Background pattern-color="var(--ui-border-accented)" :gap="16" :size="1.2" />
+        <Background pattern-color="var(--ui-border)" :gap="20" :size="1" />
         <MiniMap v-if="minimap" position="top-right" class="mt-[max(1rem,var(--df-safe-area-top))]!" :width="isMobile ? 96 : 152" :height="isMobile ? 68 : 104" pannable zoomable />
         <template #node-window="{ id, data, selected: active, dragging }">
           <NodeResizer :is-visible="active && !locked" :min-width="330" :max-width="2560" :min-height="250" :max-height="1800" @resize-end="resize(id, $event.params)" />
-          <section class="flex size-full flex-col overflow-hidden rounded-sm border border-default bg-default shadow-lg" :class="{ 'ring-2 ring-primary': active }">
-            <header class="window-handle flex cursor-move items-center gap-1 border-b border-default p-1 select-none" @dblclick="fit([id])">
+          <section class="flex size-full flex-col overflow-hidden rounded-sm bg-default shadow-lg" :class="{ 'ring-2 ring-primary': active }">
+            <header class="window-handle flex cursor-move items-center gap-1 bg-elevated/45 p-1 select-none" @dblclick="fit([id])">
               <UIcon :name="data.icon" class="ml-3 shrink-0 text-primary" />
               <strong class="min-w-0 flex-1 truncate px-2 py-2">{{ data.label }}</strong>
               <UButton class="nodrag" variant="ghost" color="neutral" icon="i-ph-corners-out" aria-label="Focus" @click="fit([id])" />
@@ -407,12 +525,13 @@ async function ask() {
         </template>
       </VueFlow>
       <div class="pointer-events-none absolute inset-0 z-10 flex flex-col justify-end">
-        <LayoutDesktopZug v-if="visible('/agents')" :open="agentOpen" :minimap="minimap" @toggle="toggleAgent" />
+        <LayoutDesktopZug v-if="visible('/agents')" :open="agentOpen" :minimap="minimap" :voice-available="voiceAvailable" :voice="voice" @voice="voice = !voice" @toggle="toggleAgent" />
         <UButton v-if="shared" to="/desktop" icon="i-ph-arrow-left" class="pointer-events-auto mb-2 self-center" color="neutral" variant="subtle" label="My Desktop" />
         <div class="desktop-footer flex flex-col items-center gap-2 px-2 pb-2 md:px-4 md:pb-[var(--df-desktop-footer-gap)]">
-          <div v-if="visible('/agents')" ref="agentDock" class="desktop-agent pointer-events-auto w-full max-w-xl empty:hidden" />
+          <LayoutDesktopVoice v-if="voice" class="desktop-agent" :respond="respond" @close="voice = false" />
+          <div v-if="visible('/agents')" v-show="!voice" ref="agentDock" class="desktop-agent pointer-events-auto w-full max-w-xl empty:hidden" />
           <div class="desktop-tools pointer-events-auto flex max-w-full items-end justify-between gap-2 overflow-x-auto [scrollbar-width:none]" role="group" aria-label="Canvas controls">
-            <div class="flex shrink-0 items-center gap-0.5 rounded-lg border border-default bg-default p-1 shadow-lg">
+            <div class="flex shrink-0 items-center gap-0.5 rounded-lg bg-default p-1 shadow-lg">
               <UButton
                 color="neutral" :variant="!isMobile && ui.desktopRailOpen ? 'soft' : 'ghost'"
                 icon="i-ph-sidebar-simple" aria-label="Toggle sidebar" title="Toggle sidebar" aria-controls="channel-navigation"
@@ -423,7 +542,7 @@ async function ask() {
               <UButton color="neutral" :variant="mode === 'select' ? 'soft' : 'ghost'" icon="i-ph-cursor" title="Select (V)" aria-label="Select" @click="mode = 'select'" />
               <UButton color="neutral" :variant="mode === 'pan' ? 'soft' : 'ghost'" icon="i-ph-hand" title="Pan (H)" aria-label="Pan" @click="mode = 'pan'" />
               <template v-if="!compactTools">
-                <span class="mx-1 h-4 w-px bg-accented" />
+                <span class="mx-1 h-4 w-px bg-muted" />
                 <UButton
                   v-for="tool in editingTools" :key="tool.label" color="neutral" :icon="tool.icon"
                   :variant="tool.active ? 'soft' : 'ghost'" :disabled="tool.disabled" :aria-pressed="tool.active"
@@ -431,14 +550,14 @@ async function ask() {
                 />
               </template>
             </div>
-            <div class="flex shrink-0 items-center gap-0.5 rounded-lg border border-default bg-default p-1 shadow-lg">
+            <div class="flex shrink-0 items-center gap-0.5 rounded-lg bg-default p-1 shadow-lg">
               <template v-if="!compactTools">
                 <UButton
                   v-for="tool in viewTools" :key="tool.label" color="neutral" :icon="tool.icon"
                   :variant="tool.active ? 'soft' : 'ghost'" :aria-pressed="tool.active"
                   :title="tool.label" :aria-label="tool.label" @click="tool.onSelect"
                 />
-                <span class="mx-1 h-4 w-px bg-accented" />
+                <span class="mx-1 h-4 w-px bg-muted" />
               </template>
               <UButton color="neutral" variant="ghost" icon="i-ph-minus" :disabled="viewport.zoom <= .1" aria-label="Zoom out" title="Zoom out (−)" @click="zoomOut()" />
               <UButton color="neutral" variant="ghost" class="w-14 justify-center tabular-nums" :label="Math.round(viewport.zoom * 100) + '%'" aria-label="Fit all" title="Fit all (1)" @click="fit()" />
@@ -495,6 +614,7 @@ async function ask() {
 </template>
 
 <style scoped>
+.desktop-flow :deep(.vue-flow__minimap) { border: 0; border-radius: .5rem; }
 @container (min-width: 1100px) {
   .desktop-footer {
     display: grid;

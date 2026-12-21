@@ -286,6 +286,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         @click="closeNavigation"
       />
       <div
+        :data-desktop-window="embedded || undefined"
         class="server-content flex min-h-0 min-w-0 flex-1 flex-col dark:bg-black"
         :class="serverId && !keyboardOpen && ui.mobileNavigationMode === 'bar' ? 'md:pb-[var(--df-safe-area-bottom)]' : 'pb-[var(--df-safe-area-bottom)]'"
         :inert="open || (isMobile && ui.mobilePane === 'assistant')"
@@ -335,6 +336,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 <style scoped>
 :global(.dark) .server-content { --ui-bg: #000; }
+.server-content[data-desktop-window] {
+  --ui-border: color-mix(in oklab, var(--ui-text) 7%, transparent);
+}
 /* Phones: an off-canvas drawer over the page. */
 .channel-drawer {
   position: absolute;
