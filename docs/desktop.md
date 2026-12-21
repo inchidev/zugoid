@@ -24,6 +24,6 @@ These modes apply only to windows in the current Desktop tab. The Agent’s Serv
 
 For websites, open **Browser**, choose a Cloud Browser profile and use **Share with agent** before the next request. **Stop sharing** revokes that profile for future Runs. Closing Voice does not change the Browser sharing setting.
 
-Your browser handles speech recognition and may process audio online. Transcripts are chat messages. Zug pauses listening during a Run and while speaking. Say “Stop” or “Стоп” when listening, press Escape on the canvas or choose **Stop**. Hiding the tab or changing Spaces ends the session. Stopping a running turn requests cancellation. Actions already taken remain in effect.
+Your browser handles speech recognition and may process audio online. Transcripts are chat messages. Zug pauses listening during a Run. The panel shows progress and the written reply, then resumes listening without reading the reply aloud. Say “Stop” or “Стоп” when listening, press Escape on the canvas or choose **Stop**. Hiding the tab or changing Spaces ends the session. Stopping a running turn requests cancellation. Actions already taken remain in effect.
 
 Voice needs Use agents permission and an active personal Agent in this Space. The panel shows the model selected for the conversation. If there is no selection, Voice uses the Agent’s model, then the Server default. Without a model, basic layout commands work locally. **Arrange Desktop** in Models is only used by the window picker.

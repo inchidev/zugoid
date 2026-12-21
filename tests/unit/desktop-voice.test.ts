@@ -14,17 +14,13 @@ class Microphone {
     this.onresult({ results: [{ 0: { transcript }, isFinal }] })
   }
 }
-class Speech {
-  constructor(public text: string) {}
-  onend!: () => void
-}
 let view: ReturnType<typeof mount> | undefined
 function render(respond: (text: string, lang: string, signal: AbortSignal) => Promise<string>) {
   Microphone.instances = []
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  const speak = vi.fn<(speech: Speech) => void>()
+  const speak = vi.fn()
   vi.stubGlobal('SpeechRecognition', Microphone)
-  vi.stubGlobal('SpeechSynthesisUtterance', Speech)
+  vi.stubGlobal('SpeechSynthesisUtterance', vi.fn())
   vi.stubGlobal('speechSynthesis', { speak, cancel: vi.fn() })
   view = mount(DesktopVoice, {
     props: { respond },
@@ -39,7 +35,7 @@ afterEach(() => {
   localStorage.removeItem('zugoid:desktop:language')
 })
 
-it('acts once per final phrase, waits for the reply to finish and stops on a voice command', async () => {
+it('acts once per final phrase, shows the reply silently and resumes listening until stopped', async () => {
   const respond = vi.fn(async () => 'Готово')
   const { mic, speak, panel } = render(respond)
   expect(mic.lang).toBe('ru-RU')
@@ -50,11 +46,8 @@ it('acts once per final phrase, waits for the reply to finish and stops on a voi
   await flushPromises()
   expect(respond).toHaveBeenCalledOnce()
   expect(mic.abort).toHaveBeenCalledOnce()
-  const speech = speak.mock.calls[0]![0]
-  expect(speech.text).toBe('Готово')
-  vi.advanceTimersByTime(500)
-  expect(Microphone.instances).toHaveLength(1)
-  speech.onend()
+  expect(panel.text()).toContain('Готово')
+  expect(speak).not.toHaveBeenCalled()
   vi.advanceTimersByTime(500)
   expect(Microphone.instances).toHaveLength(2)
   Microphone.instances[1]!.say('Стоп.')
@@ -62,7 +55,17 @@ it('acts once per final phrase, waits for the reply to finish and stops on a voi
   expect(respond).toHaveBeenCalledOnce()
 })
 
-it('aborts pending work on Escape and ignores late speech results', async () => {
+it('shows errors silently and resumes listening for another command', async () => {
+  const { mic, speak, panel } = render(async () => { throw new Error('Connection lost') })
+  mic.say('покажи задачи')
+  await flushPromises()
+  expect(panel.text()).toContain('Connection lost')
+  expect(speak).not.toHaveBeenCalled()
+  vi.advanceTimersByTime(500)
+  expect(Microphone.instances).toHaveLength(2)
+})
+
+it('aborts pending work on Escape and ignores late replies', async () => {
   const done = Promise.withResolvers<string>()
   const respond = vi.fn((_text: string, _lang: string, _signal: AbortSignal) => done.promise)
   const { mic, panel, speak } = render(respond)
@@ -72,6 +75,9 @@ it('aborts pending work on Escape and ignores late speech results', async () => 
   expect(respond.mock.calls[0]![2].aborted).toBe(true)
   done.resolve('Late answer')
   await flushPromises()
+  vi.advanceTimersByTime(500)
+  expect(Microphone.instances).toHaveLength(1)
+  expect(panel.text()).not.toContain('Late answer')
   expect(speak).not.toHaveBeenCalled()
 })
 

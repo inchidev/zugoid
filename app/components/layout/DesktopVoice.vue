@@ -27,7 +27,7 @@ const access = defineModel<DesktopAccess>('access', { default: 'ask' })
 const confirming = ref(false)
 const language = useSafeLocalStorage<'ru' | 'en'>('zugoid:desktop:language', 'ru')
 const locale = () => language.value === 'ru' ? 'ru-RU' : 'en-US'
-const phase = ref<'Listening' | 'Thinking' | 'Speaking' | 'Paused'>('Paused')
+const phase = ref<'Listening' | 'Thinking' | 'Paused'>('Paused')
 const heard = ref('')
 const reply = ref('')
 const error = ref('')
@@ -36,7 +36,6 @@ const typing = ref(false)
 const disclosure = 'Your browser may process speech online. My agent receives the transcript.'
 let mic: Recognition | undefined
 let request: AbortController | undefined
-let utterance: SpeechSynthesisUtterance | undefined
 let timer: ReturnType<typeof setTimeout> | undefined
 let live = false
 
@@ -53,14 +52,10 @@ function pause() {
   disconnect()
   request?.abort()
   request = undefined
-  if (utterance) {
-    utterance = undefined
-    window.speechSynthesis.cancel()
-  }
   phase.value = 'Paused'
 }
 function requestFullAccess() {
-  if (request || utterance || props.review || access.value === 'full') return
+  if (request || props.review || access.value === 'full') return
   disconnect()
   confirming.value = true
 }
@@ -119,21 +114,8 @@ function listen() {
     error.value = 'Could not start the microphone. Resume or type below.'
   }
 }
-function speak(text: string) {
-  if (!live || !window.speechSynthesis || !window.SpeechSynthesisUtterance) return retry()
-  const speech = new SpeechSynthesisUtterance(text)
-  utterance = speech
-  speech.lang = locale()
-  phase.value = 'Speaking'
-  speech.onend = speech.onerror = () => {
-    if (utterance !== speech) return
-    utterance = undefined
-    retry()
-  }
-  window.speechSynthesis.speak(speech)
-}
 async function submit(text: string) {
-  if (!text.trim() || request || utterance || confirming.value) return
+  if (!text.trim() || request || confirming.value) return
   if (/^(?:стоп|хватит|stop|stop listening)[.!?]*$/iu.test(text.trim())) return close()
   disconnect()
   phase.value = 'Thinking'
@@ -145,13 +127,14 @@ async function submit(text: string) {
     const result = await props.respond(heard.value, language.value, turn.signal)
     if (turn.signal.aborted) return
     reply.value = result
-    speak(result.replace(/\[([^\]]+)\]\([^)]+\)/gu, '$1').replace(/[*#`]/gu, '').slice(0, 1200))
   } catch (err) {
     if (turn.signal.aborted) return
     error.value = errorMessage(err)
-    speak(language.value === 'ru' ? 'Не удалось выполнить запрос. Подробности на экране.' : 'I could not do that. See the message on screen.')
   } finally {
-    if (request === turn) request = undefined
+    if (request === turn) {
+      request = undefined
+      retry()
+    }
   }
 }
 function resumeVoice() {
@@ -201,7 +184,7 @@ onBeforeUnmount(pause)
         />
         <UButton
           size="xs" :color="access === 'full' ? 'warning' : 'neutral'" :variant="access === 'full' ? 'soft' : 'ghost'"
-          :aria-pressed="access === 'full'" label="Full access" :disabled="confirming || phase === 'Thinking' || phase === 'Speaking'"
+          :aria-pressed="access === 'full'" label="Full access" :disabled="confirming || phase === 'Thinking'"
           @click="requestFullAccess"
         />
       </div>
@@ -222,12 +205,12 @@ onBeforeUnmount(pause)
     </div>
     <div class="max-h-28 overflow-auto text-sm wrap-anywhere" aria-live="polite">
       <p v-if="heard" class="text-muted">{{ heard }}</p>
-      <p v-if="reply">{{ reply }}</p>
+      <p v-if="reply" class="whitespace-pre-line">{{ reply }}</p>
       <p v-if="error" class="text-warning">{{ error }}</p>
     </div>
     <form v-if="!confirming && (typing || phase === 'Paused')" class="flex gap-2" @submit.prevent="submit(typed)">
       <UInput v-model="typed" class="flex-1" aria-label="Desktop command" :maxlength="500" :placeholder="language === 'ru' ? 'Открой задачи и чат' : 'Open Tasks and Chat'" />
-      <UButton type="submit" icon="i-ph-arrow-up" aria-label="Run command" :disabled="!typed.trim() || phase === 'Thinking' || phase === 'Speaking'" />
+      <UButton type="submit" icon="i-ph-arrow-up" aria-label="Run command" :disabled="!typed.trim() || phase === 'Thinking'" />
     </form>
     <p v-if="!confirming && !heard && !error && !typing" class="text-sm">{{ language === 'ru' ? 'Скажи «Открой задачи и чат»' : 'Try “Open Tasks and Chat”' }}</p>
     <p v-if="!heard" class="text-xs text-muted">{{ disclosure }}</p>
