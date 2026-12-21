@@ -6,6 +6,10 @@ import '@vue-flow/minimap/dist/style.css'
 import '@vue-flow/node-resizer/dist/style.css'
 import { VueFlow, useVueFlow, type ViewportTransform, type Node } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
+import { defaultBrowserProfile, type BrowserProfileId } from '~~/shared/browser'
+import { desktopOperation, type DesktopOperation } from '~~/shared/desktop-agent'
+import { desktopElements } from '~/utils/desktop-elements'
+import { useDesktopAgent } from '~/composables/useDesktopAgent'
 import { simpleCommand, openWindows, changeWindow, spokenTitle } from '~/utils/desktop-command'
 import { parseCommand, type DesktopCommand } from '~~/shared/desktop-command'
 import { desktopAgentDockKey } from '~/composables/useRightPanelContext'
@@ -280,44 +284,107 @@ watch([scope, canvasId, () => source.data.value, () => route.hash, () => shared.
 const voice = ref(false)
 const voiceAvailable = computed(() => ready.value && visible('/agents') && can(Permission.useAgents))
 let lastWindow = ''
-let history: { prompt: string; reply: string }[] = []
-watch([scope, ready, voiceAvailable, picker, savingCanvas, shortcuts, agentOpen], () => { voice.value = false }, { flush: 'sync' })
-watch(voice, () => { lastWindow = ''; history = [] }, { flush: 'sync' })
+const review = shallowRef<{ description: string; finish: (yes: boolean) => void }>()
+function askAccess(description: string, signal: AbortSignal) {
+  if (review.value || signal.aborted) return Promise.resolve(false)
+  return new Promise<boolean>(resolve => {
+    const expire = () => finish(false)
+    const timer = setTimeout(expire, 22000)
+    function finish(yes: boolean) {
+      signal.removeEventListener('abort', expire)
+      clearTimeout(timer)
+      review.value = undefined
+      resolve(yes)
+    }
+    signal.addEventListener('abort', expire, { once: true })
+    review.value = { description, finish }
+  })
+}
 
-async function respond(prompt: string, language: 'ru' | 'en', signal: AbortSignal) {
-  if (/^(?:зуг[ ,]+)?(?:помощь|что ты умеешь|help|what can you do)[?.!]*$/iu.test(prompt)) {
-    return language === 'ru' ? 'Я могу открыть и переместить окна, изменить масштаб или разложить окна по сетке. Скажи «Открой задачи и чат».'
-      : 'I can open, move or arrange windows and zoom the canvas. Try “Open Tasks and Chat”.'
-  }
-  const before = windows.value
-  const seq = sequence
-  const focused = shown.value.find(t => t.id === lastWindow) ?? shown.value.find(t => t.id === selected()[0])
+const { talk, status: voiceStatus, thread, parent: agentChannel } = useDesktopAgent(voice, operate)
+const voiceConversation = computed(() => thread.value && agentChannel.value
+  ? channelPath({ id: agentChannel.value, type: 'dm', participants: [{ kind: 'agent' }] }, thread.value) : undefined)
+const browserProfile = ref<BrowserProfileId>(defaultBrowserProfile.id)
+let inspect = desktopElements(askAccess)
+watch([scope, ready, voiceAvailable, picker, savingCanvas, shortcuts, agentOpen], () => { voice.value = false }, { flush: 'sync' })
+watch(voice, () => {
+  lastWindow = ''
+  inspect = desktopElements(askAccess)
+  browserProfile.value = defaultBrowserProfile.id
+  review.value?.finish(false)
+}, { flush: 'sync' })
+
+function currentWindow() {
+  return shown.value.find(t => t.id === lastWindow) ?? shown.value.find(t => t.id === selected()[0])
     ?? (shown.value.length === 1 ? shown.value[0] : undefined)
-  const open = shown.value.map(t => t.key)
-  // Keep open windows first, then prioritize matches in a large catalog.
-  const words = prompt.toLowerCase().split(/\s+/u).filter(w => w.length > 2)
-  const matching = tools.value.filter(t => words.some(w => t.label.toLowerCase().includes(w)))
-  const keys = [...new Set([...open, ...matching.map(t => t.key), ...byKey.value.keys()])]
-  const choices = keys.map(key => byKey.value.get(key)!)
-  const current = focused ? keys.indexOf(focused.key) : -1
-  let command = simpleCommand(prompt, choices, current)
-  if (!command) {
-    const names = choices.slice(0, 60).map(t => t.label.slice(0, 120))
-    const result = await api<unknown>(endpoint.value, {
-      method: 'POST', signal, body: {
-        mode: 'command', choices: names, open: open.map(key => keys.indexOf(key)),
-        current: current < 0 ? null : current, language, prompt, previous: history,
-      },
-    })
-    command = parseCommand(result, names.length)
+}
+function respond(prompt: string, language: 'ru' | 'en', signal: AbortSignal) {
+  return talk(prompt, language, signal, activeSpace.value!.id, () => {
+    const choices = tools.value
+    const focus = currentWindow()
+    const command = simpleCommand(prompt, choices, choices.findIndex(t => t.key === focus?.key))
+    if (!command) throw new Error('Connect a model in Server settings to talk to My agent. Only basic window commands are available.')
+    return execute(command, choices, focus, language)
+  })
+}
+
+function lookup(name: string) {
+  const direct = shown.value.find(t => t.id === name)
+  if (direct) return byKey.value.get(direct.key)!
+  const match = simpleCommand('open ' + name, tools.value, -1)
+  const item = match?.action === 'open' && match.targets.length === 1 ? tools.value[match.targets[0]!] : undefined
+  if (!item) throw new Error('Unknown or ambiguous window. Use observe_desktop to find its title or ref.')
+  return item
+}
+
+async function operate(input: DesktopOperation, signal: AbortSignal) {
+  const op = desktopOperation.parse(input)
+  const requireLive = () => {
+    if (!voice.value || !voiceAvailable.value || signal.aborted || document.hidden) throw new Error('Desktop disconnected')
   }
-  if (signal.aborted || !voice.value || !voiceAvailable.value || seq !== sequence || windows.value !== before
-    || document.hidden || choices.some(t => byKey.value.get(t.key)?.label !== t.label)) {
-    return language === 'ru' ? 'Рабочий стол изменился. Повтори команду.' : 'Desktop changed. Please repeat that.'
+  requireLive()
+  if (op.tool === 'observe_desktop') {
+    const terms = (op.search ?? '').toLowerCase().split(/[\s,]+/u)
+    const catalog = tools.value.filter(t => terms.some(term => t.label.toLowerCase().includes(term) || spokenTitle(t, 'ru').includes(term)))
+    return {
+      windows: shown.value.map(({ key, id, ...bounds }) => ({ ref: id, title: byKey.value.get(key)!.label.slice(0, 120), ...bounds })),
+      focused: currentWindow()?.id, locked: locked.value, zoom: viewport.value.zoom,
+      available: (catalog.length ? catalog : tools.value).slice(0, 60).map(t => t.label.slice(0, 120)),
+    }
   }
-  const reply = execute(command, choices, focused, language)
-  history = [...history.slice(-2), { prompt: prompt.slice(0, 500), reply: reply.slice(0, 400) }]
-  return reply
+  if (op.tool === 'arrange_desktop') {
+    const names = op.targets ?? []
+    const items = names.map(lookup)
+    const target = shown.value.find(t => t.id === names[0]) ?? currentWindow()
+    const action = op.action === 'arrange' && items.length > 1 ? 'open' : op.action
+    const { direction } = op
+    const args = action === 'open' ? { action, targets: items.map((_, i) => i) }
+      : action === 'pan' ? { action, direction }
+        : ['close', 'focus', 'grow', 'shrink', 'move'].includes(action)
+            ? { action, target: 0, ...(action === 'move' ? { direction } : {}) } : { action }
+    if (items.length > 1 && action !== 'open') throw new Error('Choose a single window.')
+    const command = parseCommand(args, items.length)
+    return execute(command, items, target, 'en')
+  }
+  const item = lookup(op.window)
+  if (item.key === '/browser') throw new Error('Use control_browser with the shared Cloud Browser profile.')
+  const matches = shown.value.filter(t => t.key === item.key)
+  const tile = matches.length === 1 ? matches[0] : matches.find(t => t.id === op.window)
+  if (!tile) throw new Error('Open the window first or use a specific window ref.')
+  lastWindow = tile.id
+  await nextTick()
+  await fit([tile.id])
+  const frame = surface.value?.querySelector<HTMLIFrameElement>('iframe[data-window="' + CSS.escape(tile.id) + '"]')
+  if (!frame) throw new Error('Window unavailable')
+  for (let i = 0; i < 40 && (!frame.contentDocument?.body?.childElementCount || frame.contentDocument.readyState !== 'complete'); i++) {
+    requireLive()
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  requireLive()
+  const doc = frame.contentDocument
+  if (!frame.isConnected || !doc || doc.location.origin !== location.origin || !byKey.value.has(tile.key)
+    || /^\/(?:settings|login|auth|setup|account|api|oauth)(?:\/|$)/u.test(doc.location.pathname)) throw new Error('Window unavailable')
+  return inspect(doc, doc.title || item.label, signal, op.tool === 'control_window' ? op : undefined)
 }
 
 function execute(command: DesktopCommand, choices: Tool[], focused: WindowTile | undefined, language: 'ru' | 'en') {
@@ -518,8 +585,12 @@ async function ask() {
               <UIcon :name="data.icon" class="size-16 text-primary" />
               <strong class="line-clamp-2 text-4xl">{{ data.label }}</strong><span class="text-2xl text-muted">{{ data.detail }}</span>
             </button>
+            <ChatBrowserPanel
+              v-if="data.key === '/browser' && agentChannel && serverId" v-show="viewport.zoom >= .45"
+              v-model="browserProfile" class="nodrag nopan nowheel" :channel-id="agentChannel" :server-id="serverId" :view-id="id"
+            />
             <iframe
-              v-show="viewport.zoom >= .45" :src="data.to" :title="data.label" class="nodrag nopan nowheel min-h-0 w-full flex-1 border-0"
+              v-else v-show="viewport.zoom >= .45" :data-window="id" :src="data.to" :title="data.label" class="nodrag nopan nowheel min-h-0 w-full flex-1 border-0"
               :class="{ 'pointer-events-none': dragging || flow.nodesSelectionActive.value }" referrerpolicy="no-referrer" />
           </section>
         </template>
@@ -528,7 +599,7 @@ async function ask() {
         <LayoutDesktopZug v-if="visible('/agents')" :open="agentOpen" :minimap="minimap" :voice-available="voiceAvailable" :voice="voice" @voice="voice = !voice" @toggle="toggleAgent" />
         <UButton v-if="shared" to="/desktop" icon="i-ph-arrow-left" class="pointer-events-auto mb-2 self-center" color="neutral" variant="subtle" label="My Desktop" />
         <div class="desktop-footer flex flex-col items-center gap-2 px-2 pb-2 md:px-4 md:pb-[var(--df-desktop-footer-gap)]">
-          <LayoutDesktopVoice v-if="voice" class="desktop-agent" :respond="respond" @close="voice = false" />
+          <LayoutDesktopVoice v-if="voice" class="desktop-agent" :respond="respond" :activity="voiceStatus" :conversation="voiceConversation" :review="review" @close="voice = false" />
           <div v-if="visible('/agents')" v-show="!voice" ref="agentDock" class="desktop-agent pointer-events-auto w-full max-w-xl empty:hidden" />
           <div class="desktop-tools pointer-events-auto flex max-w-full items-end justify-between gap-2 overflow-x-auto [scrollbar-width:none]" role="group" aria-label="Canvas controls">
             <div class="flex shrink-0 items-center gap-0.5 rounded-lg bg-default p-1 shadow-lg">

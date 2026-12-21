@@ -28,7 +28,7 @@ function render(respond: (text: string, lang: string, signal: AbortSignal) => Pr
   vi.stubGlobal('speechSynthesis', { speak, cancel: vi.fn() })
   view = mount(DesktopVoice, {
     props: { respond },
-    global: { stubs: { UButton: { template: '<button />' }, UIcon: true, UInput: true } },
+    global: { stubs: { NuxtLink: true, UButton: { template: '<button />' }, UIcon: true, UInput: true } },
   })
   return { panel: view, mic: Microphone.instances[0]!, speak }
 }

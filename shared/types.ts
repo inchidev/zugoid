@@ -1081,7 +1081,8 @@ export type SetupHealth = {
 export type ClientMsg =
   | { t: 'auth'; token: string }
   /** `deliver`: in a Customer Conversation, a reply that leaves through its Source; otherwise a note. */
-  | { t: 'message.create'; content: string; replyToId?: string; clientId: string; attachmentIds?: string[]; browserProfileId?: import('./browser').BrowserProfileId; agentMode?: 'queue' | 'steer'; deliver?: boolean }
+  | { t: 'desktop.result'; callId: string; result: string }
+  | { t: 'message.create'; desktopLanguage?: import('./desktop-agent').DesktopLanguage; content: string; replyToId?: string; clientId: string; attachmentIds?: string[]; browserProfileId?: import('./browser').BrowserProfileId; agentMode?: 'queue' | 'steer'; deliver?: boolean }
   | { t: 'message.update'; id: string; content: string }
   | { t: 'message.delete'; id: string }
   | { t: 'typing'; active: boolean }
@@ -1091,6 +1092,7 @@ export type ClientMsg =
   | { t: 'agent.control'; agentId: string; action: 'stop' | 'approve' | 'reject'; executionId?: string }
 
 export type ServerMsg =
+  | import('./desktop-agent').DesktopEvent
   | { t: 'hello'; channelId: string; you: PublicUser; live?: LiveState; frozen?: boolean; participants?: PublicUser[]; agentTurns?: AgentTurnDTO[]; agentStreams?: AgentStreamDTO[] }
   | { t: 'message'; message: MessageDTO }
   | { t: 'message.update'; message: MessageDTO; streaming?: boolean }

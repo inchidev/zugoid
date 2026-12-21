@@ -15,6 +15,9 @@ type Recognition = {
 }
 type SpeechWindow = Window & { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition }
 const props = defineProps<{
+  activity?: string
+  conversation?: string
+  review?: { description: string; finish: (yes: boolean) => void }
   respond: (text: string, language: 'ru' | 'en', signal: AbortSignal) => Promise<string>
 }>()
 const emit = defineEmits<{ close: [] }>()
@@ -26,7 +29,7 @@ const reply = ref('')
 const error = ref('')
 const typed = ref('')
 const typing = ref(false)
-const disclosure = 'Your browser may process speech online. For free-form requests, Zug sends recent turns and window names to the configured model.'
+const disclosure = 'Your browser may process speech online. Voice messages go to My agent. Zug can arrange windows and asks before reading inside.'
 let mic: Recognition | undefined
 let request: AbortController | undefined
 let utterance: SpeechSynthesisUtterance | undefined
@@ -125,7 +128,7 @@ async function submit(text: string) {
     const result = await props.respond(heard.value, language.value, turn.signal)
     if (turn.signal.aborted) return
     reply.value = result
-    speak(result)
+    speak(result.replace(/\[([^\]]+)\]\([^)]+\)/gu, '$1').replace(/[*#`]/gu, '').slice(0, 1200))
   } catch (err) {
     if (turn.signal.aborted) return
     error.value = errorMessage(err)
@@ -160,13 +163,21 @@ onBeforeUnmount(pause)
         :icon="phase === 'Paused' ? 'i-ph-microphone' : 'i-ph-pause-fill'" :aria-label="phase === 'Paused' ? 'Resume voice' : 'Pause voice'"
         :color="phase === 'Paused' ? 'neutral' : 'primary'" @click="phase === 'Paused' ? resumeVoice() : pause()"
       />
-      <strong class="text-sm" :title="disclosure">Zug</strong>
+      <NuxtLink v-if="conversation" class="text-sm font-semibold hover:underline" :to="conversation" title="Open the conversation" @click="close">My agent ↗</NuxtLink>
+      <strong v-else class="text-sm" :title="disclosure">My agent</strong>
       <span class="flex flex-1 items-center gap-1 text-sm text-muted" role="status">
-        <UIcon v-if="phase !== 'Paused'" name="i-ph-waveform" class="motion-safe:animate-pulse" />{{ phase }}
+        <UIcon v-if="phase !== 'Paused'" name="i-ph-waveform" class="motion-safe:animate-pulse" />{{ phase === 'Thinking' && activity ? activity : phase }}
       </span>
       <UButton v-if="phase !== 'Paused'" variant="ghost" color="neutral" icon="i-ph-keyboard" aria-label="Type a command" :aria-pressed="typing" @click="typing = !typing" />
       <UButton variant="ghost" color="neutral" :label="language.toUpperCase()" aria-label="Switch voice language" @click="switchLanguage" />
       <UButton variant="ghost" color="neutral" icon="i-ph-x" aria-label="End voice" title="End voice (Esc)" @click="close" />
+    </div>
+    <div v-if="review" class="space-y-2 text-sm" role="alert">
+      <p class="max-h-28 overflow-auto wrap-anywhere">{{ review.description }}</p>
+      <div class="flex gap-2">
+        <UButton label="Allow" @click="review.finish(true)" />
+        <UButton label="Decline" color="neutral" variant="soft" @click="review.finish(false)" />
+      </div>
     </div>
     <div class="max-h-28 overflow-auto text-sm wrap-anywhere" aria-live="polite">
       <p v-if="heard" class="text-muted">{{ heard }}</p>

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { H3Event } from 'h3'
 import { Permission } from '../../shared/permissions'
+import { DesktopRequests } from '../../workers/desktop-requests'
 
 const state = vi.hoisted(() => ({ permissions: 0, infer: vi.fn() }))
 vi.mock('../../server/utils/guards', () => ({
@@ -12,8 +13,6 @@ vi.mock('../../server/utils/cf', () => ({
   fail: (statusCode: number, code: string) => { throw Object.assign(Error(code), { statusCode, code }) },
 }))
 
-const request = { mode: 'command', choices: ['Chat', 'Tasks'], open: [0], current: 0, language: 'en',
-  prompt: 'Bring the board up too', previous: [{ prompt: 'Show Chat', reply: 'Showing Chat.' }] }
 beforeEach(() => {
   state.permissions = Permission.useAgents
   state.infer.mockReset()
@@ -26,24 +25,30 @@ async function run(body: unknown) {
   return (await import('../../server/api/servers/[id]/desktop.post')).default({} as H3Event)
 }
 
-it('keeps picker selection separate from conversational commands', async () => {
-  state.infer.mockResolvedValueOnce('[0]').mockResolvedValueOnce('{"action":"open","targets":[1]}')
-  await expect(run({ choices: request.choices, prompt: 'Pick one' })).resolves.toEqual({ indexes: [0] })
-  await expect(run(request)).resolves.toEqual({ action: 'open', targets: [1] })
-  expect(state.infer.mock.calls[1]![2]).toBe('desktop.arrange')
-  expect(JSON.parse(state.infer.mock.calls[1]![4])).toEqual(request)
-})
-
-it('checks permission and rejects unexpected content before inference', async () => {
+it('reserves Arrange Desktop inference for the picker', async () => {
+  const input = { choices: ['Chat', 'Tasks'], prompt: 'Pick one' }
+  state.infer.mockResolvedValueOnce('[0]')
+  await expect(run(input)).resolves.toEqual({ indexes: [0] })
+  await expect(run({ ...input, mode: 'command' })).rejects.toMatchObject({ statusCode: 400 })
   state.permissions = 0
-  await expect(run(request)).rejects.toMatchObject({ statusCode: 403 })
-  state.permissions = Permission.useAgents
-  await expect(run({ ...request, screenshot: 'unexpected' })).rejects.toMatchObject({ statusCode: 400 })
-  expect(state.infer).not.toHaveBeenCalled()
+  await expect(run(input)).rejects.toMatchObject({ statusCode: 403 })
+  expect(state.infer).toHaveBeenCalledOnce()
 })
 
-it('rejects out-of-range and executable model suggestions', async () => {
-  state.infer.mockResolvedValueOnce('{"action":"close","target":2}').mockResolvedValueOnce('{"action":"open","targets":[0],"url":"/settings"}')
-  await expect(run(request)).rejects.toMatchObject({ code: 'invalid_command' })
-  await expect(run(request)).rejects.toMatchObject({ code: 'invalid_command' })
+const request = { memberId: 'me', runId: 'run', sourceMessageId: 'message', operation: { tool: 'observe_desktop' as const } }
+it('accepts a Desktop result only once and only from the initiating socket', async () => {
+  const bridge = new DesktopRequests()
+  const send = vi.fn()
+  const ws = { send } as unknown as WebSocket
+  const answer = bridge.request(ws, 'client-id', request)
+  const sent = JSON.parse(send.mock.calls[0]![0])
+  expect(sent).toMatchObject({ t: 'desktop.request', runId: 'run', operation: request.operation, clientId: 'client-id' })
+  const response = { t: 'desktop.result', callId: sent.callId, result: 'other tab' }
+  bridge.receive('other-message', response)
+  bridge.receive(request.sourceMessageId, { ...response, result: 'active tab' })
+  bridge.receive(request.sourceMessageId, response)
+  await expect(answer).resolves.toBe('active tab')
+  const pending = bridge.request(ws, 'client-id', request)
+  bridge.close(request.sourceMessageId)
+  await expect(pending).resolves.toBe('Desktop disconnected')
 })

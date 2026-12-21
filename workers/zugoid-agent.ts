@@ -15,6 +15,7 @@ export type AgentMessageInput = {
   content: string
   hasImages?: boolean
   mode?: 'queue' | 'steer'
+  desktopLanguage?: import('../shared/desktop-agent').DesktopLanguage
   browserProfileId?: BrowserProfileId
 }
 
@@ -28,7 +29,7 @@ export class ZugoidAgent extends DurableObject<ZugoidEnv> {
   async receiveMessage(input: AgentMessageInput): Promise<string> {
     const actor = await loadAuthorizationContext(this.env, { principalId: input.authorId, credential: { kind: 'session' } })
     if (!actor) throw new Error('Invoking member unavailable')
-    if (input.mode === 'steer' && this.env.AGENT_RUN_DO) {
+    if (!input.desktopLanguage && input.mode === 'steer' && this.env.AGENT_RUN_DO) {
       const active = await this.env.DB.prepare(`SELECT id FROM agent_runs
         WHERE agent_id=? AND initiated_by=? AND (channel_id=? OR channel_id IN (SELECT id FROM channels WHERE parent_id=?))
           AND status='running' AND COALESCE(json_extract(mandate_json, '$.browserProfileId'), '')=?
@@ -45,7 +46,7 @@ export class ZugoidAgent extends DurableObject<ZugoidEnv> {
       await parent.fanout({ t: 'thread.created', messageId: target.parentMessageId, threadId: target.channelId })
     }
     const run = await createAgentRun(this.env, actor, { agentId: this.agentId, channelId: target.channelId, prompt: await this.prompt(input),
-      sourceMessageId: input.messageId, idempotencyKey: input.messageId, browserProfileId: input.browserProfileId })
+      sourceMessageId: input.messageId, idempotencyKey: input.messageId, browserProfileId: input.browserProfileId }, undefined, undefined, undefined, input.desktopLanguage)
     return run.id
   }
 

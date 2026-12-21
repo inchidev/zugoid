@@ -15,6 +15,7 @@ type AgentIngressMessage = {
   mentionIds: string[]
   mode?: 'queue' | 'steer'
   browserProfileId?: BrowserProfileId
+  desktopLanguage?: import('../shared/desktop-agent').DesktopLanguage
   useSharedBrowser?: boolean
   /** An edit addresses only newly mentioned Agents; a DM's Agent already received the send. */
   edit?: boolean
@@ -25,7 +26,7 @@ type AgentReceiveMessage = Omit<AgentIngressMessage, 'mentionIds' | 'edit' | 'us
 }
 
 /** Starts one durable reply workflow per addressed agent. D1 remains the routing authority. */
-export async function signalAgentsForMessage(env: ZugoidEnv, message: AgentIngressMessage): Promise<void> {
+export async function signalAgentsForMessage(env: ZugoidEnv, message: AgentIngressMessage, started?: (runId: string | null) => void): Promise<void> {
   if (!env.AGENT_DO) return
   const image = await env.DB.prepare(
     "SELECT id FROM attachments WHERE message_id = ? AND (content_type LIKE 'image/%' OR content_type LIKE 'audio/%') LIMIT 1",
@@ -101,20 +102,29 @@ export async function signalAgentsForMessage(env: ZugoidEnv, message: AgentIngre
       if (selected && !(await hiddenSections(env.DB)).includes('browser')) browserProfileId = selected
     }
   }
+  if (message.desktopLanguage && (!usesAgents || accessChannel.type !== 'dm' || addressed.length !== 1)) {
+    started?.(null)
+    return
+  }
   await Promise.allSettled(addressed.map(async ({ id }) => {
     const stub = asRpc<{
       receiveMessage: (input: AgentReceiveMessage) => Promise<string>
     }>(env.AGENT_DO.getByName(`agent:${id}`))
-    try { await stub.receiveMessage({
-      messageId: message.messageId,
-      channelId: message.channelId,
-      authorId: message.authorId,
-      authorName: message.authorName,
-      content: message.content,
-      hasImages,
-      mode: message.mode,
-      browserProfileId,
-    }) } catch {
+    try {
+      const runId = await stub.receiveMessage({
+        messageId: message.messageId,
+        channelId: message.channelId,
+        authorId: message.authorId,
+        authorName: message.authorName,
+        content: message.content,
+        hasImages,
+        desktopLanguage: message.desktopLanguage,
+        mode: message.mode,
+        browserProfileId,
+      })
+      started?.(runId)
+    } catch {
+      started?.(null)
       // Only a coarse notice is shared: admission errors may include private scope details.
       if (env.CHANNEL_DO) await asRpc<{ fanout: (event: unknown) => Promise<void> }>(env.CHANNEL_DO.getByName(`channel:${message.channelId}`)).fanout({
         t: 'agent.start_failed', agentId: id, initiatedBy: message.authorId,

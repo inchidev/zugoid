@@ -17,9 +17,12 @@ export default defineEventHandler(async (event) => {
   if (!run) fail(404, 'not_found', 'Run not found')
   const actor = await requireChannelAccess(event, run.channelId)
   requireRunReader(run, actor.user.id)
+  if (run.environmentJson) await requireRunFiles(env, actor.authorization, run)
+  if (getQuery(event).view === 'desktop' && run.initiatedBy === actor.user.id) {
+    return { run: { id: run.id, channelId: run.channelId, agentId: run.agentId, status: run.status, resultText: run.resultText, lastError: run.lastError } }
+  }
   const task = run.taskId ? await getTask(env, actor.authorization, run.taskId) : null
   const agent = await env.DB.prepare('SELECT display_name AS displayName FROM users WHERE id=?').bind(run.agentId).first<{ displayName: string }>()
-  if (run.environmentJson) await requireRunFiles(env, actor.authorization, run)
   const { instructions: _instructions, mandateJson: _mandate, environmentJson: _environment, filesKey: _files, ...visible } = run
   const events = await env.DB.prepare('SELECT sequence,event_json as event,created_at as createdAt FROM agent_run_events WHERE run_id=? ORDER BY sequence LIMIT 200').bind(run.id).all<{ sequence: number; event: string; createdAt: string }>()
   const modelCalls = await env.DB.prepare('SELECT call_number AS callNumber,model,status,started_at AS startedAt,completed_at AS completedAt,total_tokens AS totalTokens,error FROM agent_model_calls WHERE run_id=? ORDER BY call_number LIMIT 100').bind(run.id).all()
