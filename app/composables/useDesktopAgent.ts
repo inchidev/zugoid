@@ -1,5 +1,6 @@
-import { ref, watch } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 import { until } from '@vueuse/core'
+import { agentModelLabel, type AgentModelOption } from '~~/shared/agent-providers'
 import type { DesktopLanguage, DesktopOperation } from '~~/shared/desktop-agent'
 import type { ServerMsg } from '~~/shared/types'
 
@@ -16,19 +17,34 @@ type Turn = {
 export function useDesktopAgent(
   enabled: Ref<boolean>,
   operate: (operation: DesktopOperation, signal: AbortSignal) => Promise<unknown>,
+  spaceId: () => string | undefined,
 ) {
   const { api } = useApi()
   const channel = ref('')
   const parent = ref('')
   const thread = ref('')
   const status = ref('')
+  const modelLabel = ref('')
+  let preview: AbortController | undefined
   let current: Turn | undefined
   let active: AbortController | undefined
+  const declined = new Error('Desktop permission declined')
+  // End the turn so a model retry cannot repeatedly ask for the same permission.
+  function decline(signal: AbortSignal) {
+    if (current?.signal === signal) current.fail(declined)
+  }
   const socket = useChannelSocket(channel, receive)
 
-  watch(enabled, () => {
+  watch(enabled, (open, _, onCleanup) => {
     active?.abort()
-    parent.value = thread.value = channel.value = status.value = ''
+    parent.value = thread.value = channel.value = status.value = modelLabel.value = ''
+    if (!open) return
+    const controller = new AbortController()
+    preview = controller
+    onCleanup(() => controller.abort())
+    void resolveAgent(controller.signal).catch(() => {
+      if (!controller.signal.aborted) modelLabel.value = 'Model unavailable'
+    })
   }, { flush: 'sync' })
   watch(socket.connection, state => {
     if (current && state !== 'connected') current.fail(new Error('Desktop disconnected. Please try again.'))
@@ -65,23 +81,34 @@ export function useDesktopAgent(
     status.value = 'Thinking'
   }
 
-  async function talk(prompt: string, language: DesktopLanguage, signal: AbortSignal, spaceId: string, fallback: () => string) {
+  async function resolveAgent(signal: AbortSignal) {
+    const { personal } = await api<{ personal: Personal | null }>('/api/personal-agent', { signal })
+    signal.throwIfAborted()
+    if (!personal?.channelId) throw new Error('Activate My agent to use Voice.')
+    if (personal.spaceId !== spaceId()) throw new Error('Open Desktop in the Space where My agent is active.')
+    if (parent.value && parent.value !== personal.channelId) throw new Error('My agent changed. Restart Voice.')
+    const id = thread.value || personal.channelId
+    const { selected, models } = await api<{ selected: string | null; models: AgentModelOption[] }>('/api/channels/' + id + '/agent-model', { signal })
+    signal.throwIfAborted()
+    const model = models.find(item => item.value === selected)
+    modelLabel.value = model ? agentModelLabel(model) : selected || 'Local commands only'
+    return { id, selected, channelId: personal.channelId, agentId: personal.agentId }
+  }
+
+  async function talk(prompt: string, language: DesktopLanguage, signal: AbortSignal, fallback: () => string) {
+    preview?.abort()
     const controller = new AbortController()
     const combined = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(15 * 60_000)])
     active = controller
     status.value = 'Connecting'
     try {
-      const { personal } = await api<{ personal: Personal | null }>('/api/personal-agent', { signal: combined })
-      if (!personal?.channelId) throw new Error('Activate My agent to use Voice.')
-      if (personal.spaceId !== spaceId) throw new Error('Open Desktop in the Space where My agent is active.')
+      const { id, selected, channelId, agentId } = await resolveAgent(combined)
       combined.throwIfAborted()
-      if (parent.value && parent.value !== personal.channelId) throw new Error('My agent changed. Restart Voice.')
-      parent.value = personal.channelId
-      const id = thread.value || personal.channelId
+      if (!selected) return fallback()
+      parent.value = channelId
       channel.value = id
-      const model = await api<{ selected: string | null }>('/api/channels/' + id + '/agent-model', { signal: combined })
-      combined.throwIfAborted()
-      if (!model.selected) return fallback()
+      // On the second turn, let the socket watcher detach from the parent before checking the thread.
+      await nextTick()
       await until(socket.connection).toBe('connected', { timeout: 8000 })
       combined.throwIfAborted()
       if (socket.connection.value !== 'connected' || !enabled.value) throw new Error('Could not connect to My agent.')
@@ -106,7 +133,7 @@ export function useDesktopAgent(
           combined.throwIfAborted()
           const { run } = await api<{ run: Run }>('/api/agent-runs/' + runId, { query: { view: 'desktop' }, signal: combined })
           combined.throwIfAborted()
-          if (run.agentId !== personal.agentId) throw new Error('My agent changed.')
+          if (run.agentId !== agentId) throw new Error('My agent changed.')
           thread.value = run.channelId
           if (run.status === 'completed') return run.resultText?.trim() || (language === 'ru' ? 'Готово.' : 'Done.')
           if (run.status !== 'running' && run.status !== 'queued') throw new Error(run.lastError || 'Agent stopped.')
@@ -116,6 +143,9 @@ export function useDesktopAgent(
         clearTimeout(startTimer)
         combined.removeEventListener('abort', abort)
       }
+    } catch (error) {
+      if (combined.reason === declined) return language === 'ru' ? 'Запрос остановлен.' : 'Request stopped.'
+      throw error
     } finally {
       if (active === controller) {
         active = current = undefined
@@ -123,5 +153,5 @@ export function useDesktopAgent(
       }
     }
   }
-  return { talk, status, thread, parent }
+  return { talk, decline, status, thread, parent, modelLabel }
 }

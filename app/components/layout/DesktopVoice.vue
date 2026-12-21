@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useSafeLocalStorage } from '~/composables/useSafeLocalStorage'
 import { errorMessage } from '~/composables/useApi'
+import type { DesktopAccess } from '~/utils/desktop-elements'
 
 type Recognition = {
   lang: string
@@ -15,12 +16,15 @@ type Recognition = {
 }
 type SpeechWindow = Window & { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition }
 const props = defineProps<{
+  modelLabel?: string
   activity?: string
   conversation?: string
   review?: { description: string; finish: (yes: boolean) => void }
   respond: (text: string, language: 'ru' | 'en', signal: AbortSignal) => Promise<string>
 }>()
 const emit = defineEmits<{ close: [] }>()
+const access = defineModel<DesktopAccess>('access', { default: 'ask' })
+const confirming = ref(false)
 const language = useSafeLocalStorage<'ru' | 'en'>('zugoid:desktop:language', 'ru')
 const locale = () => language.value === 'ru' ? 'ru-RU' : 'en-US'
 const phase = ref<'Listening' | 'Thinking' | 'Speaking' | 'Paused'>('Paused')
@@ -29,7 +33,7 @@ const reply = ref('')
 const error = ref('')
 const typed = ref('')
 const typing = ref(false)
-const disclosure = 'Your browser may process speech online. Voice messages go to My agent. Zug can arrange windows and asks before reading inside.'
+const disclosure = 'Your browser may process speech online. My agent receives the transcript.'
 let mic: Recognition | undefined
 let request: AbortController | undefined
 let utterance: SpeechSynthesisUtterance | undefined
@@ -44,6 +48,8 @@ function disconnect() {
 }
 function pause() {
   live = false
+  confirming.value = false
+  access.value = 'ask'
   disconnect()
   request?.abort()
   request = undefined
@@ -52,6 +58,17 @@ function pause() {
     window.speechSynthesis.cancel()
   }
   phase.value = 'Paused'
+}
+function requestFullAccess() {
+  if (request || utterance || props.review || access.value === 'full') return
+  disconnect()
+  confirming.value = true
+}
+function confirmAccess(allow: boolean) {
+  if (!confirming.value) return
+  confirming.value = false
+  if (allow) access.value = 'full'
+  if (live) listen()
 }
 function close() {
   pause()
@@ -116,7 +133,7 @@ function speak(text: string) {
   window.speechSynthesis.speak(speech)
 }
 async function submit(text: string) {
-  if (!text.trim() || request || utterance) return
+  if (!text.trim() || request || utterance || confirming.value) return
   if (/^(?:стоп|хватит|stop|stop listening)[.!?]*$/iu.test(text.trim())) return close()
   disconnect()
   phase.value = 'Thinking'
@@ -157,20 +174,44 @@ onBeforeUnmount(pause)
 </script>
 
 <template>
-  <section aria-label="Talk to Zug" class="pointer-events-auto w-full max-w-xl space-y-2 rounded-lg bg-accented p-3 shadow-xl">
+  <section data-private aria-label="Talk to Zug" class="pointer-events-auto w-full max-w-xl space-y-2 rounded-lg bg-accented p-3 shadow-xl">
     <div class="flex items-center gap-2">
       <UButton
+        :disabled="confirming"
         :icon="phase === 'Paused' ? 'i-ph-microphone' : 'i-ph-pause-fill'" :aria-label="phase === 'Paused' ? 'Resume voice' : 'Pause voice'"
         :color="phase === 'Paused' ? 'neutral' : 'primary'" @click="phase === 'Paused' ? resumeVoice() : pause()"
       />
       <NuxtLink v-if="conversation" class="text-sm font-semibold hover:underline" :to="conversation" title="Open the conversation" @click="close">My agent ↗</NuxtLink>
       <strong v-else class="text-sm" :title="disclosure">My agent</strong>
-      <span class="flex flex-1 items-center gap-1 text-sm text-muted" role="status">
-        <UIcon v-if="phase !== 'Paused'" name="i-ph-waveform" class="motion-safe:animate-pulse" />{{ phase === 'Thinking' && activity ? activity : phase }}
+      <span class="flex min-w-0 flex-1 items-center gap-1 text-sm text-muted" role="status">
+        <UIcon v-if="!confirming && phase !== 'Paused'" name="i-ph-waveform" class="motion-safe:animate-pulse" />
+        <span class="truncate">{{ confirming ? 'Paused' : phase === 'Thinking' && activity ? activity : phase }}</span>
       </span>
       <UButton v-if="phase !== 'Paused'" variant="ghost" color="neutral" icon="i-ph-keyboard" aria-label="Type a command" :aria-pressed="typing" @click="typing = !typing" />
       <UButton variant="ghost" color="neutral" :label="language.toUpperCase()" aria-label="Switch voice language" @click="switchLanguage" />
       <UButton variant="ghost" color="neutral" icon="i-ph-x" aria-label="End voice" title="End voice (Esc)" @click="close" />
+    </div>
+    <div class="flex items-center gap-2">
+      <span class="min-w-0 flex-1 truncate text-xs text-muted" :title="modelLabel">{{ modelLabel || 'Loading model…' }}</span>
+      <div class="flex shrink-0 gap-1" role="group" aria-label="Desktop access">
+        <UButton
+          size="xs" color="neutral" :variant="access === 'ask' ? 'soft' : 'ghost'" :aria-pressed="access === 'ask'"
+          label="Ask first" title="Ask before reading a window, clicking buttons or editing text"
+          @click="confirming ? confirmAccess(false) : access = 'ask'"
+        />
+        <UButton
+          size="xs" :color="access === 'full' ? 'warning' : 'neutral'" :variant="access === 'full' ? 'soft' : 'ghost'"
+          :aria-pressed="access === 'full'" label="Full access" :disabled="confirming || phase === 'Thinking' || phase === 'Speaking'"
+          @click="requestFullAccess"
+        />
+      </div>
+    </div>
+    <div v-if="confirming" role="alert" class="space-y-2 text-sm">
+      <p>Until you pause or end Voice, My agent can read windows, click and type as you on this Desktop without asking. This can send messages or delete data. Browser sharing is separate.</p>
+      <div class="flex gap-2">
+        <UButton label="Enable full access" color="warning" @click="confirmAccess(true)" />
+        <UButton label="Cancel" color="neutral" variant="soft" @click="confirmAccess(false)" />
+      </div>
     </div>
     <div v-if="review" class="space-y-2 text-sm" role="alert">
       <p class="max-h-28 overflow-auto wrap-anywhere">{{ review.description }}</p>
@@ -184,11 +225,11 @@ onBeforeUnmount(pause)
       <p v-if="reply">{{ reply }}</p>
       <p v-if="error" class="text-warning">{{ error }}</p>
     </div>
-    <form v-if="typing || phase === 'Paused'" class="flex gap-2" @submit.prevent="submit(typed)">
+    <form v-if="!confirming && (typing || phase === 'Paused')" class="flex gap-2" @submit.prevent="submit(typed)">
       <UInput v-model="typed" class="flex-1" aria-label="Desktop command" :maxlength="500" :placeholder="language === 'ru' ? 'Открой задачи и чат' : 'Open Tasks and Chat'" />
       <UButton type="submit" icon="i-ph-arrow-up" aria-label="Run command" :disabled="!typed.trim() || phase === 'Thinking' || phase === 'Speaking'" />
     </form>
-    <p v-if="!heard && !error && !typing" class="text-sm">{{ language === 'ru' ? 'Скажи «Открой задачи и чат»' : 'Try “Open Tasks and Chat”' }}</p>
+    <p v-if="!confirming && !heard && !error && !typing" class="text-sm">{{ language === 'ru' ? 'Скажи «Открой задачи и чат»' : 'Try “Open Tasks and Chat”' }}</p>
     <p v-if="!heard" class="text-xs text-muted">{{ disclosure }}</p>
   </section>
 </template>

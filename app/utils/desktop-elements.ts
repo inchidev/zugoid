@@ -16,16 +16,22 @@ function visible(el: HTMLElement) {
     && bounds.top < win.innerHeight && win.getComputedStyle(el).visibility === 'visible'
 }
 function allowed(el: HTMLElement) {
+  if (el.matches('a[href]')) {
+    const link = el as HTMLAnchorElement
+    if (link.origin !== el.ownerDocument.location.origin || !/^https?:$/u.test(link.protocol)
+      || link.hasAttribute('download') || (link.target && link.target !== '_self')) return false
+  }
   return visible(el) && !el.matches(':disabled,[aria-disabled="true"],[readonly],input:not([type="text"],[type="search"],[type="checkbox"],[type="radio"],:not([type]))')
     && !sensitive.test([el.id, el.getAttribute('name'), label(el)].join(' '))
 }
 
 type Control = Extract<DesktopOperation, { tool: 'control_window' }>
 export type DesktopReview = (description: string, signal: AbortSignal) => Promise<boolean>
+export type DesktopAccess = 'ask' | 'full'
 
 // Keep live element references in this tab. The Agent never supplies a selector,
 // URL, DOM fragment or script. A navigation invalidates all previous grants.
-export function desktopElements(review: DesktopReview) {
+export function desktopElements(review: DesktopReview, access: DesktopAccess = 'ask') {
   let sequence = 0
   const grants = new WeakMap<Document, string>()
   const snapshots = new WeakMap<Document, Map<string, { el: HTMLElement; name: string }>>()
@@ -38,7 +44,8 @@ export function desktopElements(review: DesktopReview) {
     }
     check()
     if (grants.get(doc) !== url) {
-      if (control || !await review('Share visible content of “' + title + '” with My agent for this voice session?', signal)) {
+      if (control) throw new Error('Observe the window first.')
+      if (access === 'ask' && !await review('Share visible content of “' + title + '” with My agent for this voice session?', signal)) {
         throw new Error('Window not shared. Do not retry without permission.')
       }
       check()
@@ -66,7 +73,7 @@ export function desktopElements(review: DesktopReview) {
         const fill = control.action === 'fill'
         if (fill && (control.text === undefined || !el.matches('input[type="text"],input[type="search"],input:not([type]),textarea,[contenteditable="true"]'))) throw new Error('Choose a text field.')
         const isNavigation = el.matches('[role="tab"]') || (fill && el.matches('input[type="search"]'))
-        if (!isNavigation && !await review(fill ? 'Fill “' + name + '” in ' + title + ' with “' + control.text + '”?' : 'Click “' + name + '” in ' + title + '?', signal)) {
+        if (access === 'ask' && !isNavigation && !await review(fill ? 'Fill “' + name + '” in ' + title + ' with “' + control.text + '”?' : 'Click “' + name + '” in ' + title + '?', signal)) {
           throw new Error('Action declined. Do not retry.')
         }
         check()

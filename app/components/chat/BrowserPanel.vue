@@ -96,7 +96,7 @@ async function openBrowser() {
 </script>
 
 <template>
-  <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+  <div data-private class="flex min-h-0 min-w-0 flex-1 flex-col">
     <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-default p-2">
       <USelect
         v-model="selected" :items="items" :loading="profiles.isLoading.value" :disabled="opening || saving"

@@ -8,7 +8,7 @@ import { VueFlow, useVueFlow, type ViewportTransform, type Node } from '@vue-flo
 import { Background } from '@vue-flow/background'
 import { defaultBrowserProfile, type BrowserProfileId } from '~~/shared/browser'
 import { desktopOperation, type DesktopOperation } from '~~/shared/desktop-agent'
-import { desktopElements } from '~/utils/desktop-elements'
+import { desktopElements, type DesktopAccess } from '~/utils/desktop-elements'
 import { useDesktopAgent } from '~/composables/useDesktopAgent'
 import { simpleCommand, openWindows, changeWindow, spokenTitle } from '~/utils/desktop-command'
 import { parseCommand, type DesktopCommand } from '~~/shared/desktop-command'
@@ -282,6 +282,7 @@ watch([scope, canvasId, () => source.data.value, () => route.hash, () => shared.
 }, { immediate: true })
 
 const voice = ref(false)
+const access = ref<DesktopAccess>('ask')
 const voiceAvailable = computed(() => ready.value && visible('/agents') && can(Permission.useAgents))
 let lastWindow = ''
 const review = shallowRef<{ description: string; finish: (yes: boolean) => void }>()
@@ -294,6 +295,7 @@ function askAccess(description: string, signal: AbortSignal) {
       signal.removeEventListener('abort', expire)
       clearTimeout(timer)
       review.value = undefined
+      if (!yes && !signal.aborted) decline(signal)
       resolve(yes)
     }
     signal.addEventListener('abort', expire, { once: true })
@@ -301,7 +303,7 @@ function askAccess(description: string, signal: AbortSignal) {
   })
 }
 
-const { talk, status: voiceStatus, thread, parent: agentChannel } = useDesktopAgent(voice, operate)
+const { talk, decline, status: voiceStatus, thread, parent: agentChannel, modelLabel } = useDesktopAgent(voice, operate, () => activeSpace.value?.id)
 const voiceConversation = computed(() => thread.value && agentChannel.value
   ? channelPath({ id: agentChannel.value, type: 'dm', participants: [{ kind: 'agent' }] }, thread.value) : undefined)
 const browserProfile = ref<BrowserProfileId>(defaultBrowserProfile.id)
@@ -309,8 +311,11 @@ let inspect = desktopElements(askAccess)
 watch([scope, ready, voiceAvailable, picker, savingCanvas, shortcuts, agentOpen], () => { voice.value = false }, { flush: 'sync' })
 watch(voice, () => {
   lastWindow = ''
-  inspect = desktopElements(askAccess)
+  access.value = 'ask'
   browserProfile.value = defaultBrowserProfile.id
+}, { flush: 'sync' })
+watch([voice, access], () => {
+  inspect = desktopElements(askAccess, access.value)
   review.value?.finish(false)
 }, { flush: 'sync' })
 
@@ -319,7 +324,7 @@ function currentWindow() {
     ?? (shown.value.length === 1 ? shown.value[0] : undefined)
 }
 function respond(prompt: string, language: 'ru' | 'en', signal: AbortSignal) {
-  return talk(prompt, language, signal, activeSpace.value!.id, () => {
+  return talk(prompt, language, signal, () => {
     const choices = tools.value
     const focus = currentWindow()
     const command = simpleCommand(prompt, choices, choices.findIndex(t => t.key === focus?.key))
@@ -383,7 +388,7 @@ async function operate(input: DesktopOperation, signal: AbortSignal) {
   requireLive()
   const doc = frame.contentDocument
   if (!frame.isConnected || !doc || doc.location.origin !== location.origin || !byKey.value.has(tile.key)
-    || /^\/(?:settings|login|auth|setup|account|api|oauth)(?:\/|$)/u.test(doc.location.pathname)) throw new Error('Window unavailable')
+    || /^\/(?:settings|login|auth|setup|account|api|oauth|browser|desktop)(?:\/|$)/iu.test(doc.location.pathname)) throw new Error('Window unavailable')
   return inspect(doc, doc.title || item.label, signal, op.tool === 'control_window' ? op : undefined)
 }
 
@@ -599,7 +604,10 @@ async function ask() {
         <LayoutDesktopZug v-if="visible('/agents')" :open="agentOpen" :minimap="minimap" :voice-available="voiceAvailable" :voice="voice" @voice="voice = !voice" @toggle="toggleAgent" />
         <UButton v-if="shared" to="/desktop" icon="i-ph-arrow-left" class="pointer-events-auto mb-2 self-center" color="neutral" variant="subtle" label="My Desktop" />
         <div class="desktop-footer flex flex-col items-center gap-2 px-2 pb-2 md:px-4 md:pb-[var(--df-desktop-footer-gap)]">
-          <LayoutDesktopVoice v-if="voice" class="desktop-agent" :respond="respond" :activity="voiceStatus" :conversation="voiceConversation" :review="review" @close="voice = false" />
+          <LayoutDesktopVoice
+            v-if="voice" v-model:access="access" class="desktop-agent" :model-label="modelLabel"
+            :respond="respond" :activity="voiceStatus" :conversation="voiceConversation" :review="review" @close="voice = false"
+          />
           <div v-if="visible('/agents')" v-show="!voice" ref="agentDock" class="desktop-agent pointer-events-auto w-full max-w-xl empty:hidden" />
           <div class="desktop-tools pointer-events-auto flex max-w-full items-end justify-between gap-2 overflow-x-auto [scrollbar-width:none]" role="group" aria-label="Canvas controls">
             <div class="flex shrink-0 items-center gap-0.5 rounded-lg bg-default p-1 shadow-lg">

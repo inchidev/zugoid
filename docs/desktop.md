@@ -15,10 +15,15 @@ The Client opens up to 12 windows in the current Server. Switch Servers using th
 
 Choose **Voice** beside the floating Zug button. With a model connected, each spoken or typed request goes to **My agent**. Your first request starts a thread in your personal conversation and the following turns stay in that thread. Click **My agent ↗** to read the conversation. RU and EN switch the speech language. The keyboard button also works when microphone access is unavailable.
 
-Try “Open Tasks on the left and Chat on the right”, then “Switch the task board to List”. Or say “Открой задачи слева, а чат справа” and “Покажи все окна”. Zug can find, open, move, resize and close windows, pan, zoom and undo layout changes. The model sees titles and positions when it inspects the layout. Approve a window to share visible text and controls in that page during the session. Zug can scroll and switch tabs. The panel asks before other clicks and ordinary text edits. Decline to skip the action. These controls apply to the current Desktop. The Agent’s existing Server tools, including tools for editing Tasks and Data, keep their own permissions.
+Try “Open Tasks on the left and Chat on the right”, then “Switch the task board to List”. Or say “Открой задачи слева, а чат справа” and “Покажи все окна”. Zug can find, open, move, resize and close windows, pan, zoom and undo layout changes. The model sees titles and positions when it inspects the layout.
+
+- **Ask first** starts each session. Approve a window to share its visible text and controls. Zug can scroll, switch tabs and fill search inputs. The panel asks before other clicks and text edits. Declining or letting a prompt expire stops the current request and keeps Voice open.
+- **Full access** lets My agent read and operate supported windows on this Desktop as you without further prompts. That includes actions that can send messages or delete data. Click **Enable full access** to confirm. Choose **Ask first** to revoke it immediately. Pausing, switching languages or ending Voice also resets Full access.
+
+These modes apply only to windows in the current Desktop tab. The Agent’s Server tools, including tools for editing Tasks and Data, keep their own permissions.
 
 For websites, open **Browser**, choose a Cloud Browser profile and use **Share with agent** before the next request. **Stop sharing** revokes that profile for future Runs. Closing Voice does not change the Browser sharing setting.
 
 Your browser handles speech recognition and may process audio online. Transcripts are chat messages. Zug pauses listening during a Run and while speaking. Say “Stop” or “Стоп” when listening, press Escape on the canvas or choose **Stop**. Hiding the tab or changing Spaces ends the session. Stopping a running turn requests cancellation. Actions already taken remain in effect.
 
-Voice needs Use agents permission and an active personal Agent in this Space. Choose the model in the Agent conversation or set a Server default. Without a model, basic layout commands work locally. **Arrange Desktop** in Models is only used by the window picker.
+Voice needs Use agents permission and an active personal Agent in this Space. The panel shows the model selected for the conversation. If there is no selection, Voice uses the Agent’s model, then the Server default. Without a model, basic layout commands work locally. **Arrange Desktop** in Models is only used by the window picker.
