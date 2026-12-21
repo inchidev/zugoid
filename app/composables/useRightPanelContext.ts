@@ -1,5 +1,8 @@
-import { computed, ref } from 'vue'
+import { computed, ref, type InjectionKey, type Ref } from 'vue'
 import { serverNavigationSection, SERVER_NAVIGATION_LABELS } from '~~/shared/server-navigation'
+
+// The same composer can move between the Desktop footer and the side panel.
+export const desktopAgentDockKey: InjectionKey<Ref<HTMLElement | null>> = Symbol('desktop-agent-dock')
 
 export type RightPanelPeek = {
   kind: 'task' | 'mail' | 'inbox' | 'data' | 'factory' | 'page'

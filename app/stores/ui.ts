@@ -74,6 +74,9 @@ export const useUiStore = defineStore('ui', () => {
   /** The header search covers the open conversation or every conversation on the Server. */
   const searchScope = ref<'conversation' | 'server'>('conversation')
   const memberTab = ref<'all' | 'online'>('all')
+  const desktopRailOpen = import.meta.client
+    ? useSafeLocalStorage('zugoid:desktop:rail', false)
+    : ref(false)
   const sectionIconsOnly = import.meta.client
     ? useSafeLocalStorage('zugoid:section-icons-only', false)
     : ref(false)
@@ -199,6 +202,7 @@ export const useUiStore = defineStore('ui', () => {
     searchOpen,
     searchScope,
     memberTab,
+    desktopRailOpen,
     sectionIconsOnly,
     mobileNavigationMode,
     floatingNavigationSide,

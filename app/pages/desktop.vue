@@ -2,12 +2,11 @@
 import { useQuery } from '@tanstack/vue-query'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
-import '@vue-flow/controls/dist/style.css'
 import '@vue-flow/minimap/dist/style.css'
 import '@vue-flow/node-resizer/dist/style.css'
 import { VueFlow, useVueFlow, type ViewportTransform, type Node } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
-import { Controls } from '@vue-flow/controls'
+import { desktopAgentDockKey } from '~/composables/useRightPanelContext'
 import { MiniMap } from '@vue-flow/minimap'
 import { NodeResizer } from '@vue-flow/node-resizer'
 import { useEventListener } from '@vueuse/core'
@@ -93,6 +92,8 @@ const warning = ref('')
 const copied = ref(false)
 const results = computed(() => tools.value.filter(t => t.label.toLowerCase().includes(search.value.toLowerCase())).slice(0, 60))
 const nested = isDesktopWindow()
+const agentDock = inject(desktopAgentDockKey)
+const locked = ref(false)
 const ui = useUiStore()
 const isMobile = useIsMobile()
 const agentOpen = computed(() => ui.globalRightPanelTab === 'agent'
@@ -154,6 +155,19 @@ watch(() => [viewport.value.x, viewport.value.y, viewport.value.zoom], (_, __, c
   const current = sync
   const timer = setTimeout(() => { if (sync === current) save() }, 200)
   cleanup(() => clearTimeout(timer))
+})
+// Preserve the visible horizontal range when the side panel takes or returns space.
+watch(() => flow.dimensions.value.width, (width, previous) => {
+  if (!ready.value || !previous || !width) return
+  const { x, y, zoom } = viewport.value
+  const nextZoom = Math.min(3, Math.max(.1, zoom * width / previous))
+  const scale = nextZoom / zoom
+  const centerY = flow.dimensions.value.height / 2
+  void setViewport({
+    x: width / 2 + (x - previous / 2) * scale,
+    y: centerY + (y - centerY) * scale,
+    zoom: nextZoom,
+  })
 })
 function commit(next: WindowTile[]) {
   past.value = [...past.value.slice(-49), windows.value]
@@ -291,7 +305,7 @@ function keydown(event: KeyboardEvent) {
     const step = event.shiftKey ? 80 : 16
     const dx = key === 'arrowleft' ? -step : key === 'arrowright' ? step : 0
     const dy = key === 'arrowup' ? -step : key === 'arrowdown' ? step : 0
-    if (selected().length) update(getSelectedNodes.value.map(n => ({ id: n.id, position: { x: n.position.x + dx, y: n.position.y + dy } })))
+    if (selected().length && !locked.value) update(getSelectedNodes.value.map(n => ({ id: n.id, position: { x: n.position.x + dx, y: n.position.y + dy } })))
     else void setViewport({ ...viewport.value, x: viewport.value.x - dx, y: viewport.value.y - dy })
   }
   else return
@@ -306,6 +320,31 @@ const keys = [
   ['Move faster', 'Shift + arrows'], ['MiniMap / snap to grid', 'M / G'], ['Duplicate', '⌘ / Ctrl D'],
   ['Close selected', 'Delete'], ['Undo / redo', '⌘ / Ctrl Z / ⇧ Z'], ['Shortcuts', '?'],
 ]
+function toggleRail() {
+  if (isMobile.value) ui.mobilePane = 'channels'
+  else ui.desktopRailOpen = !ui.desktopRailOpen
+}
+const compactTools = computed(() => flow.dimensions.value.width < 650)
+const editingTools = computed(() => [
+  { label: 'Undo', icon: 'i-ph-arrow-u-up-left', disabled: !past.value.length, onSelect: () => undo() },
+  { label: 'Redo', icon: 'i-ph-arrow-u-up-right', disabled: !future.value.length, onSelect: () => undo(true) },
+  { label: 'Arrange windows', icon: 'i-ph-squares-four', onSelect: tidy },
+  { label: 'Snap to grid', icon: 'i-ph-grid-four', active: snap.value, onSelect: () => { snap.value = !snap.value } },
+  { label: 'Pan with scroll', icon: 'i-ph-arrows-out', active: scrollPan.value, onSelect: () => { scrollPan.value = !scrollPan.value } },
+])
+const viewTools = computed(() => [
+  { label: 'MiniMap', icon: 'i-ph-map-trifold', active: minimap.value, onSelect: () => { minimap.value = !minimap.value } },
+  { label: 'Lock windows', icon: locked.value ? 'i-ph-lock' : 'i-ph-lock-open', active: locked.value, onSelect: () => { locked.value = !locked.value } },
+])
+const moreActions = computed(() => [
+  ...(compactTools.value ? [...editingTools.value, ...viewTools.value] : []),
+  ...(can(Permission.manageDatabases) && can(Permission.writeData) ? [{
+    label: 'Save as Canvas', icon: 'i-ph-frame-corners', disabled: !shown.value.length,
+    onSelect: () => { savingCanvas.value = true },
+  }] : []),
+  { label: 'Copy layout link', icon: 'i-ph-link', disabled: !shown.value.length, onSelect: () => { void share() } },
+  { label: 'Shortcuts', icon: 'i-ph-info', onSelect: () => { shortcuts.value = true } },
+])
 async function share() {
   try {
     const link = new URL('/desktop', location.origin)
@@ -334,43 +373,21 @@ async function ask() {
 <template>
   <UButton v-if="nested" to="/desktop" target="_blank" label="Open Desktop" />
   <main v-else class="relative flex min-h-0 min-w-0 flex-1 flex-col">
-    <div class="flex flex-wrap items-center gap-1 border-b border-default p-2">
-      <h1 class="mr-auto px-2 font-semibold">{{ shared ? 'Shared Desktop' : 'Desktop' }}</h1>
-      <UButton v-if="shared" to="/desktop" variant="ghost" label="My Desktop" />
-      <UButton
-        v-if="visible('/agents')" icon="i-ph-sparkle" label="My agent" color="neutral"
-        :variant="agentOpen ? 'soft' : 'ghost'" :aria-pressed="agentOpen" @click="toggleAgent"
-      />
-      <UButton icon="i-ph-plus" label="Add" @click="picker = true" />
-      <UButton color="neutral" :variant="mode === 'select' ? 'soft' : 'ghost'" icon="i-ph-cursor" title="Select (V)" aria-label="Select" @click="mode = 'select'" />
-      <UButton color="neutral" :variant="mode === 'pan' ? 'soft' : 'ghost'" icon="i-ph-hand" title="Pan (H)" aria-label="Pan" @click="mode = 'pan'" />
-      <UButton color="neutral" variant="ghost" :disabled="!past.length" icon="i-ph-arrow-u-up-left" aria-label="Undo" @click="undo()" />
-      <UButton color="neutral" variant="ghost" :disabled="!future.length" icon="i-ph-arrow-u-up-right" aria-label="Redo" @click="undo(true)" />
-      <UButton color="neutral" variant="ghost" icon="i-ph-squares-four" aria-label="Arrange windows" title="Arrange windows" @click="tidy" />
-      <UButton color="neutral" :variant="snap ? 'soft' : 'ghost'" icon="i-ph-grid-four" aria-label="Snap to grid" title="Snap to grid (G)" @click="snap = !snap" />
-      <UButton color="neutral" :variant="scrollPan ? 'soft' : 'ghost'" icon="i-ph-arrows-out" aria-label="Pan with scroll" title="Pan with scroll" @click="scrollPan = !scrollPan" />
-      <UButton color="neutral" :variant="minimap ? 'soft' : 'ghost'" icon="i-ph-map-trifold" title="MiniMap (M)" aria-label="MiniMap" @click="minimap = !minimap" />
-      <UButton color="neutral" variant="soft" :label="Math.round(viewport.zoom * 100) + '%'" aria-label="Fit all" title="Fit all (1)" @click="fit()" />
-      <UButton color="neutral" variant="ghost" icon="i-ph-info" aria-label="Shortcuts" title="Shortcuts (?)" @click="shortcuts = true" />
-      <UButton
-v-if="can(Permission.manageDatabases) && can(Permission.writeData)" color="neutral" variant="ghost" icon="i-ph-frame-corners"
-        :disabled="!shown.length" title="Save as Canvas" aria-label="Save as Canvas" @click="savingCanvas = true" />
-      <UButton color="neutral" variant="subtle" :icon="copied ? 'i-ph-check' : 'i-ph-link'" :disabled="!shown.length" aria-label="Copy layout link" title="Copy layout link" @click="share" />
-    </div>
+    <h1 class="sr-only">{{ shared ? 'Shared Desktop' : 'Desktop' }}</h1>
     <UAlert v-if="warning && !picker" :title="warning" color="warning" close @update:open="warning = ''" />
-    <div ref="surface" class="relative min-h-0 flex-1 overflow-hidden bg-muted">
+    <div ref="surface" class="relative min-h-0 flex-1 overflow-hidden bg-muted @container">
       <VueFlow
-v-if="ready" :id="flowId" :nodes="nodes" :min-zoom=".1" :max-zoom="3" :nodes-connectable="false"
+        v-if="ready" :id="flowId" :nodes="nodes" :min-zoom=".1" :max-zoom="3" :nodes-connectable="false"
+        :nodes-draggable="!locked" :elements-selectable="!locked"
         :pan-on-drag="mode === 'pan' ? true : [1, 2]" :selection-on-drag="mode === 'select'"
         :snap-to-grid="snap" :snap-grid="[16, 16]" :pan-on-scroll="scrollPan" :zoom-on-scroll="!scrollPan"
         :zoom-on-pinch="true" :zoom-on-double-click="false" :delete-key-code="null" :disable-keyboard-a11y="true"
         :default-viewport="savedViewport" class="size-full" @pane-ready="restoreViewport" @nodes-initialized="initialize"
         @node-drag-stop="update($event.nodes)" @viewport-change-end="save" @pane-dbl-click="picker = true">
         <Background pattern-color="var(--ui-border-accented)" :gap="16" :size="1.2" />
-        <Controls position="top-right" />
-        <MiniMap v-if="minimap" position="bottom-right" pannable zoomable />
+        <MiniMap v-if="minimap" position="top-right" class="mt-[max(1rem,var(--df-safe-area-top))]!" :width="isMobile ? 96 : 152" :height="isMobile ? 68 : 104" pannable zoomable />
         <template #node-window="{ id, data, selected: active, dragging }">
-          <NodeResizer :is-visible="active" :min-width="330" :max-width="2560" :min-height="250" :max-height="1800" @resize-end="resize(id, $event.params)" />
+          <NodeResizer :is-visible="active && !locked" :min-width="330" :max-width="2560" :min-height="250" :max-height="1800" @resize-end="resize(id, $event.params)" />
           <section class="flex size-full flex-col overflow-hidden rounded-sm border border-default bg-default shadow-lg" :class="{ 'ring-2 ring-primary': active }">
             <header class="window-handle flex cursor-move items-center gap-1 border-b border-default p-1 select-none" @dblclick="fit([id])">
               <UIcon :name="data.icon" class="ml-3 shrink-0 text-primary" />
@@ -384,11 +401,55 @@ v-if="ready" :id="flowId" :nodes="nodes" :min-zoom=".1" :max-zoom="3" :nodes-con
               <strong class="line-clamp-2 text-4xl">{{ data.label }}</strong><span class="text-2xl text-muted">{{ data.detail }}</span>
             </button>
             <iframe
-v-show="viewport.zoom >= .45" :src="data.to" :title="data.label" class="nodrag nopan nowheel min-h-0 w-full flex-1 border-0"
+              v-show="viewport.zoom >= .45" :src="data.to" :title="data.label" class="nodrag nopan nowheel min-h-0 w-full flex-1 border-0"
               :class="{ 'pointer-events-none': dragging || flow.nodesSelectionActive.value }" referrerpolicy="no-referrer" />
           </section>
         </template>
       </VueFlow>
+      <div class="pointer-events-none absolute inset-0 z-10 flex flex-col justify-end">
+        <LayoutDesktopZug v-if="visible('/agents')" :open="agentOpen" :minimap="minimap" @toggle="toggleAgent" />
+        <UButton v-if="shared" to="/desktop" icon="i-ph-arrow-left" class="pointer-events-auto mb-2 self-center" color="neutral" variant="subtle" label="My Desktop" />
+        <div class="desktop-footer flex flex-col items-center gap-2 px-2 pb-2 md:px-4 md:pb-[var(--df-desktop-footer-gap)]">
+          <div v-if="visible('/agents')" ref="agentDock" class="desktop-agent pointer-events-auto w-full max-w-xl empty:hidden" />
+          <div class="desktop-tools pointer-events-auto flex max-w-full items-end justify-between gap-2 overflow-x-auto [scrollbar-width:none]" role="group" aria-label="Canvas controls">
+            <div class="flex shrink-0 items-center gap-0.5 rounded-lg border border-default bg-default p-1 shadow-lg">
+              <UButton
+                color="neutral" :variant="!isMobile && ui.desktopRailOpen ? 'soft' : 'ghost'"
+                icon="i-ph-sidebar-simple" aria-label="Toggle sidebar" title="Toggle sidebar" aria-controls="channel-navigation"
+                :aria-expanded="isMobile ? ui.mobilePane === 'channels' : ui.desktopRailOpen"
+                @click="toggleRail"
+              />
+              <UButton icon="i-ph-plus" :label="compactTools ? undefined : 'Add'" aria-label="Add" title="Add (A)" @click="picker = true" />
+              <UButton color="neutral" :variant="mode === 'select' ? 'soft' : 'ghost'" icon="i-ph-cursor" title="Select (V)" aria-label="Select" @click="mode = 'select'" />
+              <UButton color="neutral" :variant="mode === 'pan' ? 'soft' : 'ghost'" icon="i-ph-hand" title="Pan (H)" aria-label="Pan" @click="mode = 'pan'" />
+              <template v-if="!compactTools">
+                <span class="mx-1 h-4 w-px bg-accented" />
+                <UButton
+                  v-for="tool in editingTools" :key="tool.label" color="neutral" :icon="tool.icon"
+                  :variant="tool.active ? 'soft' : 'ghost'" :disabled="tool.disabled" :aria-pressed="tool.active"
+                  :title="tool.label" :aria-label="tool.label" @click="tool.onSelect"
+                />
+              </template>
+            </div>
+            <div class="flex shrink-0 items-center gap-0.5 rounded-lg border border-default bg-default p-1 shadow-lg">
+              <template v-if="!compactTools">
+                <UButton
+                  v-for="tool in viewTools" :key="tool.label" color="neutral" :icon="tool.icon"
+                  :variant="tool.active ? 'soft' : 'ghost'" :aria-pressed="tool.active"
+                  :title="tool.label" :aria-label="tool.label" @click="tool.onSelect"
+                />
+                <span class="mx-1 h-4 w-px bg-accented" />
+              </template>
+              <UButton color="neutral" variant="ghost" icon="i-ph-minus" :disabled="viewport.zoom <= .1" aria-label="Zoom out" title="Zoom out (−)" @click="zoomOut()" />
+              <UButton color="neutral" variant="ghost" class="w-14 justify-center tabular-nums" :label="Math.round(viewport.zoom * 100) + '%'" aria-label="Fit all" title="Fit all (1)" @click="fit()" />
+              <UButton color="neutral" variant="ghost" icon="i-ph-plus" :disabled="viewport.zoom >= 3" aria-label="Zoom in" title="Zoom in (+)" @click="zoomIn()" />
+              <UDropdownMenu :items="moreActions" :content="{ side: 'top', align: 'end' }">
+                <UButton color="neutral" variant="ghost" :icon="copied ? 'i-ph-check' : 'i-ph-dots-three'" aria-label="Desktop menu" title="Desktop menu" />
+              </UDropdownMenu>
+            </div>
+          </div>
+        </div>
+      </div>
       <div v-if="ready && !shown.length" class="absolute inset-0 m-auto flex size-fit flex-col items-center gap-3">
         <UIcon name="i-ph-desktop" class="size-12 text-dimmed" />
         <p class="text-muted">{{ shared ? 'No matching windows in this Space' : 'Your Desktop is empty' }}</p>
@@ -432,3 +493,17 @@ v-show="viewport.zoom >= .45" :src="data.to" :title="data.label" class="nodrag n
     </UModal>
   </main>
 </template>
+
+<style scoped>
+@container (min-width: 1100px) {
+  .desktop-footer {
+    display: grid;
+    grid-template-columns: 1fr minmax(20rem, 1.5fr) 1fr;
+    align-items: end;
+  }
+  .desktop-agent { grid-area: 1 / 2; justify-self: center; }
+  .desktop-tools { display: contents; }
+  .desktop-tools > :first-child { grid-area: 1 / 1; justify-self: start; }
+  .desktop-tools > :last-child { grid-area: 1 / 3; justify-self: end; }
+}
+</style>

@@ -4,6 +4,7 @@ import { hasServerNavigationMenu, serverNavigationSection, type ServerNavigation
 import { useEventListener, useMounted } from '@vueuse/core'
 import { serverConnectionKey } from '../../composables/useServerSocket'
 import { useThreadNavigation } from '../../composables/useThreadNavigation'
+import { desktopAgentDockKey } from '../../composables/useRightPanelContext'
 
 const ui = useUiStore()
 const props = defineProps<{
@@ -67,6 +68,8 @@ const router = useRouter()
 const liveRoute = router.currentRoute
 const { closeThread } = useThreadNavigation()
 const hasMenu = computed(() => hasServerNavigationMenu(liveRoute.value.path))
+const agentDock = ref<HTMLElement | null>(null)
+provide(desktopAgentDockKey, agentDock)
 const section = computed(() => serverNavigationSection(liveRoute.value.path))
 const hasOwnRightPanel = computed(() => {
   const path = liveRoute.value.path
@@ -243,6 +246,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
     <div class="relative flex min-h-0 flex-1 overflow-clip">
       <aside
         v-if="serverId && (!embedded || isMobile)"
+        v-show="isMobile || liveRoute.path !== '/desktop' || ui.desktopRailOpen"
         id="channel-navigation"
         ref="drawer"
         class="channel-drawer flex min-h-0 shrink-0 bg-muted dark:bg-black md:border-e md:border-default"
@@ -288,11 +292,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       >
         <slot />
       </div>
-      <LayoutGlobalRightPanel
-        v-if="showGlobalRightPanel && serverId"
-        :server-id="serverId"
-        :overlay="isMobile"
-      />
+      <Teleport v-if="serverId && (showGlobalRightPanel || agentDock)" :to="agentDock || 'body'" :disabled="showGlobalRightPanel">
+        <LayoutGlobalRightPanel
+          :server-id="serverId"
+          :overlay="isMobile"
+          :floating="!showGlobalRightPanel"
+        />
+      </Teleport>
       <LayoutFloatingNavigation
         v-if="!embedded && serverId && isMobile && ui.mobileNavigationMode === 'floating'"
         v-model:side="ui.floatingNavigationSide"
