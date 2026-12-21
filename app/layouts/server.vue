@@ -2,11 +2,7 @@
 const session = useSessionStore()
 const { serverId } = useServer()
 provideDocumentCreateGuard()
-const embedded = computed(() => {
-  if (!import.meta.client || window.parent === window) return false
-  try { return window.parent.location.pathname === '/desktop' }
-  catch { return false }
-})
+const embedded = isDesktopWindow()
 </script>
 
 <template>

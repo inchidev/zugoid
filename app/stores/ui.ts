@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { useSafeLocalStorage } from '../composables/useSafeLocalStorage'
+import { isDesktopWindow } from '../utils/desktop-window'
 import { ref } from 'vue'
 import type { RightPanelTab } from '~~/shared/types'
 
@@ -55,7 +56,8 @@ export const useUiStore = defineStore('ui', () => {
 
   const rightPanelOpen = ref(true)
   const rightPanelTab = ref<RightPanelTab>('members')
-  const globalRightPanelOpen = import.meta.client
+  // A Desktop window should not mirror the outer page's agent panel.
+  const globalRightPanelOpen = import.meta.client && !isDesktopWindow()
     ? useSafeLocalStorage('zugoid:global-right-panel-open', false)
     : ref(false)
   const globalRightPanelTab = ref<'agent' | 'context' | 'browser'>('agent')

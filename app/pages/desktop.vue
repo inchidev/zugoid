@@ -17,7 +17,7 @@ import { appPath, channelPath, databasePath } from '~~/shared/paths'
 import { Permission } from '~~/shared/permissions'
 import { arrange, canvasFrames, layout, limit, openCanvas, openLayout, shareLayout, type Layout, type Tile, type Tool } from '~~/shared/desktop'
 
-definePageMeta({ layout: 'server', middleware: ['auth'] })
+definePageMeta({ layout: 'server', middleware: ['auth'], browserTitle: 'Desktop' })
 const session = useSessionStore()
 const { serverId } = useServer()
 const { activeSpace } = useSpaces(serverId)
@@ -92,10 +92,16 @@ const pending = ref(false)
 const warning = ref('')
 const copied = ref(false)
 const results = computed(() => tools.value.filter(t => t.label.toLowerCase().includes(search.value.toLowerCase())).slice(0, 60))
-const nested = import.meta.client && (() => {
-  try { return window.parent !== window && window.parent.location.pathname === '/desktop' }
-  catch { return false }
-})()
+const nested = isDesktopWindow()
+const ui = useUiStore()
+const isMobile = useIsMobile()
+const agentOpen = computed(() => ui.globalRightPanelTab === 'agent'
+  && (isMobile.value ? ui.mobilePane === 'assistant' : ui.globalRightPanelOpen))
+function toggleAgent() {
+  if (!isMobile.value) return ui.toggleGlobalRightPanel('agent')
+  ui.mobilePane = agentOpen.value ? 'chat' : 'assistant'
+  ui.globalRightPanelTab = 'agent'
+}
 type WindowTile = Tile & { id: string }
 const windows = ref<WindowTile[]>([])
 const ready = ref(false)
@@ -331,6 +337,10 @@ async function ask() {
     <div class="flex flex-wrap items-center gap-1 border-b border-default p-2">
       <h1 class="mr-auto px-2 font-semibold">{{ shared ? 'Shared Desktop' : 'Desktop' }}</h1>
       <UButton v-if="shared" to="/desktop" variant="ghost" label="My Desktop" />
+      <UButton
+        v-if="visible('/agents')" icon="i-ph-sparkle" label="My agent" color="neutral"
+        :variant="agentOpen ? 'soft' : 'ghost'" :aria-pressed="agentOpen" @click="toggleAgent"
+      />
       <UButton icon="i-ph-plus" label="Add" @click="picker = true" />
       <UButton color="neutral" :variant="mode === 'select' ? 'soft' : 'ghost'" icon="i-ph-cursor" title="Select (V)" aria-label="Select" @click="mode = 'select'" />
       <UButton color="neutral" :variant="mode === 'pan' ? 'soft' : 'ghost'" icon="i-ph-hand" title="Pan (H)" aria-label="Pan" @click="mode = 'pan'" />
@@ -361,7 +371,7 @@ v-if="ready" :id="flowId" :nodes="nodes" :min-zoom=".1" :max-zoom="3" :nodes-con
         <MiniMap v-if="minimap" position="bottom-right" pannable zoomable />
         <template #node-window="{ id, data, selected: active, dragging }">
           <NodeResizer :is-visible="active" :min-width="330" :max-width="2560" :min-height="250" :max-height="1800" @resize-end="resize(id, $event.params)" />
-          <section class="flex size-full flex-col overflow-hidden rounded-2xl border border-default bg-default shadow-lg" :class="{ 'ring-2 ring-primary': active }">
+          <section class="flex size-full flex-col overflow-hidden rounded-sm border border-default bg-default shadow-lg" :class="{ 'ring-2 ring-primary': active }">
             <header class="window-handle flex cursor-move items-center gap-1 border-b border-default p-1 select-none" @dblclick="fit([id])">
               <UIcon :name="data.icon" class="ml-3 shrink-0 text-primary" />
               <strong class="min-w-0 flex-1 truncate px-2 py-2">{{ data.label }}</strong>
