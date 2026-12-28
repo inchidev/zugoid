@@ -20,7 +20,7 @@
     "@capacitor/core": "8.6.3",
     "@capacitor/ios": "8.6.3",
     "@capacitor/local-notifications": "8.3.1",
-    "@capawesome/capacitor-badge": "8.0.4"
+    "@capawesome/capacitor-badge": "9.0.0"
   },
   "devDependencies": {
     "@capacitor/cli": "8.6.3",
