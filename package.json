@@ -42,6 +42,7 @@
     "build:deployment": "pnpm build && pnpm exec wrangler deploy --dry-run --minify --config wrangler.installer.jsonc --outdir .installer/bundle && node scripts/build-deployment-release.mjs",
     "test:server": "node scripts/test-github-agent.mjs && node scripts/test-server.mjs && node scripts/test-server.mjs --basic && node scripts/test-signup-turnstile.mjs",
     "test:stack": "node scripts/test-local-stack.mjs",
+    "test:data-pilot": "node scripts/data-apps-pilot/run.mjs",
     "model:check": "node scripts/check-server-model.mjs"
   },
   "cloudflare": {
