@@ -230,7 +230,7 @@
     "bignumber.js": "^11.1.5",
     "dayjs": "^1.11.23",
     "drizzle-orm": "^0.45.4",
-    "h3": "1.15.11",
+    "h3": "2.1.2",
     "html-to-text": "10.0.1",
     "jose": "6.2.18",
     "livekit-client": "2.25.0",
